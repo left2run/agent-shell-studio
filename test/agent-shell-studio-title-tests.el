@@ -154,9 +154,10 @@
       (cl-letf (((symbol-function 'agent-shell-studio--apply-layout) #'ignore)
                 ((symbol-function 'agent-shell-studio--goto) #'ignore)
                 ((symbol-function 'completing-read)
-                 (lambda (_prompt candidates &rest _)
-                   (should (= (length (delete-dups (mapcar #'car candidates))) 2))
-                   (car (cadr candidates)))))
+                 (lambda (_prompt table &rest _)
+                   (let ((keys (all-completions "" table)))
+                     (should (= (length (delete-dups (copy-sequence keys))) 2))
+                     (cadr keys)))))
         (agent-shell-studio-jump)
         (should (equal agent-shell-studio-card--selected-id "/tmp/wmtt-repo-b/")))))
   ;; An annotated duplicate must not collide with another user's natural title.

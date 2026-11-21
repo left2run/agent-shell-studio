@@ -2399,8 +2399,11 @@
                                                (mapcar #'cdr (alist-get 'candidates source))))
                                        (plist-get args :sources))))))
                 ((symbol-function 'completing-read)
-                 (lambda (_prompt candidates &rest _)
-                   (setq result (cons 'completion (mapcar #'cdr candidates)))
+                 (lambda (_prompt table &rest _)
+                   (let ((targets (agent-shell-studio--jump-candidates)))
+                     (setq result (cons 'completion
+                                        (mapcar (lambda (key) (cdr (assoc key targets)))
+                                                (all-completions "" table)))))
                    nil)))
         (agent-shell-studio-jump))
       result)))

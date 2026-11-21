@@ -1729,6 +1729,25 @@ Reserve original labels too, so an annotation cannot shadow a natural name."
              (cons label (cdr candidate))))))
      candidates)))
 
+(defun agent-shell-studio--jump-index-paths (candidate)
+  "Attach searchable paths omitted from CANDIDATE's rendered columns."
+  (pcase-let* ((`(,label ,id . ,child) candidate)
+               (directory (and (buffer-live-p child) (buffer-local-value 'default-directory child)))
+               (absolute (and (string-prefix-p "~/" id) (expand-file-name id)))
+               (paths (delete-dups (delq nil (list id absolute directory))))
+               (missing (seq-remove (lambda (path) (string-search path label)) paths)))
+    (if missing
+        (cons (propertize label 'agent-shell-studio-jump-paths
+                          (mapconcat #'agent-shell-studio-card--single-line missing "  "))
+              (cdr candidate))
+      candidate)))
+
+(defun agent-shell-studio--jump-search-text (label)
+  "Return LABEL and its additional search fields, if any."
+  (if-let* ((paths (get-text-property 0 'agent-shell-studio-jump-paths label)))
+      (concat label "\t" paths)
+    label))
+
 (defun agent-shell-studio--jump-format (rows widths)
   "Format ROWS into (DISPLAY . TARGET) jump candidates.
 WIDTHS is (PATH-W DESC-W BADGE-W), computed by
@@ -1740,39 +1759,22 @@ stopping at the last non-empty column, so no padding dangles after
 it."
   (when rows
     (pcase-let ((`(,path-w ,desc-w ,badge-w) widths))
-      (agent-shell-studio--unique-jump-candidates
-       (mapcar
-       (lambda (row)
-         (map-let ((:path path) (:description desc) (:status status)
-                     (:detail detail) (:workspace-id dir) (:child shell)) row
-           (let ((cols (concat
-                        path
-                        (make-string
-                         (+ 2 (- path-w
-                                 (agent-shell-studio--string-cols path)))
-                         ?\s)
-                        (when (> desc-w 0)
-                          (concat desc
-                                  (make-string
-                                   (+ 2 (- desc-w
-                                           (agent-shell-studio--string-cols
-                                            desc)))
-                                   ?\s))))))
-             (cons (cond
-                    ((not (string-empty-p detail))
-                     (concat cols
-                             (if status
-                                 (agent-shell-studio--jump-badge
-                                  (car status) (cdr status) badge-w)
-                               (make-string badge-w ?\s))
-                             "  " detail))
-                    (status
-                     (concat cols
-                             (agent-shell-studio--jump-badge
-                              (car status) (cdr status) badge-w)))
-                    (t path))
-                   (cons dir shell)))))
-        rows)))))
+      (mapcar
+       #'agent-shell-studio--jump-index-paths
+       (agent-shell-studio--unique-jump-candidates
+        (seq-map
+         (lambda (row)
+           (map-let ((:path path) (:description desc) (:status status) (:detail detail)) row
+             (let* ((cols (concat path (make-string (- (+ 2 path-w) (agent-shell-studio--string-cols path)) ?\s)
+                                  (when (> desc-w 0)
+                                    (concat desc (make-string (- (+ 2 desc-w) (agent-shell-studio--string-cols desc)) ?\s)))))
+                    (badge (and status (agent-shell-studio--jump-badge (car status) (cdr status) badge-w))))
+               (cons (cond ((not (string-empty-p detail))
+                            (concat cols (or badge (make-string badge-w ?\s)) "  " detail))
+                           (badge (concat cols badge))
+                           (t path))
+                     (cons (map-elt row :workspace-id) (map-elt row :child))))))
+         rows))))))
 
 (defun agent-shell-studio--jump-candidates ()
   "Return (DISPLAY . TARGET) candidates for `completing-read'.
@@ -1782,8 +1784,13 @@ all child rows; otherwise each workspace is followed by its children."
     (when agent-shell-studio-jump-split-by-type
       (let ((groups (seq-group-by (lambda (row) (null (map-elt row :child))) rows)))
         (setq rows (append (map-elt groups t) (map-elt groups nil)))))
-    (agent-shell-studio--jump-format
-     rows (agent-shell-studio--jump-widths rows))))
+    (mapcar (lambda (candidate)
+              (cons (agent-shell-studio--jump-search-text (car candidate)) (cdr candidate)))
+            (agent-shell-studio--jump-format rows (agent-shell-studio--jump-widths rows)))))
+
+(defun agent-shell-studio--jump-display-label (key transform)
+  "Return the visible portion of KEY when TRANSFORM is non-nil."
+  (when transform (substring key 0 (string-search "\t" key))))
 
 (defun agent-shell-studio--jump-attention-row-p (row)
   "Non-nil when ROW is a shell currently shown as Waiting or Done."
@@ -1820,6 +1827,7 @@ contents and order."
 
 (declare-function helm "helm")
 (declare-function helm-make-source "helm-source")
+(declare-function helm-mm-match "helm-multi-match" (candidate &optional pattern))
 (defvar helm-after-update-hook)
 
 (defun agent-shell-studio--jump-stripe-rows ()
@@ -1882,6 +1890,9 @@ requests separate sections."
              (helm-make-source (car section) 'helm-source-sync
                :candidates (agent-shell-studio--jump-format
                             (cdr section) widths)
+               :match (lambda (label)
+                        (when (get-text-property 0 'agent-shell-studio-jump-paths label)
+                          (helm-mm-match (agent-shell-studio--jump-search-text label))))
                :action action))
            sections)
           :after-update-hook (cons #'agent-shell-studio--jump-stripe-rows
@@ -1907,7 +1918,18 @@ otherwise use `completing-read'.  In either picker,
       (let* ((panel (current-buffer))
              (candidates (or (agent-shell-studio--jump-candidates)
                              (user-error "No workspace tabs")))
-             (choice (completing-read "Workspace: " candidates nil t))
+             ;; Scope substring matching and ordering to this one reader.
+             (completion-category-overrides
+              (cons '(agent-shell-studio-jump (styles substring)) completion-category-overrides))
+             (table (lambda (input pred action)
+                      (if (eq action 'metadata)
+                          '(metadata
+                            (category . agent-shell-studio-jump)
+                            (display-sort-function . identity)
+                            (cycle-sort-function . identity)
+                            (group-function . agent-shell-studio--jump-display-label))
+                        (complete-with-action action candidates input pred))))
+             (choice (completing-read "Workspace: " table nil t))
              (target (cdr (assoc choice candidates))))
         (when target (agent-shell-studio--jump-activate panel target))))))
 

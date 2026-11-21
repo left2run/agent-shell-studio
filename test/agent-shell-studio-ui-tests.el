@@ -40,6 +40,75 @@
        (wmt--kill-shell-buffers (list panel first second))
        (delete-directory root t))))
 
+(defun agent-shell-studio-ui-test--matches (table input)
+  "Return the keys actually displayed by stock completion for TABLE and INPUT."
+  (save-window-excursion
+    (with-temp-buffer
+      (insert input)
+      (let ((minibuffer-completion-table table)
+            (minibuffer-completion-predicate nil)
+            (completions-format 'one-column)
+            (completions-sort 'alphabetical))
+        (minibuffer-completion-help (point-min) (point-max)))
+      (when-let* ((window (get-buffer-window "*Completions*")))
+        (with-current-buffer (window-buffer window)
+          (goto-char (point-min))
+          (let (keys)
+            (while-let ((hit (text-property-search-forward 'completion--string)))
+              (push (prop-match-value hit) keys))
+            (nreverse keys)))))))
+
+(ert-deftest agent-shell-studio-ui/stock-search-and-display-order ()
+  "A renamed workspace remains searchable by its path, label and child status."
+  (agent-shell-studio-ui-test--with-panel
+    (let ((agent-shell-studio-jump-use-helm nil)
+          (completion-styles '(basic partial-completion emacs22))
+          (completion-ignore-case t))
+      (dolist (grouped '(nil t))
+        (let ((agent-shell-studio-jump-split-by-type grouped))
+          (cl-letf (((symbol-function 'agent-shell-studio-agent--get-combined-status)
+                     (lambda (_) (propertize "Ready" 'face 'success)))
+                    ((symbol-function 'completing-read)
+                     (lambda (_prompt table &rest _)
+                       (let ((all (agent-shell-studio-ui-test--matches table "")))
+                         (should (equal (mapcar (lambda (s)
+                                                  (cond ((string-match-p "invoice" s) 'invoice)
+                                                        ((string-match-p "notes" s) 'notes)
+                                                        ((string-match-p "Zulu" s) 'zulu)
+                                                        ((string-match-p "Alpha" s) 'alpha)))
+                                                all)
+                                        (if grouped '(zulu alpha invoice notes)
+                                          '(zulu invoice alpha notes))))
+                         (should (equal (agent-shell-studio-ui-test--matches table "voic")
+                                        (list (seq-find (lambda (s) (string-match-p "invoice" s)) all))))
+                         (should (= 2 (length (agent-shell-studio-ui-test--matches table "ead"))))
+                         (should (= 2 (length (agent-shell-studio-ui-test--matches table first-dir))))
+                         (let ((unique (completion-try-completion "voic" table nil 4)))
+                           (should (consp unique))
+                           (should (test-completion (car unique) table))
+                           (should (string-match-p "invoice" (car unique)))))
+                       nil)))
+            (agent-shell-studio-jump)))))))
+
+(ert-deftest agent-shell-studio-ui/helm-search-path-keeps-rendered-label ()
+  "Helm can match a hidden path without adding it to the highlighted table."
+  (skip-unless (featurep 'helm))
+  (agent-shell-studio-ui-test--with-panel
+    (let ((agent-shell-studio-jump-use-helm t)
+          (agent-shell-studio-jump-split-by-type nil))
+      (cl-letf (((symbol-function 'helm)
+                 (lambda (&rest args)
+                   (let* ((source (car (plist-get args :sources)))
+                          (helm-pattern first-dir)
+                          (matches (helm-match-from-candidates
+                                    (alist-get 'candidates source) (helm-match-functions source)
+                                    (alist-get 'match-part source) 10 source)))
+                     (should (equal (mapcar #'cdr matches) (list (list first-dir) (cons first-dir first))))
+                     (dolist (match matches)
+                       (should (equal (car match)
+                                      (car (helm-fuzzy-default-highlight-match match helm-pattern)))))))))
+        (agent-shell-studio-jump)))))
+
 (ert-deftest agent-shell-studio-ui/hidden-jump-recollects ()
   "Both pickers see a newly opened workspace instead of a cached dead child."
   (agent-shell-studio-ui-test--with-panel
