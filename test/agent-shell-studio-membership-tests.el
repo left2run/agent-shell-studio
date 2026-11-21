@@ -41,10 +41,14 @@
    (should (= (length agent-shell-studio-card--entries) 3))
    (dolist (id (list a b))
      (let ((fields (cdr (assoc id agent-shell-studio-card--entries))))
-       (should (= (length (aref fields 5)) 1))
-       (should (eq (aref (car (aref fields 5)) 0) shared))
-       (should (equal (aref fields 10) (list id)))))
-   (should (eq (aref (car (aref (cdr (assoc c agent-shell-studio-card--entries)) 5)) 0) ordinary))
+       (should (equal (mapcar #'agent-shell-studio--shell-row-buffer
+                              (agent-shell-studio--workspace-row-shells fields))
+                      (list shared)))
+       (should (equal (agent-shell-studio--workspace-row-checkouts fields) (list id)))))
+   (should (equal (mapcar #'agent-shell-studio--shell-row-buffer
+                          (agent-shell-studio--workspace-row-shells
+                           (cdr (assoc c agent-shell-studio-card--entries))))
+                  (list ordinary)))
    (should (equal (buffer-local-value 'default-directory shared) a))
    (setq agent-shell-studio-shell-workspaces-functions nil)
    (should (= (length (agent-shell-studio--entries)) 2))))

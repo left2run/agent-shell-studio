@@ -215,12 +215,13 @@ subscriptions use the real public APIs.  No agents or terminals are spawned."
 
 (defun wmt--entries ()
   "Project a: selected (2 shells); b: shell-less; c: unselected (1 shell)."
-  (let ((s1 (vector 's1 "s1" "Ready" "Auto" "Opus" nil nil nil nil nil 0 nil nil))
-        (s2 (vector 's2 "s2" "Ready" "Auto" "Opus" nil nil nil nil nil 0 nil nil))
-        (s3 (vector 's3 "s3" "Ready" "Auto" "Opus" nil nil nil nil nil 0 nil nil)))
-    (list (cons "~/a/" (vector nil "main" "Clean" 'success "" (list s1 s2) 's1 t nil nil nil))
-          (cons "~/b/" (vector nil "dev" "Clean" 'success "" nil nil nil nil nil nil))
-          (cons "~/c/" (vector nil "main" "Clean" 'success "" (list s3) nil nil nil nil nil)))))
+  (cl-flet ((shell (id) (agent-shell-studio--make-shell-row
+                         :buffer id :name (symbol-name id)
+                         :status "Ready" :mode "Auto" :model "Opus")))
+    (list (cons "~/a/" (agent-shell-studio--make-workspace-row
+                        :shells (list (shell 's1) (shell 's2)) :selected-shell 's1 :selected-p t))
+          (cons "~/b/" (agent-shell-studio--make-workspace-row))
+          (cons "~/c/" (agent-shell-studio--make-workspace-row :shells (list (shell 's3)))))))
 
 (defun wmt--make-shell-buffer (name dir &optional temporary)
   "Create a test shell buffer NAME rooted at DIR.

@@ -483,10 +483,9 @@
                     agent-shell-studio-card--selected-id subdir
                     agent-shell-studio--selected-shell agent
                     agent-shell-studio-card--entries
-                    (list (cons subdir (vector nil nil nil nil nil
-                                               (list (vector agent nil nil nil nil nil nil nil nil nil 0 nil nil)) nil nil nil nil nil))
+                    (list (cons subdir (agent-shell-studio--make-workspace-row :shells (list (vector agent nil nil nil nil nil nil nil nil nil 0 nil nil))))
                           ;; Focus must not jump to this root-level card.
-                          (cons wmt-root [nil nil nil nil nil nil nil nil nil nil nil]))))
+                          (cons wmt-root [nil nil nil nil nil nil]))))
       (delete-other-windows)
       (switch-to-buffer agent)
       (cl-letf (((symbol-function 'agent-shell-buffers)
@@ -751,8 +750,7 @@
     (let* ((id (plist-get wmt-context :workspace-id))
            (shell (alist-get :agent-shell wmt-role-buffers))
            (magit (alist-get :magit wmt-role-buffers))
-           (agent-shell-studio-card--entries (list (cons id (vector magit nil nil nil "" nil nil nil
-                                         (list (vector magit nil nil nil "" wmt-dir)) magit (list wmt-dir)))))
+           (agent-shell-studio-card--entries (list (cons id (agent-shell-studio--make-workspace-row :magits (list (vector magit nil nil nil "" wmt-dir)) :selected-magit magit :checkouts (list wmt-dir)))))
            (agent-shell-studio--selected-shell shell))
       (cl-letf (((symbol-function 'agent-shell-studio--apply-layout)
                  (lambda (_id _shell)
@@ -934,7 +932,7 @@
             (puthash shell t agent-shell-studio--unseen-done)
             (with-current-buffer panel
               (setq-local agent-shell-studio-card--entries (wmt--entries))
-              (aset (car (aref (cdr (assoc "~/c/" agent-shell-studio-card--entries)) 5))
+              (aset (car (agent-shell-studio--workspace-row-shells (cdr (assoc "~/c/" agent-shell-studio-card--entries))))
                     0 shell)
               (setq-local agent-shell-studio-card--selected-id "~/a/")
               (setq-local agent-shell-studio--selected-shell 's1)
@@ -1084,9 +1082,8 @@
             (with-current-buffer panel
               (setq-local agent-shell-studio-card--entries (wmt--entries))
               (let ((row (cdar agent-shell-studio-card--entries)))
-                (aset row 0 other)
-                (aset row 8 (list (vector other nil nil nil "" "~/a/")))
-                (aset row 9 other))
+                (setf (agent-shell-studio--workspace-row-magits row) (list (vector other nil nil nil "" "~/a/")))
+                (setf (agent-shell-studio--workspace-row-selected-magit row) other))
               (setq-local agent-shell-studio-card--selected-id "~/a/")
               (setq-local agent-shell-studio--selected-shell shell)
               (setq-local agent-shell-studio--navigation-level 'workspaces)
@@ -1194,10 +1191,10 @@
                     agent-shell-studio--navigation-id "~/a/")
               ;; Make the active card taller than the viewport to exercise
               ;; independent header and shell scrolling through cached rows.
-              (aset (cdar agent-shell-studio-card--entries) 5
+              (setf (agent-shell-studio--workspace-row-shells (cdar agent-shell-studio-card--entries))
                     (cl-loop for i below 20
                              collect (vector (intern (format "wmt-shell-%d" i)) nil nil nil nil nil nil nil nil nil 0 nil nil)))
-              (aset (cdar agent-shell-studio-card--entries) 6 'wmt-shell-0)
+              (setf (agent-shell-studio--workspace-row-selected-shell (cdar agent-shell-studio-card--entries)) 'wmt-shell-0)
               (puthash 's3 t agent-shell-studio--unseen-done)
               (cl-letf (((symbol-function 'agent-shell-studio--buffer)
                          (lambda () panel))
@@ -1260,7 +1257,7 @@
                         (mapcar (lambda (entry)
                                   (cons (car entry) (copy-sequence (cdr entry))))
                                 agent-shell-studio-card--entries))
-                  (aset (cdr (assoc "~/c/" agent-shell-studio-card--entries)) 2 "Dirty")
+                  (setf (agent-shell-studio--workspace-row-checkouts (cdr (assoc "~/c/" agent-shell-studio-card--entries))) (list "~/c/"))
                   (agent-shell-studio-refresh)
                   (should-not (eq cache agent-shell-studio-card--cards-cache))
                   (should (equal agent-shell-studio--navigation-id "~/c/"))
@@ -1274,7 +1271,7 @@
                 ;; not merely to its project header or the bottom of the card.
                 (setq agent-shell-studio--navigation-level 'shells
                       agent-shell-studio--selected-shell 'wmt-shell-10)
-                (aset (cdar agent-shell-studio-card--entries) 6 'wmt-shell-10)
+                (setf (agent-shell-studio--workspace-row-selected-shell (cdar agent-shell-studio-card--entries)) 'wmt-shell-10)
                 (agent-shell-studio--show-navigation)
                 (should (eq (get-text-property (point) 'agent-shell-studio-shell)
                             'wmt-shell-10))
@@ -1515,14 +1512,14 @@
           (let ((entries (agent-shell-studio--entries)))
             (should (= (length entries) 2))
             (should (= (length
-                        (aref (cdr (assoc
+                        (agent-shell-studio--workspace-row-shells (cdr (assoc
                                     agent-shell-studio--temporary-workspace-id
-                                    entries)) 5))
+                                    entries))))
                        2))
             (should (= (length
-                        (aref (cdr (assoc
+                        (agent-shell-studio--workspace-row-shells (cdr (assoc
                                     agent-shell-studio--downloads-workspace-id
-                                    entries)) 5))
+                                    entries))))
                        1))))
       (wmt--kill-shell-buffers buffers))))
 
@@ -1638,10 +1635,8 @@
             (setq-local agent-shell-studio-card--spec nil)
             (setq-local agent-shell-studio-card--entries
                         `((,agent-shell-studio--downloads-workspace-id
-                           . [nil nil nil nil nil
-                                  ([,shell "Downloads" "Ready" "Auto"
-                                           "test" nil nil nil nil nil 0 nil nil])
-                                  ,shell t nil nil nil]))))
+                           . [([,shell "Downloads" "Ready" "Auto"
+                                           "test" nil nil nil nil nil 0 nil nil]) ,shell t nil nil nil]))))
           (cl-letf (((symbol-function 'agent-shell-studio-state--apply-context)
                      (lambda (&rest args) (push args calls))))
             (agent-shell-studio-set-layout "Rows")
@@ -1764,7 +1759,7 @@
           (agent-shell-studio-mode)
           (agent-shell-studio--stop-refresh)
           (setq agent-shell-studio-card--entries
-                (list (cons "~/project/" [t "main" "Clean" success "" nil nil t ([t "main" "Clean" success "" nil]) t nil]))
+                (list (cons "~/project/" [nil nil t ([t "main" "Clean" success "" nil]) t nil]))
                 agent-shell-studio-card--selected-id "~/project/"
                 agent-shell-studio--navigation-id "~/project/"
                 agent-shell-studio--navigation-level 'shells)
@@ -2150,7 +2145,7 @@
                              "Auto" "test" "-" nil nil nil nil 0 nil nil))))
           (let ((inherited (cdr (assoc id (agent-shell-studio--entries))))
                 (rows (cdr (assoc "Rows" agent-shell-studio-state-layout-presets))))
-            (should (>= (length inherited) 8))
+            (should (agent-shell-studio--workspace-row-shells inherited))
             (puthash id "Rows" agent-shell-studio--layout-overrides)
             (should (equal (cdr (assoc id (agent-shell-studio--entries)))
                            inherited))

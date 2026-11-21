@@ -287,8 +287,8 @@ Magit workspace, then the containing repository family."
     (lambda (entry)
       (let* ((id (car entry)) (fields (cdr entry))
              (agents (seq-remove #'agent-shell-studio--temporary-shell-p
-                                 (mapcar (lambda (sf) (aref sf 0)) (aref fields 5))))
-             (magits (mapcar (lambda (mf) (aref mf 0)) (agent-shell-studio--magits fields)))
+                                 (mapcar #'agent-shell-studio--shell-row-buffer (agent-shell-studio--workspace-row-shells fields))))
+             (magits (mapcar #'agent-shell-studio--git-row-buffer (agent-shell-studio--workspace-row-magits fields)))
              (agent (or (agent-shell-studio--remembered-shell id agents) (car agents)))
              (magit (agent-shell-studio--default-magit (list entry) id))
              (dir (agent-shell-studio--selection-dir id agent)))
@@ -431,16 +431,16 @@ Match WORKSPACES against ENTRIES, or collect live entries when omitted."
                            (or (plist-get record :selected-magit-directory)
                                (plist-get record :directory))))
                (magit (seq-find (lambda (mf)
-                                  (equal (agent-shell-studio--terminal-directory-key (aref mf 5))
+                                  (equal (agent-shell-studio--terminal-directory-key (agent-shell-studio--git-row-checkout mf))
                                          directory))
-                                (agent-shell-studio--magits fields)))
+                                (agent-shell-studio--workspace-row-magits fields)))
                (preferred (gethash id agent-shell-studio--restore-selected-agents))
                (ranks (gethash id agent-shell-studio--restored-shell-ranks))
                (agent (if (buffer-live-p preferred) preferred
                         ;; Only successful restore memberships have a saved rank.
-                        (cl-loop for row in (aref fields 5) for buf = (aref row 0)
+                        (cl-loop for row in (agent-shell-studio--workspace-row-shells fields) for buf = (agent-shell-studio--shell-row-buffer row)
                                  when (and ranks (gethash buf ranks) (buffer-live-p buf)) return buf))))
-          (when magit (puthash id (aref magit 0) agent-shell-studio--last-magit))
+          (when magit (puthash id (agent-shell-studio--git-row-buffer magit) agent-shell-studio--last-magit))
           (when agent
             (puthash id agent agent-shell-studio--restore-selected-agents)
             (puthash id agent agent-shell-studio--last-shell)))))))
@@ -590,16 +590,15 @@ the shell is still Ready.  LVL and RVL declare a side's on-screen
 columns when display properties make them differ from the character
 count; nil sides count their characters.  WIDTH, when supplied, lets
 the agent-left preview shorten context text before clipping the state.
-SHELL-FIELDS starts with
-`[BUF NAME STATUS MODE MODEL PERMS LABEL DONE DURATION]'."
-  (let* ((buf    (aref shell-fields 0))
-         (status (aref shell-fields 2))
-         (mode   (agent-shell-studio-card--single-line (aref shell-fields 3)))
-         (model  (agent-shell-studio-card--single-line (aref shell-fields 4)))
-         (perms  (aref shell-fields 5))
-         (display (aref shell-fields 11))
+SHELL-FIELDS is the record returned by `agent-shell-studio--shell-fields'."
+  (let* ((buf    (agent-shell-studio--shell-row-buffer shell-fields))
+         (status (agent-shell-studio--shell-row-status shell-fields))
+         (mode   (agent-shell-studio-card--single-line (agent-shell-studio--shell-row-mode shell-fields)))
+         (model  (agent-shell-studio-card--single-line (agent-shell-studio--shell-row-model shell-fields)))
+         (perms  (agent-shell-studio--shell-row-permissions shell-fields))
+         (display (agent-shell-studio--shell-row-display shell-fields))
          (id (and (car display) (agent-shell-studio-card--single-line (car display))))
-         (label (if display (cdr display) (aref shell-fields 6)))
+         (label (if display (cdr display) (agent-shell-studio--shell-row-label shell-fields)))
          (title (and (stringp label) (not (string-blank-p label))
                      (agent-shell-studio-card--single-line label)))
          (title-text
@@ -608,13 +607,13 @@ SHELL-FIELDS starts with
                                   'help-echo (concat "Session ID: " id))
                       (when title (concat " " title)))
             (or title "")))
-         (done   (aref shell-fields 7))
-         (duration (aref shell-fields 8))
+         (done   (agent-shell-studio--shell-row-done shell-fields))
+         (duration (agent-shell-studio--shell-row-duration shell-fields))
          (agent-left (eq (agent-shell-studio--status-style-setting :agent-side) 'left))
          (demure (eq (agent-shell-studio--status-style-setting :agent-tone) 'demure))
          (icon-cell (agent-shell-studio-agent--agent-icon buf))
          (icon (and (> (cdr icon-cell) 0) (car icon-cell)))
-         (context (and (> (length shell-fields) 12) (aref shell-fields 12)))
+         (context (agent-shell-studio--shell-row-usage shell-fields))
          (status-raw (substring-no-properties status))
          (status-face (get-text-property 0 'face status))
          (status-color (face-foreground status-face nil t))
@@ -688,10 +687,10 @@ SHELL-FIELDS starts with
   "Return four rows of WIDTH columns for the shell in SHELL-FIELDS.
 LEFT-IS-SAME puts the guide on the left; SELECTED highlights it.
 Each row carries the shell buffer for mouse selection."
-  (let ((buf (aref shell-fields 0))
+  (let ((buf (agent-shell-studio--shell-row-buffer shell-fields))
         (agent-shell-studio-subtab-indent
          (agent-shell-studio--shell-indent
-          (agent-shell-studio--shell-depth shell-fields) width)))
+          (agent-shell-studio--shell-row-depth shell-fields) width)))
     (mapcar
      (lambda (line)
        (list :left (propertize (agent-shell-studio--sub-row
@@ -762,15 +761,15 @@ omitted.  Pixel-exact alignment of the result is
   (let ((done 0) (working 0) (waiting 0) (killed 0) (other 0) (approvals 0)
         parts)
     (dolist (sf shells)
-      (pcase (substring-no-properties (aref sf 2))
+      (pcase (substring-no-properties (agent-shell-studio--shell-row-status sf))
         ("Ready")
         ("Working" (setq working (1+ working)))
         ("Waiting" (setq waiting (1+ waiting)))
         ("Killed"  (setq killed (1+ killed)))
         (_         (setq other (1+ other))))
-      (when (aref sf 7)
+      (when (agent-shell-studio--shell-row-done sf)
         (setq done (1+ done)))
-      (unless (string= (substring-no-properties (aref sf 5)) "-")
+      (unless (string= (substring-no-properties (agent-shell-studio--shell-row-permissions sf)) "-")
         (setq approvals (1+ approvals))))
     (cl-flet ((seg (count icon fallback face)
                 (when (> count 0)
@@ -821,7 +820,7 @@ name stands in for its icon.  VISUAL-LEN accounts for the icons'
 two-cell images."
   (let (kinds)
     (dolist (sf shells)
-      (let* ((buf (aref sf 0))
+      (let* ((buf (agent-shell-studio--shell-row-buffer sf))
              (name (agent-shell-studio--agent-name buf))
              (name (if (string-empty-p name) "?" name))
              (hit (assoc name kinds)))
@@ -848,13 +847,13 @@ two-cell images."
   "Return three Git rows for DIR from FIELDS, within INNER-WIDTH columns.
 The rows show the checkout path, status and counts, then the branch.
 Only the second row follows the Git status alignment setting."
-  (let* ((mbuf (aref fields 0))
-         (branch (if mbuf (aref fields 1)
+  (let* ((mbuf (agent-shell-studio--git-row-buffer fields))
+         (branch (if mbuf (agent-shell-studio--git-row-branch fields)
                    (if (agent-shell-studio--virtual-workspace-p dir)
                        "(virtual workspace)" "(no magit)")))
-         (status-text (aref fields 2))
-         (status-face (aref fields 3))
-         (ahead-behind (aref fields 4))
+         (status-text (agent-shell-studio--git-row-status fields))
+         (status-face (agent-shell-studio--git-row-face fields))
+         (ahead-behind (agent-shell-studio--git-row-divergence fields))
          (folder (agent-shell-studio--folder-icon 'font-lock-keyword-face))
          (folder-width (if folder 3 0))
          (icon (and mbuf (agent-shell-studio-git--git-icon)))
@@ -897,12 +896,12 @@ Only the second row follows the Git status alignment setting."
 (defun agent-shell-studio--header-rows (dir fields inner-width _expanded)
   "Return the two header rows for DIR from FIELDS, given INNER-WIDTH.
 Show the workspace label and checkout count above agent and activity counts."
-  (let* ((shells (aref fields 5))
+  (let* ((shells (agent-shell-studio--workspace-row-shells fields))
          (title (gethash dir agent-shell-studio--titles))
          (path (agent-shell-studio-card--single-line (agent-shell-studio--workspace-label dir)))
          (folder (agent-shell-studio--folder-icon 'font-lock-keyword-face))
          (icon (agent-shell-studio-git--git-icon))
-         (checkouts (aref fields 10))
+         (checkouts (agent-shell-studio--workspace-row-checkouts fields))
          (count (length (seq-filter #'agent-shell-studio-repository-context checkouts)))
          (git (if (> count 0) (format "%s %d" (or icon "Git") count) ""))
          (kinds (agent-shell-studio--agent-kind-summary shells))
@@ -925,8 +924,8 @@ Show the workspace label and checkout count above agent and activity counts."
   "Render the Git child in FIELDS as three rows of WIDTH columns.
 Use DIRECTORY when FIELDS has no checkout path.  LEFT-IS-SAME puts the
 guide on the left; SELECTED highlights it."
-  (let ((buffer (aref fields 0))
-        (rows (agent-shell-studio--git-header-rows (or (aref fields 5) directory "") fields
+  (let ((buffer (agent-shell-studio--git-row-buffer fields))
+        (rows (agent-shell-studio--git-header-rows (or (agent-shell-studio--git-row-checkout fields) directory "") fields
                                                   (- width agent-shell-studio-subtab-indent 5) t)))
     (mapcar (lambda (row)
               (list :left (propertize
@@ -971,9 +970,9 @@ Each tab closes before its children.  A change of indentation joins the
 current bottom and next top on one shared line; the last tab has only its
 own bottom border.  The continuous panel border keeps its column."
   (let* ((indent (agent-shell-studio--shell-indent
-                  (agent-shell-studio--shell-depth fields) width))
+                  (agent-shell-studio--shell-row-depth fields) width))
          (next-indent (if next (agent-shell-studio--shell-indent
-                                (agent-shell-studio--shell-depth next) width)
+                                (agent-shell-studio--shell-row-depth next) width)
                         indent))
          (agent-shell-studio-subtab-indent (min indent next-indent))
          (row (agent-shell-studio--child-separator
@@ -997,13 +996,13 @@ Below the header, show separate Agent and Git groups when expanded."
          (width (+ inner-width 4))
          (agent-shell-studio-subtab-indent (max 0 (min agent-shell-studio-subtab-indent (- width 6))))
          (left-is-same (not (eq (and agent-shell-studio-card--spec (agent-shell-studio-card-spec-side agent-shell-studio-card--spec)) 'right)))
-         (shells (aref fields 5)) (magits (agent-shell-studio--magits fields))
+         (shells (agent-shell-studio--workspace-row-shells fields)) (magits (agent-shell-studio--workspace-row-magits fields))
          (selected-p (equal dir agent-shell-studio-card--selected-id))
-         (agent (when selected-p (or (aref fields 6)
-                                     (agent-shell-studio--remembered-shell dir (mapcar (lambda (sf) (aref sf 0)) shells))
-                                     (and shells (aref (car shells) 0)))))
+         (agent (when selected-p (or (agent-shell-studio--workspace-row-selected-shell fields)
+                                     (agent-shell-studio--remembered-shell dir (mapcar #'agent-shell-studio--shell-row-buffer shells))
+                                     (and shells (agent-shell-studio--shell-row-buffer (car shells))))))
          (git (when selected-p (or (gethash dir agent-shell-studio--last-magit)
-                                   (and magits (aref (car magits) 0)))))
+                                   (and magits (agent-shell-studio--git-row-buffer (car magits))))))
          (expanded (and (or shells magits) (or (not agent-shell-studio-collapse-others) selected-p))))
     (setq agent-shell-studio--card-ended-frameless (and expanded t))
     (append
@@ -1016,7 +1015,7 @@ Below the header, show separate Agent and Git groups when expanded."
            (list (agent-shell-studio--group-row "Agent sessions" width left-is-same)
                  (agent-shell-studio--child-separator width left-is-same 'top))
            (cl-loop for (sf . rest) on shells
-                    for selected = (eq (aref sf 0) agent)
+                    for selected = (eq (agent-shell-studio--shell-row-buffer sf) agent)
                     append (agent-shell-studio--sub-rows-for-shell sf selected width left-is-same)
                     append (agent-shell-studio--shell-separators
                             sf (car rest) width left-is-same))))
@@ -1025,7 +1024,7 @@ Below the header, show separate Agent and Git groups when expanded."
            (list (agent-shell-studio--group-row "Git worktrees" width left-is-same)
                  (agent-shell-studio--child-separator width left-is-same 'top))
            (cl-loop for (mf . rest) on magits
-                    for selected = (eq (aref mf 0) git)
+                    for selected = (eq (agent-shell-studio--git-row-buffer mf) git)
                     append (agent-shell-studio--sub-rows-for-magit mf selected width left-is-same dir)
                     collect (agent-shell-studio--child-separator width left-is-same
                               (unless rest 'bottom))))))))))
@@ -1092,7 +1091,7 @@ The selected style is included when saving workspace state."
       ;; sub-tab area match the selection immediately.
       (when-let* ((entry (assoc agent-shell-studio-card--selected-id
                                 agent-shell-studio-card--entries))
-                  ((not (aref (cdr entry) 7))))
+                  ((not (agent-shell-studio--workspace-row-selected-p (cdr entry)))))
         (agent-shell-studio--resync))
       (agent-shell-studio--reconcile-dead-checkouts)
       (agent-shell-studio--position-at-navigation))))
@@ -1657,9 +1656,9 @@ See `agent-shell-studio--jump-row' for the display and target fields."
         (push (agent-shell-studio--jump-row :path path :workspace-id dir
                                            :detail (agent-shell-studio--jump-project-detail dir))
               rows)
-        (dolist (sf (aref fields 5))
-          (let* ((buf (aref sf 0))
-                 (status (aref sf 2))
+        (dolist (sf (agent-shell-studio--workspace-row-shells fields))
+          (let* ((buf (agent-shell-studio--shell-row-buffer sf))
+                 (status (agent-shell-studio--shell-row-status sf))
                  (status-raw (substring-no-properties status))
                  (icon-cell (agent-shell-studio-agent--agent-icon buf))
                  (agent (propertize (agent-shell-studio--agent-name buf)
@@ -1668,25 +1667,25 @@ See `agent-shell-studio--jump-row' for the display and target fields."
                    :path path :workspace-id dir :child buf
                    :description (concat (agent-shell-studio--grid-glyph "nf-md-tag" "#" 'font-lock-keyword-face)
                                         " " (agent-shell-studio-card--single-line
-                                             (or (aref sf 6)
-                                                 (aref sf 1))))
-                   :status (if (and (aref sf 7) (string= status-raw "Ready"))
+                                             (or (agent-shell-studio--shell-row-label sf)
+                                                 (agent-shell-studio--shell-row-name sf))))
+                   :status (if (and (agent-shell-studio--shell-row-done sf) (string= status-raw "Ready"))
                                (cons (concat (agent-shell-studio--activity-icon
                                               "nf-md-checkbox_marked_circle" "✓" nil) " Done")
                                      'success)
                              (cons status-raw (get-text-property 0 'face status)))
                    :detail (if (> (cdr icon-cell) 0) (concat (car icon-cell) " " agent) agent))
                   rows)))
-        (dolist (mf (agent-shell-studio--magits fields))
-          (let ((checkout (aref mf 5))
-                (status (aref mf 2)))
+        (dolist (mf (agent-shell-studio--workspace-row-magits fields))
+          (let ((checkout (agent-shell-studio--git-row-checkout mf))
+                (status (agent-shell-studio--git-row-status mf)))
             (push (agent-shell-studio--jump-row
                    :path (concat (when folder (concat folder " ")) (agent-shell-studio-card--single-line (or checkout dir)))
-                   :workspace-id dir :child (aref mf 0)
+                   :workspace-id dir :child (agent-shell-studio--git-row-buffer mf)
                    :description (concat (when git-icon (concat git-icon " "))
                                         (agent-shell-studio-card--single-line
-                                         (or (aref mf 1) "")))
-                   :status (and status (cons status (aref mf 3)))
+                                         (or (agent-shell-studio--git-row-branch mf) "")))
+                   :status (and status (cons status (agent-shell-studio--git-row-face mf)))
                    :detail (or (and checkout (agent-shell-studio--repo-kind checkout)) ""))
                   rows)))))
     (nreverse rows)))
@@ -2245,7 +2244,7 @@ If no shell is selected, offer to kill the workspace's Magit buffer."
             (agent-shell-studio-agent--stop))
           (agent-shell-studio--schedule-refresh 0.1)))
     (when-let* ((entry (assoc agent-shell-studio-card--selected-id agent-shell-studio-card--entries))
-                (mbuf (aref (cdr entry) 0))
+                (mbuf (agent-shell-studio--workspace-row-selected-magit (cdr entry)))
                 ((yes-or-no-p (format "Kill %s? " (buffer-name mbuf)))))
       (kill-buffer mbuf)
       (agent-shell-studio-refresh))))
@@ -2500,7 +2499,7 @@ to name its parent workspace."
   "Swap the selected Magit tab with the Git tab at relative offset DELTA."
   (let* ((buffer (agent-shell-studio--selected-magit))
          (fields (cdr (assoc agent-shell-studio-card--selected-id agent-shell-studio-card--entries)))
-         (buffers (mapcar (lambda (mf) (aref mf 0)) (agent-shell-studio--magits fields)))
+         (buffers (mapcar #'agent-shell-studio--git-row-buffer (agent-shell-studio--workspace-row-magits fields)))
          (index (seq-position buffers buffer))
          (target (and index (+ index delta))))
     (if (or (null target) (< target 0) (>= target (length buffers)))

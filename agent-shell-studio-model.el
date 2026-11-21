@@ -10,6 +10,7 @@
 ;;; Code:
 
 (require 'agent-shell-studio-core)
+(require 'agent-shell-studio-rows)
 (require 'agent-shell-studio-repository)
 (require 'agent-shell-studio-card)
 (require 'agent-shell-studio-agent)
@@ -63,7 +64,7 @@ Names are captured and restored with the corresponding workspace record.")
       (let* ((id (car entry)) (fields (cdr entry))
              (children (agent-shell-studio--children fields)))
         (if (and children (or (not agent-shell-studio-collapse-others)
-                                    (aref fields 6) (aref fields 7)))
+                                    (agent-shell-studio--workspace-row-selected-shell fields) (agent-shell-studio--workspace-row-selected-p fields)))
             (dolist (buffer children) (push (cons id buffer) positions))
           (push (cons id nil) positions))))
     (nreverse positions)))
@@ -99,10 +100,10 @@ Entries whose buffer is gone are ignored at lookup time.")
 The shell last selected in DIR when it still exists, else the first
 shell of DIR's entry in ENTRIES."
   (when-let* ((entry (assoc dir entries))
-              (shells (aref (cdr entry) 5)))
+              (shells (agent-shell-studio--workspace-row-shells (cdr entry))))
     (or (agent-shell-studio--remembered-shell
-         dir (mapcar (lambda (sf) (aref sf 0)) shells))
-        (aref (car shells) 0))))
+         dir (mapcar #'agent-shell-studio--shell-row-buffer shells))
+        (agent-shell-studio--shell-row-buffer (car shells)))))
 
 ;;; --- Entries -------------------------------------------------------
 
@@ -170,20 +171,16 @@ WORKSPACE-ID selects a provider membership for a shared child buffer."
        (or (provided-mode-derived-p (buffer-local-value 'major-mode buffer) 'agent-shell-mode)
            (buffer-local-value 'agent-shell-studio--registered-workspace-id buffer))))
 
-(defun agent-shell-studio--magits (fields)
-  "Return the ordered Git children of FIELDS."
-  (aref fields 8))
-
 (defun agent-shell-studio--children (fields)
   "Return every selectable Agent and Git child of FIELDS in display order."
-  (append (mapcar (lambda (sf) (aref sf 0)) (aref fields 5))
-          (mapcar (lambda (mf) (aref mf 0)) (agent-shell-studio--magits fields))))
+  (append (mapcar #'agent-shell-studio--shell-row-buffer (agent-shell-studio--workspace-row-shells fields))
+          (mapcar #'agent-shell-studio--git-row-buffer (agent-shell-studio--workspace-row-magits fields))))
 
 (defun agent-shell-studio--default-magit (entries id)
   "Return the remembered live Magit buffer for ID in ENTRIES.
 If it is no longer available, return the first live Git child, or nil."
   (when-let* ((fields (cdr (assoc id entries))))
-    (let ((buffers (mapcar (lambda (mf) (aref mf 0)) (agent-shell-studio--magits fields))))
+    (let ((buffers (mapcar #'agent-shell-studio--git-row-buffer (agent-shell-studio--workspace-row-magits fields))))
       (setq buffers (seq-filter #'buffer-live-p buffers))
       (or (and (memq (gethash id agent-shell-studio--last-magit) buffers)
                (gethash id agent-shell-studio--last-magit))
@@ -302,13 +299,9 @@ summaries.")
 
 (defun agent-shell-studio--shell-fields (buf)
   "Collect the sidebar fields for shell BUF.
-The vector contains [BUF NAME STATUS MODE MODEL PERMS LABEL DONE
-DURATION PARENT DEPTH DISPLAY USAGE].  DISPLAY is an optional (ID . TITLE)
-pair; USAGE is the visible context-usage string.
-DONE tracks background completions: set when the status crosses
-Working -> Ready while the buffer is not shown in any window, cleared
-once the buffer is displayed again — an unseen-update marker.
-DURATION is the current or most recently completed turn in seconds."
+Return an `agent-shell-studio--shell-row'.  Its done field marks a
+Working to Ready transition while BUF was hidden and clears when BUF
+is displayed.  Duration is the current or last turn in seconds."
   (let* ((status (agent-shell-studio-agent--get-combined-status buf))
          (raw (substring-no-properties status))
          (prev (gethash buf agent-shell-studio--status-log)))
@@ -321,13 +314,14 @@ DURATION is the current or most recently completed turn in seconds."
     (let* ((label (agent-shell-studio-agent--get-label buf))
            (display (run-hook-with-args-until-success
                      'agent-shell-studio-shell-session-display-functions buf label)))
-      (vector buf (buffer-name buf) status
-              (agent-shell-studio-agent--get-session-mode buf)
-              (agent-shell-studio-agent--get-model-id buf)
-              (agent-shell-studio-agent--count-pending-permissions buf)
-              label (and (gethash buf agent-shell-studio--unseen-done) t)
-              (agent-shell-studio-agent--get-turn-duration buf status)
-              nil 0 display (agent-shell-studio-agent--get-context-usage buf)))))
+      (agent-shell-studio--make-shell-row
+       :buffer buf :name (buffer-name buf) :status status :label label :display display
+       :mode (agent-shell-studio-agent--get-session-mode buf)
+       :model (agent-shell-studio-agent--get-model-id buf)
+       :permissions (agent-shell-studio-agent--count-pending-permissions buf)
+       :done (and (gethash buf agent-shell-studio--unseen-done) t)
+       :duration (agent-shell-studio-agent--get-turn-duration buf status)
+       :usage (agent-shell-studio-agent--get-context-usage buf)))))
 
 (defvar-local agent-shell-studio--restored-memberships nil
   "Memberships from the last slot, used only when no provider supplies them.")
@@ -554,23 +548,23 @@ Each sent prompt assigns a new negative rank to put its shell first.")
 
 (defun agent-shell-studio--shell-killed-p (fields)
   "Return non-nil if the shell described by FIELDS is killed."
-  (string= (substring-no-properties (aref fields 2)) "Killed"))
+  (string= (substring-no-properties (agent-shell-studio--shell-row-status fields)) "Killed"))
 
 (defun agent-shell-studio--shell-fields-less-p (a b order)
   "Compare shell fields A and B by ORDER, putting killed shells last."
   (let ((killed-a (agent-shell-studio--shell-killed-p a))
         (killed-b (agent-shell-studio--shell-killed-p b)))
     (if (eq killed-a killed-b)
-        (< (agent-shell-studio--shell-rank (aref a 0) order)
-           (agent-shell-studio--shell-rank (aref b 0) order))
+        (< (agent-shell-studio--shell-rank (agent-shell-studio--shell-row-buffer a) order)
+           (agent-shell-studio--shell-rank (agent-shell-studio--shell-row-buffer b) order))
       killed-b)))
 
 (defun agent-shell-studio--sort-shell-fields (shell-fields)
   "Sort SHELL-FIELDS by latest sent prompt, then saved or first-seen order.
 Keep killed shells at the bottom."
   (dolist (sf shell-fields)
-    (unless (gethash (aref sf 0) agent-shell-studio--shell-order)
-      (puthash (aref sf 0)
+    (unless (gethash (agent-shell-studio--shell-row-buffer sf) agent-shell-studio--shell-order)
+      (puthash (agent-shell-studio--shell-row-buffer sf)
                (setq agent-shell-studio--shell-order-next
                      (1+ agent-shell-studio--shell-order-next))
                agent-shell-studio--shell-order)))
@@ -589,11 +583,7 @@ Keep killed shells at the bottom."
 
 (defun agent-shell-studio--shell-parent (fields)
   "Return the parent buffer appended to shell FIELDS, or nil."
-  (aref fields 9))
-
-(defun agent-shell-studio--shell-depth (fields)
-  "Return the nesting depth of shell FIELDS."
-  (aref fields 10))
+  (when (> (length fields) 9) (agent-shell-studio--shell-row-parent fields)))
 
 (defun agent-shell-studio--nest-shell-fields (shell-fields)
   "Group sorted SHELL-FIELDS beneath their provider-supplied parents.
@@ -603,7 +593,7 @@ ties.  Missing, dead and
 self parents are ignored; every member of a cycle becomes a root.
 The input list and vectors are not modified."
   (if (null agent-shell-studio-shell-parent-functions) shell-fields
-    (let ((buffers (mapcar (lambda (sf) (aref sf 0)) shell-fields))
+    (let ((buffers (mapcar #'agent-shell-studio--shell-row-buffer shell-fields))
           (parents (make-hash-table :test #'eq))
           (done (make-hash-table :test #'eq))
           (children (make-hash-table :test #'eq)))
@@ -631,7 +621,7 @@ The input list and vectors are not modified."
       (if (zerop (hash-table-count parents)) shell-fields
         (let ((branch-order (make-hash-table :test #'eq)))
           (dolist (sf shell-fields)
-            (let* ((buffer (aref sf 0))
+            (let* ((buffer (agent-shell-studio--shell-row-buffer sf))
                    (parent (gethash buffer parents))
                    (rank (gethash buffer agent-shell-studio--shell-order 0)))
               (push sf (gethash parent children))
@@ -647,10 +637,10 @@ The input list and vectors are not modified."
                   result)
               (while pending
                 (let* ((node (pop pending)) (sf (car node)) (depth (cdr node))
-                       (buffer (aref sf 0))
+                       (buffer (agent-shell-studio--shell-row-buffer sf))
                        (fields (copy-sequence sf)))
-                  (aset fields 9 (gethash buffer parents))
-                  (aset fields 10 depth)
+                  (setf (agent-shell-studio--shell-row-parent fields) (gethash buffer parents)
+                        (agent-shell-studio--shell-row-depth fields) depth)
                   (push fields result)
                   (dolist (child (reverse (ordered buffer)))
                     (push (cons child (1+ depth)) pending))))
@@ -701,7 +691,11 @@ Each Git child is [BUFFER BRANCH STATUS FACE AHEAD-BEHIND CHECKOUT]."
               (setq agent-shell-studio--observed-magit-directory default-directory)))
           (when-let* ((checkout (agent-shell-studio--checkout buf))
                       (fields (agent-shell-studio--magit-fields checkout buf)))
-            (puthash buf (vconcat (list buf) fields (list checkout)) git-children)
+            (pcase-let ((`(,branch ,status ,face ,divergence) fields))
+              (puthash buf (agent-shell-studio--make-git-row
+                            :buffer buf :branch branch :status status :face face
+                            :divergence divergence :checkout checkout)
+                       git-children))
             (add (agent-shell-studio--family-id checkout) buf :magit checkout))))
       (let ((shells (agent-shell-buffers)))
         (dolist (buf (seq-filter #'buffer-live-p (if (listp shells) shells (list shells))))
@@ -727,9 +721,9 @@ Each Git child is [BUFFER BRANCH STATUS FACE AHEAD-BEHIND CHECKOUT]."
                           (cl-stable-sort
                            (mapcar #'agent-shell-studio--shell-fields (cadr cell))
                            (lambda (a b) (agent-shell-studio--checkout-lessp
-                                          (agent-shell-studio--checkout (aref a 0))
-                                          (agent-shell-studio--checkout (aref b 0)) id))))))
-                (shell-bufs (mapcar (lambda (sf) (aref sf 0)) shells))
+                                          (agent-shell-studio--checkout (agent-shell-studio--shell-row-buffer a))
+                                          (agent-shell-studio--checkout (agent-shell-studio--shell-row-buffer b)) id))))))
+                (shell-bufs (mapcar #'agent-shell-studio--shell-row-buffer shells))
                 (active (equal id agent-shell-studio-card--selected-id))
                 (selected-magit (or (and (memq (gethash id agent-shell-studio--last-magit) magits)
                                          (gethash id agent-shell-studio--last-magit)) (car magits)))
@@ -737,7 +731,7 @@ Each Git child is [BUFFER BRANCH STATUS FACE AHEAD-BEHIND CHECKOUT]."
                                          agent-shell-studio--selected-shell)
                                     (agent-shell-studio--remembered-shell id shell-bufs) (car shell-bufs)))
                 (git-fields (mapcar (lambda (buffer) (gethash buffer git-children)) magits))
-                (selected-fields (seq-find (lambda (mf) (eq (aref mf 0) selected-magit)) git-fields))
+
                 (checkouts (delete-dups
                             (mapcar #'agent-shell-studio--checkout (append magits shell-bufs)))))
            (setq checkouts (sort checkouts (lambda (a b) (agent-shell-studio--checkout-lessp a b id))))
@@ -745,13 +739,10 @@ Each Git child is [BUFFER BRANCH STATUS FACE AHEAD-BEHIND CHECKOUT]."
            (when selected-shell (puthash id selected-shell agent-shell-studio--last-shell))
            (if selected-magit (puthash id selected-magit agent-shell-studio--last-magit)
              (remhash id agent-shell-studio--last-magit))
-           (cons id (vector selected-magit
-                            (and selected-fields (aref selected-fields 1))
-                            (and selected-fields (aref selected-fields 2))
-                            (and selected-fields (aref selected-fields 3))
-                            (and selected-fields (aref selected-fields 4))
-                            shells (and active selected-shell) active git-fields
-                            selected-magit checkouts))))
+           (cons id (agent-shell-studio--make-workspace-row
+                     :selected-magit selected-magit
+                     :shells shells :selected-shell (and active selected-shell)
+                     :selected-p active :magits git-fields :checkouts checkouts))))
        (sort ids #'agent-shell-studio-project-lessp)))))
 
 (provide 'agent-shell-studio-model)
