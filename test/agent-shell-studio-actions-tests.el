@@ -1,0 +1,193 @@
+;;; agent-shell-studio-actions-tests.el --- Layout action tests -*- lexical-binding: t; -*-
+
+;; Copyright (C) 2026 Alexander Dergachev
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Commentary:
+
+;; Exercise the package commands directly.  Scratch buffers stand in for
+;; sessions; no agent, clipboard, external command or session store is used.
+
+;;; Code:
+
+(require 'ert)
+(require 'cl-lib)
+(require 'agent-shell)
+(require 'agent-shell-studio-layout)
+
+(defconst agent-shell-studio-actions-tests--sends
+  '((agent-shell-studio-state-send-file-to-layout-agent-shell
+     agent-shell-send-file source)
+    (agent-shell-studio-state-send-other-file-to-layout-agent-shell
+     agent-shell-send-other-file source)
+    (agent-shell-studio-state-send-region-to-layout-agent-shell
+     agent-shell-send-region-to source)
+    (agent-shell-studio-state-send-screenshot-to-layout-agent-shell
+     agent-shell-send-screenshot target)
+    (agent-shell-studio-state-send-clipboard-image-to-layout-agent-shell
+     agent-shell-send-clipboard-image target)
+    (agent-shell-studio-state-send-dwim-to-layout-agent-shell
+     agent-shell-send-dwim source)
+    (agent-shell-studio-state-send-shell-output-to-layout-agent-shell
+     agent-shell-insert-shell-command-output target))
+  "Studio commands, upstream actions, and where they must run.")
+
+(ert-deftest agent-shell-studio-actions-tests-seven-sends ()
+  "Send from a foreign editor, choosing once only for an ambiguous layout."
+  (with-temp-buffer
+    (let ((target (current-buffer)))
+      (setq-local major-mode 'agent-shell-mode)
+      (with-temp-buffer
+        (let ((source (current-buffer))
+              (current-prefix-arg nil)
+              (window-persistent-parameters
+               (cons '(agent-shell-studio-layout-role . t)
+                     window-persistent-parameters)))
+          (save-window-excursion
+            (delete-other-windows)
+            (let* ((editor (selected-window))
+                   (shell (split-window editor nil 'right)))
+              (set-window-buffer editor source)
+              (set-window-buffer shell target)
+              (set-window-parameter editor 'agent-shell-studio-layout-role :editor)
+              (set-window-parameter shell 'agent-shell-studio-layout-role
+                                    :agent-shell)
+              (dolist (ambiguous '(nil t))
+                ;; A second distinct role buffer must ask, not pick the first.
+                (when ambiguous
+                  (setq-local major-mode 'agent-shell-mode)
+                  (set-window-parameter editor 'agent-shell-studio-layout-role
+                                        :agent-shell))
+                (pcase-dolist (`(,command ,upstream ,context)
+                               agent-shell-studio-actions-tests--sends)
+                  (ert-info ((format "%S, ambiguous: %S" command ambiguous))
+                    (let ((choices 0) enabled observed)
+                      (cl-letf (((symbol-function 'agent-shell-studio--ensure-enabled)
+                                 (lambda () (setq enabled t)))
+                                ((symbol-function 'agent-shell--read-shell-buffer)
+                                 (lambda (&rest _) (cl-incf choices) target))
+                                ((symbol-function upstream)
+                                 (lambda ()
+                                   (interactive)
+                                   (setq observed
+                                         (list enabled (current-buffer)
+                                               (agent-shell--read-shell-buffer)
+                                               (agent-shell-shell-buffer
+                                                :no-create t))))))
+                        (call-interactively command))
+                      (should (equal observed
+                                     (list t (if (eq context 'source) source target)
+                                           target target)))
+                      (should (= choices (if ambiguous 1 0)))
+                      (should (eq (current-buffer) source)))))))))))))
+
+(ert-deftest agent-shell-studio-actions-tests-missing-capabilities ()
+  "Report an absent API before enabling Studio or touching a shell."
+  (pcase-dolist
+      (`(,command ,missing)
+       '((agent-shell-studio-state-save-layout-agent-traffic
+          agent-shell-save-traffic)
+         (agent-shell-studio-state-toggle-codex-planning
+          agent-shell-config-option)
+         (agent-shell-studio-state-toggle-codex-planning
+          agent-shell-set-config-option-value)))
+    (ert-info ((symbol-name missing))
+      (cl-letf (((symbol-function 'agent-shell-config-option)
+                 (lambda (&rest _) (ert-fail "Queried an unsupported shell")))
+                ((symbol-function 'agent-shell-set-config-option-value)
+                 (lambda (&rest _) (ert-fail "Mutated an unsupported shell")))
+                ((symbol-function 'agent-shell-studio--ensure-enabled)
+                 (lambda () (ert-fail "Enabled Studio for an unsupported action")))
+                ((symbol-function 'agent-shell-studio-state--agent-shell-command-buffer)
+                 (lambda () (ert-fail "Resolved a target for an unsupported action"))))
+        (cl-letf (((symbol-function missing) nil))
+          (let ((err (should-error (call-interactively command) :type 'user-error)))
+            (should (string-match-p (symbol-name missing)
+                                    (error-message-string err)))))))))
+
+(ert-deftest agent-shell-studio-actions-tests-reject-unadvertised-mode ()
+  "An unadvertised planning value cannot enable Studio or change options."
+  (with-temp-buffer
+    (let ((target (current-buffer)))
+      (cl-letf (((symbol-function 'agent-shell-studio-state--agent-shell-command-buffer)
+                 (lambda () target))
+                ((symbol-function 'agent-shell-config-option)
+                 (lambda (&rest args)
+                   (should (equal args (list :shell-buffer target
+                                             :id "collaboration_mode")))
+                   '((:current-value . "default")
+                     (:options . (((:value . "default")))))))
+                ((symbol-function 'agent-shell-set-config-option-value)
+                 (lambda (&rest _) (ert-fail "Changed an unadvertised option")))
+                ((symbol-function 'agent-shell-studio--ensure-enabled)
+                 (lambda () (ert-fail "Enabled Studio for an unavailable mode"))))
+        (should-error (agent-shell-studio-state-toggle-codex-planning)
+                      :type 'user-error)))))
+
+(ert-deftest agent-shell-studio-actions-tests-remote-command-host ()
+  "Never run a remote shell's command on the editor's local host."
+  (with-temp-buffer
+    (let ((target (current-buffer))
+          (remote "/ssh:studio.invalid:/work/"))
+      (setq-local major-mode 'agent-shell-mode default-directory remote)
+      (with-temp-buffer
+        (let ((current-prefix-arg nil)
+              (supported (version<= "0.98.2" agent-shell--version))
+              enabled prompted launch output)
+          (unwind-protect
+              (cl-letf (((symbol-function 'agent-shell-studio-state--layout-agent-shell-buffer)
+                         #'ignore)
+                        ((symbol-function 'agent-shell--read-shell-buffer)
+                         (lambda (&rest _) target))
+                        ((symbol-function 'agent-shell-studio--ensure-enabled)
+                         (lambda () (setq enabled t)))
+                        ((symbol-function 'read-string)
+                         (lambda (&rest _)
+                           (setq prompted t)
+                           "studio-test-command"))
+                        ((symbol-function 'agent-shell--build-command-for-execution)
+                         #'identity)
+                        ((symbol-function 'make-process)
+                         (lambda (&rest args)
+                           (setq output (plist-get args :buffer)
+                                 launch (list default-directory
+                                              (plist-get args :file-handler)))
+                           (throw 'launched t))))
+                (if supported
+                    (progn
+                      (should (catch 'launched
+                                (agent-shell-studio-state-send-shell-output-to-layout-agent-shell)
+                                nil))
+                      (should (equal launch (list remote t)))
+                      (should enabled)
+                      (should prompted))
+                  (let ((err (catch 'launched
+                               (should-error
+                                (agent-shell-studio-state-send-shell-output-to-layout-agent-shell)
+                                :type 'user-error))))
+                    (should-not launch)
+                    (should-not prompted)
+                    (should-not enabled)
+                    (should (string-match-p "[Rr]emote" (error-message-string err))))))
+            (when (buffer-live-p output) (kill-buffer output))))))))
+
+(ert-deftest agent-shell-studio-actions-tests-remote-editor-local-command ()
+  "A remote editor must not prevent command output for a local agent."
+  (with-temp-buffer
+    (let ((target (current-buffer)) (local temporary-file-directory))
+      (setq-local major-mode 'agent-shell-mode default-directory local)
+      (with-temp-buffer
+        (setq-local default-directory "/ssh:editor.invalid:/work/")
+        (let (invoked)
+          (cl-letf (((symbol-function 'agent-shell-studio-state--layout-agent-shell-buffer)
+                     (lambda () target))
+                    ((symbol-function 'agent-shell-studio--ensure-enabled) #'ignore)
+                    ((symbol-function 'agent-shell-insert-shell-command-output)
+                     (lambda ()
+                       (interactive)
+                       (setq invoked (list (current-buffer) default-directory)))))
+            (agent-shell-studio-state-send-shell-output-to-layout-agent-shell))
+          (should (equal invoked (list target local))))))))
+
+(provide 'agent-shell-studio-actions-tests)
+;;; agent-shell-studio-actions-tests.el ends here
