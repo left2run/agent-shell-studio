@@ -143,7 +143,7 @@
   (with-temp-buffer
     (let ((agent-shell-studio-buffer-name (buffer-name))
           (agent-shell-studio--titles (make-hash-table :test #'equal))
-          (agent-shell-studio-jump-split-by-type nil)
+          (agent-shell-studio-jump-use-helm nil)
           (agent-shell-studio--last-shell (make-hash-table :test #'equal))
           (agent-shell-studio--last-magit (make-hash-table :test #'equal)))
       (setq agent-shell-studio-card--entries

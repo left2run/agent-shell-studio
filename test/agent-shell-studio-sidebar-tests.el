@@ -2373,12 +2373,72 @@
       (agent-shell-studio--jump-stripe-rows)
       (should (zerop (buffer-size))))))
 
+(defun wmt--jump-picker-result ()
+  "Run the jump command and capture the candidates offered by each picker."
+  (with-temp-buffer
+    (let ((agent-shell-studio-buffer-name (buffer-name))
+          (agent-shell-studio-global-mode t)
+          (agent-shell-studio-card--entries '(cached))
+          result)
+      (cl-letf (((symbol-function 'agent-shell-studio--jump-rows)
+                 (lambda ()
+                   (list (agent-shell-studio--jump-row :path "A" :workspace-id "A")
+                         (agent-shell-studio--jump-row :path "A" :workspace-id "A" :child 'chat
+                                                      :description "Chat" :status '("Working" . warning))
+                         (agent-shell-studio--jump-row :path "B" :workspace-id "B"))))
+                ((symbol-function 'helm)
+                 (lambda (&rest args)
+                   (setq result
+                         (cons 'helm
+                               (mapcar (lambda (source)
+                                         (cons (alist-get 'name source)
+                                               (mapcar #'cdr (alist-get 'candidates source))))
+                                       (plist-get args :sources))))))
+                ((symbol-function 'completing-read)
+                 (lambda (_prompt candidates &rest _)
+                   (setq result (cons 'completion (mapcar #'cdr candidates)))
+                   nil)))
+        (agent-shell-studio-jump))
+      result)))
+
+(ert-deftest agent-shell-studio-jump/automatic-picker-respects-grouping ()
+  "Use Helm when installed and ordinary completion otherwise, in either order."
+  (let ((available (require 'helm nil t)))
+    (let ((agent-shell-studio-jump-split-by-type nil))
+      (should (equal (wmt--jump-picker-result)
+                     (if available '(helm ("Workspaces" ("A") ("A" . chat) ("B")))
+                       '(completion ("A") ("A" . chat) ("B"))))))
+    (let ((agent-shell-studio-jump-split-by-type t))
+      (should (equal (wmt--jump-picker-result)
+                     (if available '(helm ("Working" ("A" . chat))
+                                          ("Projects" ("A") ("B"))
+                                          ("Agent Shells" ("A" . chat)))
+                       '(completion ("A") ("B") ("A" . chat))))))))
+
+(ert-deftest agent-shell-studio-jump/opt-out-never-loads-helm ()
+  "Opting out keeps ordinary completion even when type grouping is enabled."
+  (let ((agent-shell-studio-jump-use-helm nil)
+        (agent-shell-studio-jump-split-by-type t)
+        (original (symbol-function 'require)))
+    (cl-letf (((symbol-function 'require)
+               (lambda (feature &rest args)
+                 (when (eq feature 'helm) (ert-fail "Tried to load Helm despite opt-out"))
+                 (apply original feature args))))
+      (should (equal (wmt--jump-picker-result) '(completion ("A") ("B") ("A" . chat)))))))
+
+(ert-deftest agent-shell-studio--jump-helm/empty-sidebar ()
+  "An empty sidebar should report the same user error as ordinary completion."
+  (let ((agent-shell-studio-card--entries nil))
+    (cl-letf (((symbol-function 'helm) (lambda (&rest _) (ert-fail "Opened an empty picker"))))
+      (should-error (agent-shell-studio--jump-helm) :type 'user-error))))
+
 (ert-deftest agent-shell-studio--jump-helm/stripes-local-to-session ()
   "Register striping locally while preserving the existing update hooks."
   (skip-unless (require 'helm nil t))
-  (let ((helm-after-update-hook '(ignore))
+  (let ((agent-shell-studio-jump-split-by-type t)
+        (helm-after-update-hook '(ignore))
         (rows (list (agent-shell-studio--jump-row :path "A" :workspace-id "A" :description "main"
-                                               :status '("Clean" . success) :detail "original")))
+                                                 :status '("Clean" . success) :detail "original")))
         captured)
     (cl-letf (((symbol-function 'agent-shell-studio--jump-rows)
                (lambda () rows))

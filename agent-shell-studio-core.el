@@ -36,12 +36,17 @@ Use `agent-shell-studio-toggle-collapse' to toggle this setting."
   :type 'integer
   :group 'agent-shell-studio)
 
+(defcustom agent-shell-studio-jump-use-helm t
+  "Use Helm for the workspace jump picker when available.
+If nil, or if Helm is not installed, use `completing-read' instead."
+  :type 'boolean
+  :group 'agent-shell-studio)
+
 (defcustom agent-shell-studio-jump-split-by-type nil
-  "When non-nil, list workspaces before their children in the jump table.
-With Helm, split workspaces, Agent sessions and Git worktrees into
-sections.  Waiting and Done shells also appear under Needs Attention;
-active shells with status Working appear under Working.
-When nil, list each workspace followed by its Agent and Git tabs."
+  "Group jump candidates by type instead of listing each workspace with its tabs.
+With Helm, show separate sections for Projects, Agent Shells and Git
+worktrees, with Needs Attention and Working sections when applicable.
+With ordinary completion, list all workspace headers before the child rows."
   :type 'boolean
   :group 'agent-shell-studio)
 

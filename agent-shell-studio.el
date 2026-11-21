@@ -1768,13 +1768,13 @@ extends across the window without adding searchable padding."
           (forward-line 1))))))
 
 (defun agent-shell-studio--jump-helm ()
-  "Multi-source Helm session for projects and Agent Shells.
-Shells shown as Waiting or Done are duplicated into a conditional first
-section, followed by a conditional Working section.  Every section uses
-one shared column grid.  Must be called with the panel buffer current;
-the action re-enters it, since Helm restores whatever buffer was current
-before."
-  (let* ((rows (agent-shell-studio--jump-rows))
+  "Open the Helm jump picker from the current sidebar buffer.
+Use one source in sidebar order unless `agent-shell-studio-jump-split-by-type'
+requests separate sections."
+  (let* ((rows (or (agent-shell-studio--jump-rows) (user-error "No workspace tabs")))
+         (sections (if agent-shell-studio-jump-split-by-type
+                       (agent-shell-studio--jump-helm-sections rows)
+                     (list (cons "Workspaces" rows))))
          (widths (agent-shell-studio--jump-widths rows))
          (panel (current-buffer))
          (action (lambda (target)
@@ -1788,7 +1788,7 @@ before."
                :candidates (agent-shell-studio--jump-format
                             (cdr section) widths)
                :action action))
-           (agent-shell-studio--jump-helm-sections rows))
+           sections)
           :after-update-hook (cons #'agent-shell-studio--jump-stripe-rows
                                    helm-after-update-hook)
           :buffer "*helm workspace jump*"
@@ -1798,9 +1798,9 @@ before."
 (defun agent-shell-studio-jump ()
   "Select a workspace, Agent session or Git checkout by completion.
 Search by workspace name, path, shell label, Git branch, status or kind.
-With `agent-shell-studio-jump-split-by-type' and Helm available, show
-separate sections by type and by shell activity.  Otherwise use
-`completing-read'."
+Use Helm if available and `agent-shell-studio-jump-use-helm' is non-nil,
+otherwise use `completing-read'.  In either picker,
+`agent-shell-studio-jump-split-by-type' controls the grouping."
   (interactive)
   (agent-shell-studio--ensure-enabled)
   (unless (agent-shell-studio--buffer)
@@ -1808,8 +1808,7 @@ separate sections by type and by shell activity.  Otherwise use
   (with-current-buffer (agent-shell-studio--buffer)
     (unless agent-shell-studio-card--entries
       (agent-shell-studio-card--refresh))
-    (if (and agent-shell-studio-jump-split-by-type
-             (require 'helm nil t))
+    (if (and agent-shell-studio-jump-use-helm (require 'helm nil t))
         (agent-shell-studio--jump-helm)
       (let* ((candidates (or (agent-shell-studio--jump-candidates)
                              (user-error "No workspace tabs")))

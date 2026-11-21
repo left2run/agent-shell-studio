@@ -45,7 +45,6 @@ puts the sidebar on the left and adds optional global shortcuts:
 #+begin_src emacs-lisp
 (setq agent-shell-studio-side 'left
       agent-shell-studio-width 55
-      agent-shell-studio-jump-split-by-type t
       agent-shell-studio-downloads-directory "~/Downloads/")
 (keymap-global-set "M-U" #'agent-shell-studio)
 (keymap-global-set "M-J" #'agent-shell-studio-jump)
@@ -55,8 +54,15 @@ puts the sidebar on the left and adds optional global shortcuts:
 (keymap-global-set "M-T" #'agent-shell-studio-toggle-terminal)
 #+end_src
 
-Browse with ordinary completion, or enable split-by-type and install Helm
-for a grouped candidate list including Needs Attention and Working.
+The jump picker (=/=) uses Helm automatically if installed; otherwise it
+uses ordinary Emacs completion. Set =agent-shell-studio-jump-use-helm= to
+=nil= to use your normal completion UI even when Helm is installed.
+
+By default, each workspace is followed by its tabs. To group results by
+type instead, set =agent-shell-studio-jump-split-by-type= to =t=. In Helm
+this adds separate sections, including Needs Attention and Working when
+applicable. Ordinary completion puts the workspace headers first.
+
 Nerd Icons and graphical images are optional. Use =v= in the sidebar to
 cycle styles; =C-u v= chooses one. =L= changes one workspace's layout.
 Hiding a pane is independent of whether its buffer currently exists.
