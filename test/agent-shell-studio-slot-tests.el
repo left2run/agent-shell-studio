@@ -314,12 +314,11 @@
             (ert-skip "Git lacks unborn worktree support"))
           (agent-shell-studio-state--write
            "family"
-           (agent-shell-studio-state--slot-from-records
-            (list (list :id main :directory main :layout "Rows"
-                        :magit-directories (list main linked) :selected-magit-directory main
-                        :terminal-directories (list linked main) :selected-agent-ordinal 0
-                        :agent-shells (list (list :config-id 'local :session-id nil :directory linked))))
-            :editor))
+           (wmt--workspace-state
+            (list (wmt--workspace-record
+                   main main :layout "Rows" :magit-directories (list main linked)
+                   :terminal-directories (list linked main)
+                   :agent-shells (list (list :config-id 'local :session-id nil :directory linked))))))
           (agent-shell-studio-register-terminal-backend
            'slot-test :available-p #'always :buffer-p (lambda (buf) (memq buf created))
            :create (lambda (_dir) (let ((buf (generate-new-buffer " *slot-term*"))) (push buf created) buf)))

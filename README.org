@@ -5,7 +5,7 @@
 Agent Shell Studio is an independent extension by Alexander Dergachev,
 licensed under [[file:COPYING][GPLv3 or later]] (=GPL-3.0-or-later=).
 
-- Agent status detection is adapted
+- Agent status detection and cleanup of stopped agent buffers are adapted
   from [[https://github.com/jethrokuan/agent-shell-manager][agent-shell-manager]], copyright © 2025 Jethro Kuan.
 - The sidebar's truncation display table is adapted from [[https://gist.github.com/rougier/23f723b039873cd5c2e9eb6862dbc31e/377cc4c1feb9457259e22fce58f3ef4583bb8dc2][sidetabs.el]],
   copyright © 2026 Nicolas P. Rougier, GPLv3 or later.
