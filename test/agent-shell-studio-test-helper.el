@@ -203,7 +203,11 @@ subscriptions use the real public APIs.  No agents or terminals are spawned."
   "Deliver EVENT after simulating the initialisation pipeline's state update."
   (with-current-buffer buffer
     (pcase (map-elt event :event)
-      ('init-finished (setf (map-elt agent-shell--state :init-finished) t))
+      ('init-finished
+       (unless (map-nested-elt agent-shell--state '(:session :id))
+         (setf (map-elt agent-shell--state :session)
+               (list (cons :id (or (map-elt agent-shell--state :resume-session-id) "fresh")))))
+       (setf (map-elt agent-shell--state :init-finished) t))
       ((or 'init-started 'clean-up)
        (setf (map-elt agent-shell--state :init-finished) nil)))
     (agent-shell--emit-event :event (map-elt event :event)

@@ -17,6 +17,10 @@ def main():
             continue
         method = request["method"]
         params = request.get("params", {})
+        if method in ("session/load", "session/resume") and os.path.isfile("reject-resume"):
+            print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "error": {
+                "code": -32001, "message": "Session unavailable"}}), flush=True)
+            continue
         if method == "initialize" and os.path.isfile("fail-initialize"):
             print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "error": {
                 "code": -32603, "message": "Fixture temporarily unavailable"}}), flush=True)

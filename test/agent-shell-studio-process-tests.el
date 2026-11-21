@@ -259,6 +259,34 @@
                         (agent-shell-buffers)))
       (should (equal "" (agent-shell-studio--agent-name owner))))))
 
+(ert-deftest agent-shell-studio-process/fresh-fallback-does-not-impersonate-saved-favorite ()
+  (dolist (apply-layout '(nil t))
+    (agent-shell-studio-process-tests--with-worker
+      (let* ((agent-shell-studio-state-restore-applies-layout apply-layout)
+             (other (expand-file-name "missing/" wmt-root))
+             (agents (list (list :config-id 'studio-local-test :session-id "lost" :label "Lost work"
+                                 :directory other)
+                           (list :config-id 'studio-local-test :session-id "kept" :label "Kept work"
+                                 :directory wmt-root)))
+             (record (wmt--workspace-record wmt-root wmt-root :magit-directories nil
+                                            :agent-shells agents :selected-agent-ordinal 0)))
+        (make-directory other)
+        (write-region "" nil (expand-file-name "reject-resume" other) nil 'silent)
+        (agent-shell-studio-state--write "favorite" (wmt--workspace-state (list record)))
+        (agent-shell-studio-state-restore "favorite")
+        (let ((job agent-shell-studio-state--restore-job))
+          (agent-shell-studio-process-tests--wait (lambda () (not agent-shell-studio-state--restore-job)))
+          (let* ((chosen (gethash wmt-root agent-shell-studio--last-shell))
+                 (fresh (seq-find (lambda (b) (file-equal-p other (buffer-local-value 'default-directory b)))
+                                  (agent-shell-buffers))))
+            (should (equal "kept" (agent-shell-session-id :shell-buffer chosen)))
+            (should (equal "Kept work" (agent-shell-studio-agent--get-label chosen)))
+            (should (buffer-live-p fresh))
+            (should-not (agent-shell-studio-agent--get-label fresh))
+            (should (= 1 (length (plist-get job :fresh-starts))))
+            (should-not (plist-get job :failures))
+            (when apply-layout (should (get-buffer-window chosen)))))))))
+
 (ert-deftest agent-shell-studio-process/failed-favorite-retries-with-fresh-handshake ()
   (agent-shell-studio-process-tests--with-worker
     (let* ((agent-shell-studio-state-restore-session-timeout 1.5)

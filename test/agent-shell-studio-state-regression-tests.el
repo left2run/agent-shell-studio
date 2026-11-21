@@ -161,8 +161,7 @@
             (should (= (length calls) (if fail-resume 2 1)))
             (when fail-resume
               (should-not (plist-member (cadr calls) :session-id)))
-            (should (equal (buffer-local-value 'agent-shell-studio-agent--label buffer)
-                           "Saved agent")))
+            (should-not (buffer-local-value 'agent-shell-studio-agent--label buffer)))
         (kill-buffer buffer)))))
 
 (ert-deftest agent-shell-studio-state--existing-agent-shell/established-and-pending-sessions ()
@@ -226,8 +225,8 @@
                                    :label "Preserved title"))))
           (kill-buffer buffer))))))
 
-(ert-deftest agent-shell-studio-state-restore/reuses-pending-resume-and-updates-label ()
-  "A second restore reuses a still-resuming shell and reapplies the saved title."
+(ert-deftest agent-shell-studio-state-restore/reuses-pending-resume-without-relabeling ()
+  "A second restore reuses a pending shell without renaming unknown history."
   (let ((config '((:identifier . codex)))
         (starts 0)
         (lookups 0)
@@ -253,14 +252,12 @@
           (let ((first (agent-shell-studio-state--restore-agent-shell-for-dir
                         "/tmp/" '(:config-id codex :session-id "saved-session"
                                   :label "Original title"))))
-            (should (equal (buffer-local-value 'agent-shell-studio-agent--label first)
-                           "Original title"))
+            (should-not (buffer-local-value 'agent-shell-studio-agent--label first))
             (should (eq (agent-shell-studio-state--restore-agent-shell-for-dir
                          "/tmp/" '(:config-id codex :session-id "saved-session"
                                    :label "Updated title"))
                         first))
-            (should (equal (buffer-local-value 'agent-shell-studio-agent--label first)
-                           "Updated title"))
+            (should-not (buffer-local-value 'agent-shell-studio-agent--label first))
             (should (= starts 1))
             (should (= lookups 1))
             (should (= (length buffers) 1))))
@@ -467,12 +464,12 @@
         (agent-shell-studio-state--restore-step job)
         (should-not wmt-calls)
         (should (eq (plist-get job :buffer) existing))
-        (should (equal (buffer-local-value 'agent-shell-studio-agent--label existing)
-                       "Saved title"))
+        (should-not (buffer-local-value 'agent-shell-studio-agent--label existing))
         (agent-shell-studio-state--restore-step job)
         (should-not wmt-calls)
         (wmt--restore-event existing '((:event . init-finished)))
         (agent-shell-studio-state--restore-step job)
+        (should (equal (buffer-local-value 'agent-shell-studio-agent--label existing) "Saved title"))
         (agent-shell-studio-state--restore-step job)
         (should (equal wmt-calls '((:agent-shell "two"))))))))
 
@@ -519,8 +516,7 @@
             (should (equal attempts '(nil "one")))
             (should (= (plist-get job :completed) 0))
             (should-not (plist-get job :failures))
-            (should (equal (buffer-local-value 'agent-shell-studio-agent--label (car wmt-buffers))
-                           "Saved agent"))
+            (should-not (buffer-local-value 'agent-shell-studio-agent--label (car wmt-buffers)))
             (agent-shell-studio-state--restore-step job)
             (should (equal attempts '(nil "one")))
             (if timeout

@@ -870,7 +870,6 @@ is preferable to starting a second client."
   (let* ((guard (agent-shell-studio-state--startup-guard))
          (cfg-id (plist-get entry :config-id))
          (sid    (plist-get entry :session-id))
-         (label  (plist-get entry :label))
          (existing (agent-shell-studio-state--existing-agent-shell dir sid cfg-id))
          (cfg (and (not existing) (agent-shell-studio-state--config-for-id cfg-id))))
     (funcall guard)
@@ -878,9 +877,6 @@ is preferable to starting a second client."
      (existing
       (agent-shell-studio-state--check-resume-writer sid cfg-id existing)
       (funcall guard)
-      (when label
-        (with-current-buffer existing
-          (setq-local agent-shell-studio-agent--label label)))
       (message "agent-shell-studio-state: agent-shell already open at %s (session %s)"
                dir sid)
       existing)
@@ -910,8 +906,7 @@ is preferable to starting a second client."
         (when (buffer-live-p buf)
           (with-current-buffer buf
             ;; Older agents resolve cwd again when their ACP session starts.
-            (setq-local agent-shell-cwd-function cwd-function)
-            (when label (setq-local agent-shell-studio-agent--label label)))
+            (setq-local agent-shell-cwd-function cwd-function))
           buf))))))
 
 (defun agent-shell-studio-state--restore-magit-for-dir (dir)
@@ -1080,15 +1075,27 @@ An Agent Shell already starting is allowed to finish."
   (agent-shell-studio-state--restore-refresh))
 
 (defun agent-shell-studio-state--restore-agent-done (job task buffer)
-  "Publish BUFFER for all memberships of JOB's successfully initialised TASK."
-  (dolist (member (plist-get task :memberships))
-    (when (and (eq job agent-shell-studio-state--restore-job)
-               (eq task (plist-get job :current))
-               agent-shell-studio-state-restore-shell-function)
-      (funcall agent-shell-studio-state-restore-shell-function (car member) buffer (cdr member))))
-  (when (and (eq job agent-shell-studio-state--restore-job) (eq task (plist-get job :current)))
-    (puthash (plist-get task :entry) buffer (plist-get job :restored))
-    (agent-shell-studio-state--restore-complete-step job)))
+  "Finish TASK with BUFFER, distinguishing a fresh start from a resumed session."
+  (let* ((entry (plist-get task :entry))
+         (requested (plist-get entry :session-id))
+         (actual (map-nested-elt (agent-shell-studio-compat--state buffer) '(:session :id))))
+    (if (and requested (not (equal requested actual)))
+        (progn
+          (push (list :entry entry :session-id actual :buffer buffer) (plist-get job :fresh-starts))
+          (message "Agent Shell %s at %s started fresh (%s) instead of resuming %s"
+                   (or (plist-get entry :label) (plist-get entry :config-id))
+                   (plist-get task :directory) (or actual "no session ID") requested))
+      (when-let* ((label (plist-get entry :label)))
+        (with-current-buffer buffer (setq-local agent-shell-studio-agent--label label)))
+      (dolist (member (plist-get task :memberships))
+        (when (and (eq job agent-shell-studio-state--restore-job)
+                   (eq task (plist-get job :current))
+                   agent-shell-studio-state-restore-shell-function)
+          (funcall agent-shell-studio-state-restore-shell-function (car member) buffer (cdr member))))
+      (when (and (eq job agent-shell-studio-state--restore-job) (eq task (plist-get job :current)))
+        (puthash entry buffer (plist-get job :restored))))
+    (when (and (eq job agent-shell-studio-state--restore-job) (eq task (plist-get job :current)))
+      (agent-shell-studio-state--restore-complete-step job))))
 
 (defun agent-shell-studio-state--restore-skip-step (job reason)
   "Record JOB's current task as failed with REASON and release the next step."
@@ -1131,8 +1138,10 @@ An Agent Shell already starting is allowed to finish."
       (when (and (eq job agent-shell-studio-state--restore-job) (plist-get context :directory))
         (agent-shell-studio-state--apply-context context))))
   (when (eq job agent-shell-studio-state--restore-job) (setq agent-shell-studio-state--restore-job nil))
-  (message "agent-shell-studio-state: finished restoring [%s] (%d steps%s)"
+  (message "agent-shell-studio-state: finished restoring [%s] (%d steps%s%s)"
            (plist-get job :slot) (plist-get job :total)
+           (if-let* ((fresh (plist-get job :fresh-starts)))
+               (format ", %d started fresh; see *Messages*" (length fresh)) "")
            (if-let* ((failures (plist-get job :failures)))
                (format ", %d skipped; see *Messages*" (length failures)) "")))
 
@@ -1316,7 +1325,7 @@ already opened buffers stay alive."
   ;; Publish the claim before reading the file: even validation can yield.
   (let ((job (list :slot slot :file nil :total 0 :completed 0 :frame (selected-frame)
                    :workspaces nil :tasks nil :current nil :buffer nil :subscription nil :timer nil
-                   :started nil :last-progress nil :error nil :failures nil
+                   :started nil :last-progress nil :error nil :failures nil :fresh-starts nil
                    :restored (make-hash-table :test #'eq) :claimed (make-hash-table :test #'eq)
                    :opened (make-hash-table :test #'equal)
                    :apply-layout agent-shell-studio-state-restore-applies-layout)))

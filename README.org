@@ -100,7 +100,11 @@ one component at a time on the frame that invoked it.
 =M-x agent-shell-studio-state-restore-cancel= stops
 the remaining work without killing already restored buffers. A missing
 checkout, unavailable backend, or unsupported agent is reported without
-discarding the other workspaces.
+discarding the other workspaces. If a provider starts a new conversation
+instead of resuming the saved one, Studio keeps it open and reports it as
+/started fresh/. It does not inherit the lost conversation's label or favourite
+selection. A matching conversation already open in another checkout is left
+there, and the restore report names its directory.
 
 You cannot overwrite or delete the slot currently being restored. Wait
 for relocation or recovery to finish before saving: during that handoff,
