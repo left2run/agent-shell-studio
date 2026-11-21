@@ -289,11 +289,10 @@ multiple distinct live Agent Shell buffers return nil."
       (when (and (not (window-parameter window 'window-side))
                  (eq (window-parameter window 'agent-shell-studio-layout-role)
                      :agent-shell))
-        (let ((buffer (window-buffer window)))
-          (when (and (buffer-live-p buffer)
-                     (with-current-buffer buffer
-                       (derived-mode-p 'agent-shell-mode)))
-            (cl-pushnew buffer buffers :test #'eq)))))
+        (when-let* ((owner (with-current-buffer (window-buffer window)
+                             (agent-shell-studio-compat--current-shell)))
+                    ((buffer-live-p owner)))
+          (cl-pushnew owner buffers :test #'eq))))
     (when (and buffers (null (cdr buffers)))
       (car buffers))))
 

@@ -207,6 +207,31 @@
           (should (agent-shell-studio--jump-attention-row-p row))
           (should-not (agent-shell-studio--jump-working-row-p row)))))))
 
+(ert-deftest agent-shell-studio-process/send-region-to-agent-pane-showing-compose-viewport ()
+  (skip-unless (fboundp 'agent-shell-other-buffer))
+  (agent-shell-studio-process-tests--with-worker
+    (let* ((dir (expand-file-name "other/" wmt-root))
+           (target (agent-shell-studio-process-tests--start wmt-root config))
+           (editor (get-buffer-create " *studio viewport send*")))
+      (make-directory dir)
+      (agent-shell-studio-process-tests--start dir config)
+      (agent-shell-studio-state-apply-layout
+       wmt-root target '(left-right :agent-shell :editor) wmt-root
+       (list (cons :agent-shell target) (cons :editor editor)))
+      (with-selected-window (get-buffer-window target)
+        (goto-char (point-max))
+        (call-interactively #'agent-shell-other-buffer))
+      (with-selected-window (get-buffer-window editor)
+        (let ((transient-mark-mode t))
+          (insert "Studio viewport routing")
+          (set-mark (point-min))
+          (activate-mark)
+          (cl-letf (((symbol-function 'completing-read)
+                     (lambda (&rest _) (ert-fail "Prompted for an unambiguous agent pane"))))
+            (agent-shell-studio-state-send-region-to-layout-agent-shell))))
+      (should (with-current-buffer target
+                (string-match-p "Studio viewport routing" (agent-shell--input)))))))
+
 (defun agent-shell-studio-process-tests--restore (slot)
   "Restore SLOT to completion and return its reported failures."
   (agent-shell-studio-state-restore slot)
