@@ -187,5 +187,37 @@
         (map-put! state :tool-calls '((1 . ((:status . "completed") (:permission-request-id . 3)))))
         (should-not (equal (agent-shell-studio-agent--get-combined-status buf) "Waiting"))))))
 
+(defun agent-shell-studio-process-tests--restore (slot)
+  "Restore SLOT to completion and return its reported failures."
+  (agent-shell-studio-state-restore slot)
+  (let ((job agent-shell-studio-state--restore-job))
+    (should job)
+    (agent-shell-studio-process-tests--wait (lambda () (not agent-shell-studio-state--restore-job)))
+    (plist-get job :failures)))
+
+(ert-deftest agent-shell-studio-process/failed-favorite-retries-with-fresh-handshake ()
+  (agent-shell-studio-process-tests--with-worker
+    (let* ((agent-shell-studio-state-restore-session-timeout 1.5)
+           (failed-dir (expand-file-name "unavailable/" wmt-root))
+           (unavailable (expand-file-name "fail-initialize" failed-dir))
+           (agents (list (list :config-id 'studio-local-test :session-id "saved"
+                               :directory failed-dir)
+                         (list :config-id 'studio-local-test :session-id "other"
+                               :directory wmt-root)))
+           (record (wmt--workspace-record wmt-root wmt-root :magit-directories nil
+                                          :agent-shells agents :selected-agent-ordinal 0))
+           (favorite (lambda ()
+                       (when-let* ((buf (gethash wmt-root agent-shell-studio--last-shell))
+                                   ((buffer-live-p buf)))
+                         (agent-shell-session-id :shell-buffer buf)))))
+      (make-directory failed-dir)
+      (write-region "" nil unavailable nil 'silent)
+      (agent-shell-studio-state--write "retry" (wmt--workspace-state (list record)))
+      (should (= 1 (length (agent-shell-studio-process-tests--restore "retry"))))
+      (should (equal (funcall favorite) "other"))
+      (delete-file unavailable)
+      (should-not (agent-shell-studio-process-tests--restore "retry"))
+      (should (equal (funcall favorite) "saved")))))
+
 (provide 'agent-shell-studio-process-tests)
 ;;; agent-shell-studio-process-tests.el ends here

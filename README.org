@@ -82,10 +82,11 @@ Hiding a pane is independent of whether its buffer currently exists.
 
 * Slots and virtual workspaces
 
-In the sidebar, =S= saves a named slot, =R= restores one, and =D= deletes
-one after confirmation. Slots default to =agent-shell-studio/slots/= under
-=user-emacs-directory=. Restoration runs one component at a time on the
-frame that invoked it. =M-x agent-shell-studio-state-restore-cancel= stops
+In the sidebar, =S= saves a named /slot/ (a snapshot of your workspaces),
+=R= restores one, and =D= deletes one after confirmation. Slots default to
+=agent-shell-studio/slots/= under =user-emacs-directory=. Restoration runs
+one component at a time on the frame that invoked it.
+=M-x agent-shell-studio-state-restore-cancel= stops
 the remaining work without killing already restored buffers. A missing
 checkout, unavailable backend, or unsupported agent is reported without
 discarding the other workspaces.

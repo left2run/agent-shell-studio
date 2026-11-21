@@ -427,9 +427,16 @@ Match WORKSPACES against ENTRIES, or collect live entries when omitted."
                                   (equal (agent-shell-studio--terminal-directory-key (aref mf 5))
                                          directory))
                                 (agent-shell-studio--magits fields)))
-               (agent (gethash id agent-shell-studio--restore-selected-agents)))
+               (preferred (gethash id agent-shell-studio--restore-selected-agents))
+               (ranks (gethash id agent-shell-studio--restored-shell-ranks))
+               (agent (if (buffer-live-p preferred) preferred
+                        ;; Only successful restore memberships have a saved rank.
+                        (cl-loop for row in (aref fields 5) for buf = (aref row 0)
+                                 when (and ranks (gethash buf ranks) (buffer-live-p buf)) return buf))))
           (when magit (puthash id (aref magit 0) agent-shell-studio--last-magit))
-          (when (buffer-live-p agent) (puthash id agent agent-shell-studio--last-shell)))))))
+          (when agent
+            (puthash id agent agent-shell-studio--restore-selected-agents)
+            (puthash id agent agent-shell-studio--last-shell)))))))
 
 (defun agent-shell-studio-restore-selection (workspaces)
   "Restore the saved Agent and Magit selections for WORKSPACES.

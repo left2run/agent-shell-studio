@@ -13,6 +13,10 @@ def main():
             continue
         method = request["method"]
         params = request.get("params", {})
+        if method == "initialize" and os.path.isfile("fail-initialize"):
+            print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "error": {
+                "code": -32603, "message": "Fixture temporarily unavailable"}}), flush=True)
+            continue
         result = {}
         if method == "initialize":
             result = {"protocolVersion": 1, "authMethods": [], "agentCapabilities": {

@@ -176,10 +176,11 @@ determine its origin.  An existing launch identity cannot be replaced."
    (agent-shell-studio-terminal-canonical-directory directory)))
 
 ;;;###autoload
-(defun agent-shell-studio-ensure-terminal (directory)
+(defun agent-shell-studio-ensure-terminal (directory &optional before-create)
   "Return the terminal for DIRECTORY, creating it if necessary.
 Do not display the terminal.  Signal a user error if no backend is
-configured, creation is unavailable, or the result is not a terminal."
+configured, creation is unavailable, or the result is not a terminal.
+When non-nil, call BEFORE-CREATE just before invoking the backend creator."
   (interactive "DTerminal directory: ")
   (or (agent-shell-studio-terminal-for-directory directory)
       (let ((backend (agent-shell-studio-terminal--backend))
@@ -187,6 +188,7 @@ configured, creation is unavailable, or the result is not a terminal."
         (unless (and backend (funcall (plist-get backend :available-p)))
           (user-error "Terminal backend %s is unavailable" agent-shell-studio-terminal-backend))
         (save-window-excursion
+          (when before-create (funcall before-create))
           (agent-shell-studio-terminal--claim
            backend (funcall (plist-get backend :create) path) path)))))
 

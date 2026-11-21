@@ -146,6 +146,26 @@
           (should (equal (agent-shell-studio-state--read "kept") state)))
       (delete-directory agent-shell-studio-state-directory t))))
 
+(ert-deftest agent-shell-studio-slot-rejects-lossy-aliases-before-using-existing-key ()
+  (let* ((agent-shell-studio-state-directory (make-temp-file "studio-slot-keys-" t))
+         (state (agent-shell-studio-slot-tests--state))
+         (agent-shell-studio-state-capture-workspaces-function (lambda () (ert-fail "Captured alias"))))
+    (unwind-protect
+        (progn
+          (agent-shell-studio-state--write "work-main" state)
+          (cl-letf (((symbol-function 'yes-or-no-p) (lambda (&rest _) (ert-fail "Prompted for alias"))))
+            (dolist (alias '("work/main" "work main" "work\nmain"))
+              (dolist (command '(agent-shell-studio-state-save agent-shell-studio-state-restore
+                                 agent-shell-studio-state-delete))
+                (let ((err (should-error (funcall command alias) :type 'user-error)))
+                  (should (string-match-p "work-main" (error-message-string err)))))))
+          (dolist (name '("A_1.2-3" ".hidden" "double.eld"))
+            (agent-shell-studio-state--write name state)
+            (should (member name (agent-shell-studio-state--list-slots)))
+            (should (equal state (agent-shell-studio-state--read name))))
+          (should (equal state (agent-shell-studio-state--read "work-main"))))
+      (delete-directory agent-shell-studio-state-directory t))))
+
 (ert-deftest agent-shell-studio-slot-configs-use-local-registry ()
   (let* ((direct '((:identifier . custom-one)))
          (made '((:identifier . custom-two)))
@@ -263,6 +283,15 @@
       (should (agent-shell-studio-state--saved-directory-p dir))
       (should-not (agent-shell-studio-state--saved-directory-p "/ssh:test.invalid:/a/../b/")))))
 
+(ert-deftest agent-shell-studio-slot-does-not-list-a-remote-store ()
+  (let* ((agent-shell-studio-state-directory "/ssh:offline.invalid:~/slots/")
+         (directory-p (symbol-function 'file-directory-p)))
+    (cl-letf (((symbol-function 'file-directory-p)
+               (lambda (dir)
+                 (when (equal dir agent-shell-studio-state-directory) (ert-fail "Probed remote slot store"))
+                 (funcall directory-p dir))))
+      (should-error (agent-shell-studio-state--list-slots) :type 'user-error))))
+
 (ert-deftest agent-shell-studio-slot-broken-unrelated-maker-is-isolated ()
   (let* ((wanted '((:identifier . good)))
          (agent-shell-studio-state-agent-shell-config-makers nil)
@@ -276,9 +305,10 @@
         (cl-letf (((symbol-function 'agent-shell-buffers) (lambda () (list buffer))))
           (with-current-buffer buffer
             (setq-local default-directory "/shared/")
-            (make-pipe-process :name "studio-pending-shell" :buffer buffer :noquery t)
-            (setq-local agent-shell--state '((:agent-config . ((:identifier . one)))
-                                             (:resume-session-id . "pending"))))
+            (let ((process (make-pipe-process :name "studio-pending-shell" :buffer buffer :noquery t)))
+              (setq-local agent-shell--state
+                          `((:agent-config . ((:identifier . one))) (:client (:process . ,process))
+                            (:resume-session-id . "pending") (:active-requests ((:method . "initialize")))))))
           (should (eq buffer (agent-shell-studio-state--existing-agent-shell "/shared/" "pending" 'one)))
           (should-not (agent-shell-studio-state--existing-agent-shell "/shared/" "pending" 'two)))
       (kill-buffer buffer))))
@@ -516,7 +546,8 @@
                   ((symbol-function 'agent-shell-studio-state--readiness-api-available-p) #'ignore))
           (with-current-buffer buf
             (setq-local default-directory "/one/")
-            (setq proc (make-pipe-process :name "studio-acp" :noquery t))
+            (setq transport (make-pipe-process :name "studio-shell" :buffer buf :noquery t)
+                  proc (make-pipe-process :name "studio-acp" :noquery t))
             (setq-local agent-shell--state
                         (list (cons :client (list (cons :process proc)))
                               (cons :agent-config '((:identifier . local)))
@@ -528,10 +559,9 @@
             (should-not (agent-shell-studio-state--agent-shell-ready-p buf))
             (setf (map-elt agent-shell--state :client) nil)
             (should-not (agent-shell-studio-state--existing-agent-shell "/one/" "saved" 'local))
-            (setq transport (make-pipe-process :name "studio-shell" :buffer buf :noquery t))
             (setq-local agent-shell--state '((:agent-config . ((:identifier . local)))
                                              (:resume-session-id . "starting")))
-            (should (eq buf (agent-shell-studio-state--existing-agent-shell "/one/" "starting" 'local)))
+            (should-not (agent-shell-studio-state--existing-agent-shell "/one/" "starting" 'local))
             (should-not (agent-shell-studio-state--agent-shell-ready-p buf))))
       (when (and proc (process-live-p proc)) (delete-process proc))
       (when transport (delete-process transport))

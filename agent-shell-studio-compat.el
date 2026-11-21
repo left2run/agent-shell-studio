@@ -27,6 +27,24 @@
   "Shut down the current shell's ACP client without closing its transcript."
   (agent-shell--shutdown))
 
+(defvar agent-shell-studio-compat--constructing nil
+  "Provider/session pair whose synchronous relocation constructor is active.")
+
+(define-error 'agent-shell-studio--session-conflict "Session already in use" 'user-error)
+
+(defun agent-shell-studio-compat--check-session-writer (config-id session-id &optional except)
+  "Reject a second writer for CONFIG-ID and SESSION-ID, ignoring process EXCEPT.
+An exiting process keeps its claim even if its buffer or relocation is gone."
+  (let ((claim (cons config-id session-id)))
+    (when (and session-id
+               (or (equal claim agent-shell-studio-compat--constructing)
+                   (seq-some (lambda (proc)
+                               (and (not (eq proc except)) (process-live-p proc)
+                                    (equal claim (process-get proc 'agent-shell-studio-session-claim))))
+                             (process-list))))
+      (signal 'agent-shell-studio--session-conflict
+              (list (format "A relocation worker for %s session %s is still running" config-id session-id))))))
+
 (defun agent-shell-studio-compat--pending-form-p (state)
   "Return non-nil if an elicitation in STATE is awaiting a response."
   (seq-some (lambda (entry) (eq (map-elt (cdr entry) :status) 'pending))
