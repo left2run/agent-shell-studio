@@ -172,8 +172,14 @@ Studio asks which shell to use. For example, to put both commands on keys:
 Type =M-x agent-shell-studio-state-send-= and press =TAB= for other choices,
 including screenshots, clipboard images, and shell command output.
 =M-x agent-shell-studio-relocate= resumes an idle session in another local
-directory. Relocation, traffic export, and the Codex planning toggle require
-features that Agent Shell 0.84.1 does not provide.
+directory. A successful move replaces the original Emacs buffer. If the move
+fails, a successful recovery also creates a replacement in the original
+directory. The conversation keeps its session ID, but scrollback in the new
+buffer depends on what the provider replays. Studio keeps the original
+transcript if it cannot establish a usable replacement.
+
+Relocation, traffic export, and the Codex planning toggle require features
+that Agent Shell 0.84.1 does not provide.
 
 For a remote shell, the command-output action requires Agent Shell
 0.98.2 or newer. Studio refuses the action on older releases rather than

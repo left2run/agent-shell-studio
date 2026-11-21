@@ -67,6 +67,10 @@
             (map-elt agent-shell--state :init-finished) ready
             (map-elt agent-shell--state :session) (list (cons :id "saved")))
       (insert "Original conversation\n")
+      (let ((display (make-pipe-process :name "studio-relocate-display" :buffer buffer
+                                        :noquery t :sentinel #'ignore)))
+        (set-marker (process-mark display) (point-max))
+        (push display agent-shell-studio-relocate-test--processes))
       (setq-local comint-accum-marker (copy-marker (point-max)))
       (set-buffer-modified-p nil))
     buffer))
@@ -659,6 +663,23 @@ SESSION-ID, SESSION-STRATEGY, NEW-SESSION and NO-FOCUS mirror upstream."
         (should (equal "Last draft" (map-elt (buffer-local-value 'agent-shell-viewport--compose-snapshot viewport)
                                             :content)))
         (should-not finished)))))
+
+(ert-deftest agent-shell-studio-relocate/dead-display-vetoes-handoff-even-from-source-close-hook ()
+  (dolist (late '(nil t))
+    (agent-shell-studio-relocate-test--supported
+      (agent-shell-studio-relocate target)
+      (dolist (phase '(relocate recover))
+        (should (eq phase (plist-get agent-shell-studio-relocate--job :phase)))
+        (agent-shell-studio-relocate-test--tick)
+        (let* ((new (plist-get agent-shell-studio-relocate--job :new))
+               (display (get-buffer-process new))
+               (lose-display (lambda () (when (process-live-p display) (delete-process display)))))
+          (agent-shell-studio-relocate-test--ready new)
+          (if late (add-hook 'kill-buffer-hook lose-display nil t) (funcall lose-display))
+          (agent-shell-studio-relocate-test--tick)
+          (should (buffer-live-p old))
+          (should-not finished)))
+      (should-not agent-shell-studio-relocate--job))))
 
 (ert-deftest agent-shell-studio-relocate/input-from-source-close-hooks-vetoes-handoff ()
   (dolist (recover '(nil t))

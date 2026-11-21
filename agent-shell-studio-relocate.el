@@ -24,6 +24,7 @@
 (declare-function agent-shell-studio-shell-workspace-ids "agent-shell-studio-model" (buf))
 (autoload 'agent-shell-studio-agent--prompt-request-active-p "agent-shell-studio-agent")
 (autoload 'agent-shell-studio-state--agent-shell-command-buffer "agent-shell-studio-layout")
+(autoload 'agent-shell-studio-state--usable-display-p "agent-shell-studio-state")
 (autoload 'agent-shell-studio--ensure-enabled "agent-shell-studio")
 (autoload 'agent-shell-studio--capture-relocated-shell "agent-shell-studio")
 (defvar agent-shell-studio-state--restore-job)
@@ -312,7 +313,9 @@ If STOP, retain the source without attempting a recovery."
                (equal (agent-shell-session-id :shell-buffer new) (plist-get job :session-id)))
     (error "Agent did not resume the requested session"))
   (unless (agent-shell-studio-relocate--live-worker new)
-    (error "Replacement ACP worker disconnected")))
+    (error "Replacement ACP worker disconnected"))
+  (unless (agent-shell-studio-state--usable-display-p new)
+    (error "Replacement Agent Shell display disconnected")))
 
 (defun agent-shell-studio-relocate--retire-source (job new viewport)
   "Close JOB's source only while NEW and the transferred VIEWPORT remain safe."
