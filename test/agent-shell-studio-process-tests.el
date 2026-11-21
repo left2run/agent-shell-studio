@@ -4,8 +4,152 @@
 
 ;;; Code:
 
-(require 'ert)
-(require 'agent-shell-studio-agent)
+(require 'agent-shell-studio-test-helper)
+(require 'json)
+
+(defconst agent-shell-studio-process-tests--worker
+  (expand-file-name "fixtures/acp_worker.py"
+                    (file-name-directory (or load-file-name buffer-file-name))))
+
+(defun agent-shell-studio-process-tests--wait (predicate)
+  "Wait for PREDICATE without assuming a particular process or timer ordering."
+  (let ((deadline (+ (float-time) 5)))
+    (while (and (not (funcall predicate)) (< (float-time) deadline))
+      (accept-process-output nil 0.02))
+    (should (funcall predicate))))
+
+(defun agent-shell-studio-process-tests--start (directory config)
+  "Start CONFIG in DIRECTORY and wait until its ACP initialisation is complete."
+  (let* ((default-directory directory)
+         (buf (agent-shell-studio-compat--start
+               :config config :session-strategy 'new :new-session t :no-focus t)))
+    (agent-shell-studio-process-tests--wait
+     (lambda () (agent-shell-studio-state--agent-shell-ready-p buf)))
+    buf))
+
+(defmacro agent-shell-studio-process-tests--with-worker (&rest body)
+  "Run BODY with a private local ACP config and disposable checkout."
+  (declare (indent 0) (debug t))
+  `(progn
+     ;; Never run a real constructor against the developer's interactive session.
+     (skip-unless noninteractive)
+     (wmt--with-git-repository
+       (let* ((was-enabled agent-shell-studio-global-mode)
+              (trace (expand-file-name "worker.jsonl" wmt-root))
+              (config (agent-shell-make-agent-config
+                       :identifier 'studio-local-test :mode-line-name "Studio test"
+                       :buffer-name "Studio ACP fixture" :shell-prompt "Studio> "
+                       :shell-prompt-regexp "Studio> "
+                       :client-maker
+                       (lambda (buffer)
+                         (acp-make-client :context-buffer buffer
+                                          :command (or (getenv "STUDIO_BUILD_PYTHON")
+                                                       (executable-find "python3"))
+                                          :command-params
+                                          (list agent-shell-studio-process-tests--worker trace)))))
+              (agent-shell-agent-configs (list config))
+              (agent-shell-preferred-agent-config config)
+              (agent-shell-session-strategy 'new)
+              (agent-shell-studio-state-directory (expand-file-name "slots/" wmt-root))
+              (agent-shell-studio-state-restore-applies-layout nil)
+              (agent-shell-studio-state-restore-step-delay 0.02)
+              (agent-shell-cwd-function nil)
+              (agent-shell-prefer-viewport-interaction nil)
+              (agent-shell-transcript-file-path-function nil)
+              (shell-maker-prompt-before-killing-buffer nil))
+         (unwind-protect
+             (progn (agent-shell-studio-global-mode 1) ,@body)
+           (when agent-shell-studio-state--restore-job (agent-shell-studio-state-restore-cancel))
+           (when (bound-and-true-p agent-shell-studio-relocate--job)
+             (agent-shell-studio-relocate-cancel-all))
+           (dolist (buf (agent-shell-buffers))
+             (when (and (buffer-live-p buf)
+                        (not (memq buf wmt-existing-buffers))
+                        (string-prefix-p wmt-root (buffer-local-value 'default-directory buf)))
+               (with-current-buffer buf
+                 (let ((kill-buffer-query-functions nil)) (kill-buffer buf)))))
+           (unless was-enabled (agent-shell-studio-global-mode -1)))))))
+
+(defun agent-shell-studio-process-tests--sidebar-key (dir shell key)
+  "Use the real sidebar binding for KEY with SHELL selected under DIR."
+  (unless (get-buffer-window agent-shell-studio-buffer-name) (agent-shell-studio-select))
+  (with-selected-window (get-buffer-window agent-shell-studio-buffer-name)
+    (agent-shell-studio--select dir shell t)
+    (call-interactively (key-binding (kbd key)))))
+
+(ert-deftest agent-shell-studio-process/stop-keeps-transcript-and-restores-fresh-client ()
+  (agent-shell-studio-process-tests--with-worker
+    (let* ((buf (agent-shell-studio-process-tests--start wmt-root config))
+           (proc (agent-shell-studio-state--live-client (agent-shell-studio-compat--state buf)))
+           (id (agent-shell-session-id :shell-buffer buf)))
+      (agent-shell-studio-state-save "before-stop")
+      (cl-letf (((symbol-function 'yes-or-no-p) (lambda (&rest _) t)))
+        (agent-shell-studio-process-tests--sidebar-key wmt-root buf "k"))
+      (agent-shell-studio-process-tests--wait (lambda () (not (process-live-p proc))))
+      (should (buffer-live-p buf))
+      (should (equal (agent-shell-studio-agent--get-status buf) "killed"))
+      (agent-shell-studio-state-restore "before-stop")
+      (agent-shell-studio-process-tests--wait (lambda () (not agent-shell-studio-state--restore-job)))
+      (should
+       (seq-some (lambda (candidate)
+                   (and (not (eq candidate buf))
+                        (equal id (agent-shell-session-id :shell-buffer candidate))
+                        (agent-shell-studio-state--agent-shell-ready-p candidate)))
+                 (agent-shell-buffers))))))
+
+(ert-deftest agent-shell-studio-process/new-conversation-keeps-both-session-ids ()
+  (agent-shell-studio-process-tests--with-worker
+    (let* ((first (agent-shell-studio-process-tests--start wmt-root config))
+           (sid (agent-shell-session-id :shell-buffer first)))
+      (agent-shell-studio-process-tests--sidebar-key wmt-root first "c")
+      (let ((other (seq-find (lambda (buf) (and (not (eq buf first))
+                                                (file-equal-p wmt-root
+                                                              (buffer-local-value 'default-directory buf))))
+                             (agent-shell-buffers))))
+        (should other)
+        (agent-shell-studio-process-tests--wait
+         (lambda () (agent-shell-studio-state--agent-shell-ready-p other)))
+        (should (equal sid (agent-shell-session-id :shell-buffer first)))
+        (should-not (equal sid (agent-shell-session-id :shell-buffer other)))))))
+
+(ert-deftest agent-shell-studio-process/downloads-pins-worker-and-session-directory ()
+  (agent-shell-studio-process-tests--with-worker
+    (let ((agent-shell-studio-downloads-directory (expand-file-name "Downloads/" wmt-root)))
+      (make-directory agent-shell-studio-downloads-directory)
+      (let ((buf (agent-shell-studio-new-downloads-shell t)))
+        (agent-shell-studio-process-tests--wait
+         (lambda () (agent-shell-studio-state--agent-shell-ready-p buf)))
+        (should (member agent-shell-studio--downloads-workspace-id
+                        (agent-shell-studio-shell-workspace-ids buf)))
+        (with-temp-buffer
+          (insert-file-contents trace)
+          (goto-char (point-min))
+          (re-search-forward "session/new")
+          (beginning-of-line)
+          (let ((record (json-parse-buffer :object-type 'plist)))
+            (dolist (key '(:directory :cwd))
+              (should (file-equal-p (plist-get record key)
+                                    agent-shell-studio-downloads-directory)))))))))
+
+(ert-deftest agent-shell-studio-process/temporary-conversations-stay-out-of-saved-slots ()
+  (agent-shell-studio-process-tests--with-worker
+    (let* ((permanent (agent-shell-studio-process-tests--start wmt-root config))
+           (temporary-file-directory wmt-root)
+           (temporary (agent-shell-new-temp-shell :config config :no-display t)))
+      (agent-shell-studio-process-tests--wait
+       (lambda () (agent-shell-studio-state--agent-shell-ready-p temporary)))
+      (should (agent-shell-studio-compat--temporary-p temporary))
+      (should (member agent-shell-studio--temporary-workspace-id
+                      (agent-shell-studio-shell-workspace-ids temporary)))
+      (agent-shell-studio-state-save "with-temporary")
+      (let* ((slot (agent-shell-studio-state--read "with-temporary"))
+             (agents (plist-get slot :agents))
+             (ids (mapcar (lambda (agent) (plist-get agent :session-id)) agents)))
+        (should (member (agent-shell-session-id :shell-buffer permanent) ids))
+        (should-not (member (agent-shell-session-id :shell-buffer temporary) ids))
+        (should-not (seq-some (lambda (ws) (equal (plist-get ws :id)
+                                                  agent-shell-studio--temporary-workspace-id))
+                              (plist-get slot :workspaces)))))))
 
 (ert-deftest agent-shell-studio-process/status-label-uses-one-observation ()
   "Derive each label and face from a single observation of the worker."
@@ -18,6 +162,8 @@
                      ("waiting" "session" "Waiting" font-lock-keyword-face)
                      ("working" "session" "Working" warning)
                      ("killed" "session" "Killed" error)
+                     ("stopping" nil "Stopping" warning)
+                     ("disconnected" nil "Display closed" warning)
                      ("unknown" nil "Unknown" font-lock-comment-face)))
       (setq-local agent-shell--state `((:session . ((:id . ,id)))))
       (let ((reads 0))
@@ -27,6 +173,19 @@
             (should (= reads 1))
             (should (equal display label))
             (should (eq (get-text-property 0 'face display) face))))))))
+
+(ert-deftest agent-shell-studio-process/pending-form-is-waiting-not-historical-permission ()
+  (skip-unless (fboundp 'agent-shell-elicitation--pending-p))
+  (agent-shell-studio-process-tests--with-worker
+    (let* ((buf (agent-shell-studio-process-tests--start wmt-root config))
+           (state (agent-shell-studio-compat--state buf)))
+      (cl-letf (((symbol-function 'shell-maker-busy) (lambda (&rest _) t)))
+        (map-put! state :elicitations '((1 . ((:status . pending)))))
+        (should (eq (agent-shell-status :shell-buffer buf) 'blocked))
+        (should (equal (agent-shell-studio-agent--get-combined-status buf) "Waiting"))
+        (map-put! state :elicitations nil)
+        (map-put! state :tool-calls '((1 . ((:status . "completed") (:permission-request-id . 3)))))
+        (should-not (equal (agent-shell-studio-agent--get-combined-status buf) "Waiting"))))))
 
 (provide 'agent-shell-studio-process-tests)
 ;;; agent-shell-studio-process-tests.el ends here

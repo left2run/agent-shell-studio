@@ -2057,7 +2057,7 @@ If no shell is selected, offer to kill the workspace's Magit buffer."
         (when (yes-or-no-p (format "Kill agent-shell process in %s? "
                                    (buffer-name buffer)))
           (with-current-buffer buffer
-            (agent-shell-studio-agent--send-eof))
+            (agent-shell-studio-agent--stop))
           (agent-shell-studio--schedule-refresh 0.1)))
     (when-let* ((entry (assoc agent-shell-studio-card--selected-id agent-shell-studio-card--entries))
                 (mbuf (aref (cdr entry) 0))
@@ -2096,7 +2096,7 @@ Virtual workspaces use their corresponding Agent Shell constructor."
                                  (agent-shell-studio--buffer-dir agent-shell-studio--selected-shell agent-shell-studio-card--selected-id)
                                (if-let* ((magit (agent-shell-studio--default-magit agent-shell-studio-card--entries agent-shell-studio-card--selected-id)))
                                    (agent-shell-studio--buffer-dir magit) agent-shell-studio-card--selected-id)))))
-      (agent-shell t))))
+      (agent-shell-new-shell))))
   (agent-shell-studio--schedule-refresh 0.5))
 
 (defun agent-shell-studio-replace-relocated-shell (old new)
@@ -2585,6 +2585,11 @@ Open the sidebar if necessary and start browsing workspace headers."
     (agent-shell-studio-relocate-finished-hook . agent-shell-studio-replace-relocated-shell))
   "Hook registrations owned by the global mode.")
 
+(defun agent-shell-studio--observe-agent-event (&rest args)
+  "Update timing and restore readiness before Agent Shell delivers event ARGS."
+  (apply #'agent-shell-studio-agent--watch-initialization args)
+  (apply #'agent-shell-studio-state--track-agent-initialization args))
+
 ;;;###autoload
 (define-minor-mode agent-shell-studio-global-mode
   "Track agent events and workspace windows without opening the sidebar."
@@ -2594,8 +2599,7 @@ Open the sidebar if necessary and start browsing workspace headers."
         (dolist (entry agent-shell-studio--hooks) (add-hook (car entry) (cdr entry)))
         (agent-shell-studio--install-temporary-shell-registration)
         (agent-shell-studio-agent--install-label-preservation)
-        (advice-add 'agent-shell--emit-event :before #'agent-shell-studio-state--track-agent-initialization)
-        (advice-add 'agent-shell--emit-event :before #'agent-shell-studio-agent--watch-initialization)
+        (agent-shell-studio-compat--observe-events #'agent-shell-studio--observe-agent-event t)
         (agent-shell-studio-state--install-editor-display-buffer-rule)
         (dolist (buf (agent-shell-buffers))
           (when (buffer-live-p buf) (agent-shell-studio-agent--ensure-turn-timing buf)))
@@ -2603,8 +2607,7 @@ Open the sidebar if necessary and start browsing workspace headers."
     (dolist (entry agent-shell-studio--hooks) (remove-hook (car entry) (cdr entry)))
     (advice-remove 'agent-shell-new-temp-shell #'agent-shell-studio--register-temporary-shell)
     (advice-remove 'agent-shell-restart #'agent-shell-studio-agent--preserve-label-on-restart)
-    (advice-remove 'agent-shell--emit-event #'agent-shell-studio-state--track-agent-initialization)
-    (advice-remove 'agent-shell--emit-event #'agent-shell-studio-agent--watch-initialization)
+    (agent-shell-studio-compat--observe-events #'agent-shell-studio--observe-agent-event nil)
     (setq display-buffer-alist (delete agent-shell-studio-state--editor-display-buffer-rule
                                         display-buffer-alist))
     (when agent-shell-studio--pending-refresh

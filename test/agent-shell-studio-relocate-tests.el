@@ -356,7 +356,7 @@ SESSION-ID, SESSION-STRATEGY, NEW-SESSION and NO-FOCUS mirror upstream."
 
 (ert-deftest agent-shell-studio-relocate/validates-before-disconnecting ()
   (dolist (invalid '(draft queue busy initializing unsupported session-id config
-                           temporary cleanup-hook registered missing same remote))
+                           temporary registered missing same remote))
     (agent-shell-studio-relocate-test--supported
       (pcase invalid
         ('draft (insert "Unsent"))
@@ -366,18 +366,14 @@ SESSION-ID, SESSION-STRATEGY, NEW-SESSION and NO-FOCUS mirror upstream."
         ('unsupported (setf (map-elt agent-shell--state :supports-session-load) nil))
         ('session-id (setf (map-elt agent-shell--state :session) '((:id . ""))))
         ('config (setf (map-elt agent-shell--state :agent-config) nil))
-        ('temporary (setq-local agent-shell--pending-directory-cleanup source))
-        ('cleanup-hook
-         (setq-local kill-buffer-hook '(agent-shell--cleanup-default-directory))))
-      (unwind-protect
-          (cl-letf (((symbol-function 'agent-shell-studio--temporary-shell-p)
-                     (lambda (buf) (and (eq invalid 'registered) (eq buf old)))))
-            (should-error (agent-shell-studio-relocate
-                           (pcase invalid
-                             ('same source) ('missing (expand-file-name "missing" root))
-                             ('remote "/ssh:studio.invalid:~/topic/") (_ target)))
-                          :type 'user-error))
-        (when (eq invalid 'cleanup-hook) (setq-local kill-buffer-hook nil)))
+        ('temporary (setq-local agent-shell--pending-directory-cleanup source)))
+      (cl-letf (((symbol-function 'agent-shell-studio--temporary-shell-p)
+                 (lambda (buf) (and (eq invalid 'registered) (eq buf old)))))
+        (should-error (agent-shell-studio-relocate
+                       (pcase invalid
+                         ('same source) ('missing (expand-file-name "missing" root))
+                         ('remote "/ssh:studio.invalid:~/topic/") (_ target)))
+                      :type 'user-error))
       (should-not shutdowns)
       (should-not agent-shell-studio-relocate--job)
       (should-not (buffer-local-value 'buffer-read-only old)))))

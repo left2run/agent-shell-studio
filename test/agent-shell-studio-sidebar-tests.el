@@ -372,13 +372,15 @@
   (let ((display-buffer-alist nil))
     (agent-shell-studio-global-mode 1)
     (agent-shell-studio-global-mode 1)
+    (should (advice-member-p #'agent-shell-studio--observe-agent-event
+                             'agent-shell--emit-event))
     (should (= (cl-count agent-shell-studio-state--editor-display-buffer-rule
                          display-buffer-alist :test #'equal)
                1))
     (agent-shell-studio-global-mode -1)
     (should-not (member agent-shell-studio-state--editor-display-buffer-rule
                         display-buffer-alist))
-    (should-not (advice-member-p #'agent-shell-studio-state--track-agent-initialization
+    (should-not (advice-member-p #'agent-shell-studio--observe-agent-event
                                 'agent-shell--emit-event))))
 
 (ert-deftest agent-shell-studio-toggle/each-pane-retains-buffer-and-placement ()

@@ -1,0 +1,33 @@
+"""Minimal local ACP peer for Studio's integration tests; no agent account or network."""
+
+import json
+import os
+import sys
+
+
+def main():
+    trace, = sys.argv[1:]
+    for line in sys.stdin:
+        request = json.loads(line)
+        if "id" not in request:
+            continue
+        method = request["method"]
+        params = request.get("params", {})
+        result = {}
+        if method == "initialize":
+            result = {"protocolVersion": 1, "authMethods": [], "agentCapabilities": {
+                "loadSession": True, "sessionCapabilities": {"resume": {}, "list": {}}}}
+        elif method == "session/list":
+            result = {"sessions": []}
+        elif method == "session/new":
+            result = {"sessionId": str(os.getpid())}
+        elif method == "session/prompt":
+            result = {"stopReason": "end_turn"}
+        with open(trace, "a", encoding="utf-8") as log:
+            print(json.dumps({"method": method, "pid": os.getpid(), "directory": os.getcwd(),
+                              "cwd": params.get("cwd"), "session": params.get("sessionId")}), file=log)
+        print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
+
+
+if __name__ == "__main__":
+    main()

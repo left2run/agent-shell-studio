@@ -11,6 +11,8 @@
 ;;; Code:
 
 (require 'agent-shell)
+(require 'map)
+(require 'seq)
 
 (defun agent-shell-studio-compat--state (&optional buffer)
   "Return the upstream state of BUFFER, or the current buffer if omitted."
@@ -21,20 +23,41 @@
   "Start or reconnect an agent using upstream keyword ARGUMENTS."
   (apply #'agent-shell--start arguments))
 
+(defun agent-shell-studio-compat--shutdown ()
+  "Shut down the current shell's ACP client without closing its transcript."
+  (agent-shell--shutdown))
+
+(defun agent-shell-studio-compat--pending-form-p (state)
+  "Return non-nil if an elicitation in STATE is awaiting a response."
+  (seq-some (lambda (entry) (eq (map-elt (cdr entry) :status) 'pending))
+            (map-elt state :elicitations)))
+
 (defun agent-shell-studio-compat--new-shell (directory config no-display)
   "Start a fresh shell in DIRECTORY, using CONFIG and NO-DISPLAY."
-  (agent-shell--new-shell :location directory :config config :no-display no-display))
+  (let* ((cwd (file-name-as-directory (expand-file-name directory)))
+         (resolve (lambda () cwd))
+         (buffer (let ((agent-shell-cwd-function resolve))
+                   (agent-shell--new-shell :location cwd :config config :no-display no-display))))
+    ;; Older releases resolve cwd again during the asynchronous ACP handshake.
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer (setq-local agent-shell-cwd-function resolve)))
+    buffer))
 
 (defun agent-shell-studio-compat--current-shell ()
   "Return the current shell or viewport's shell without prompting or creating."
   (agent-shell--current-shell))
 
 (defun agent-shell-studio-compat--temporary-p (buffer)
-  "Return non-nil if an upstream temporary marker exists in BUFFER."
-  (or (and (boundp 'agent-shell--pending-directory-cleanup)
-           (buffer-local-value 'agent-shell--pending-directory-cleanup buffer))
-      (let ((hooks (buffer-local-value 'kill-buffer-hook buffer)))
-        (and (listp hooks) (memq 'agent-shell--cleanup-default-directory hooks)))))
+  "Return the upstream temporary directory scheduled for cleanup in BUFFER."
+  (and (boundp 'agent-shell--pending-directory-cleanup)
+       (buffer-local-value 'agent-shell--pending-directory-cleanup buffer)))
+
+(defun agent-shell-studio-compat--observe-events (observer enable)
+  "Install OBSERVER before upstream event delivery, or remove it unless ENABLE."
+  (if enable
+      (unless (advice-member-p observer 'agent-shell--emit-event)
+        (advice-add 'agent-shell--emit-event :before observer))
+    (advice-remove 'agent-shell--emit-event observer)))
 
 (defun agent-shell-studio-compat--remote-output-p ()
   "Return non-nil if upstream command output honours remote file handlers."

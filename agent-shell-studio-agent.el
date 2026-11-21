@@ -31,6 +31,9 @@
 (defvar-local agent-shell-studio-agent--subscription-generation nil
   "Identity of the event handler currently owning this shell.")
 
+(defvar-local agent-shell-studio-agent--stop-process nil
+  "ACP process explicitly stopped in this buffer, retained through shutdown.")
+
 (defvar agent-shell-studio-agent-prompt-submitted-hook nil
   "Hook run in the shell buffer when a prompt is sent to the agent.")
 
@@ -178,6 +181,10 @@ Return nil when DURATION is nil."
                (comint-process-alive (process-live-p comint-proc))
                (process-alive (and acp-process-alive comint-process-alive)))
           (cond
+           ((and agent-shell-studio-agent--stop-process
+                 (or (not acp-proc) (eq acp-proc agent-shell-studio-agent--stop-process)))
+            (if (process-live-p agent-shell-studio-agent--stop-process) "stopping" "killed"))
+           ((and acp-process-alive (not comint-process-alive)) "disconnected")
            ((or (not comint-proc)
                 (and (processp comint-proc) (not comint-process-alive)))
             "killed")
@@ -185,6 +192,8 @@ Return nil when DURATION is nil."
                  (or (not acp-proc)
                      (and (processp acp-proc) (not acp-process-alive))))
             "killed")
+           ((and process-alive (agent-shell-studio-compat--pending-form-p state))
+            "waiting")
            ((and process-alive
                  (seq-find (lambda (tc)
                              (and (member (map-elt (cdr tc) :status)
@@ -213,6 +222,8 @@ Return nil when DURATION is nil."
   "Return user-facing propertised status string for BUFFER."
   (pcase (agent-shell-studio-agent--get-status buffer)
     ("killed" (propertize "Killed" 'face 'error))
+    ("stopping" (propertize "Stopping" 'face 'warning))
+    ("disconnected" (propertize "Display closed" 'face 'warning))
     ("working" (propertize "Working" 'face 'warning))
     ("waiting" (propertize "Waiting" 'face 'font-lock-keyword-face))
     ("ready"
@@ -308,17 +319,23 @@ Only transfer metadata to a replacement shell with the original name."
   "Return BUFFER's actual Agent Shell configuration."
   (and (buffer-live-p buffer) (agent-shell-get-config buffer)))
 
-(defun agent-shell-studio-agent--send-eof ()
-  "Send EOF if the current shell has a live client process."
-  (when-let* ((process (map-nested-elt (agent-shell-studio-compat--state) '(:client :process)))
-              ((process-live-p process)))
-    (comint-send-eof)
-    (message "Sent EOF to agent-shell process in %s" (buffer-name))))
+(defun agent-shell-studio-agent--stop ()
+  "Stop the current ACP worker, keeping its shell and transcript available."
+  (let ((worker (map-nested-elt (agent-shell-studio-compat--state) '(:client :process))))
+    (unless (and (processp worker) (process-live-p worker))
+      (user-error "No running agent in %s" (buffer-name)))
+    ;; The upstream shutdown clears :client before an asynchronous exit.
+    (agent-shell-studio-compat--shutdown)
+    (setq agent-shell-studio-agent--stop-process worker)
+    (message (if (process-live-p worker) "Stopping agent in %s" "Stopped agent in %s")
+             (buffer-name))))
 
 (defun agent-shell-studio-agent--watch-initialization (&rest args)
   "Attach event tracking to the final Agent Shell state on init event ARGS."
   (when (and (memq (plist-get args :event) '(init-started init-finished))
              (derived-mode-p 'agent-shell-mode))
+    (when (eq (plist-get args :event) 'init-started)
+      (setq agent-shell-studio-agent--stop-process nil))
     ;; Some versions replace the state after running the major mode hook.
     (unless (and agent-shell-studio-agent--turn-timing-subscription
                  (seq-some (lambda (subscription)
