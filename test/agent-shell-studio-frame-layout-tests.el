@@ -51,14 +51,14 @@
             (let ((before (agent-shell-studio-test--window-views))
                   (configuration (current-window-configuration)))
               ;; Each successive right-hand split has half as much space.
-              (should
-               (string-match-p
-                "too small for splitting"
-                (error-message-string
-                 (should-error
-                  (agent-shell-studio-state-apply-layout
-                   main a '(left-right :agent-shell (left-right :editor (left-right :magit :terminal)))
-                   main roles)))))
+              (let* ((spec '(left-right :agent-shell (left-right :editor (left-right :magit :terminal))))
+                     (agent-shell-studio-state-layout-presets (list (cons "Deep splits" spec)))
+                     (reason (error-message-string
+                              (should-error (agent-shell-studio-state-apply-layout main a spec main roles)
+                                            :type 'user-error))))
+                (should (string-match-p "Deep splits" reason))
+                (should (string-match-p (format "%d columns" (frame-width)) reason))
+                (should (string-match-p "too small for splitting" reason)))
               (should (equal before (agent-shell-studio-test--window-views)))
               (should (compare-window-configurations configuration (current-window-configuration)))
               (cl-letf (((symbol-function 'agent-shell-studio-state--layout-render)

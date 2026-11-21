@@ -544,6 +544,8 @@ A and B are the child specs."
               (agent-shell-studio-state--layout-leaves b buffers))))
    (t (error "Invalid layout spec node: %S" spec))))
 
+(define-error 'agent-shell-studio-layout--split-failed "Layout split failed" 'user-error)
+
 (defun agent-shell-studio-state--layout-render (window spec buffers)
   "Render SPEC into WINDOW, resolving leaf keys via BUFFERS alist.
 Splits recursively; any subtree with no live buffers collapses,
@@ -570,9 +572,10 @@ nodes controls the percentage allocated to the first child."
                           (window-total-height window)))
                  (first-size (when ratio
                                (round (* total (/ ratio 100.0)))))
-                 (sibling (split-window window first-size
-                                        (if (eq kind 'left-right)
-                                            'right 'below))))
+                 (sibling (condition-case err
+                              (split-window window first-size (if (eq kind 'left-right) 'right 'below))
+                            (error (signal 'agent-shell-studio-layout--split-failed
+                                           (list (error-message-string err)))))))
             (agent-shell-studio-state--layout-render window  a buffers)
             (agent-shell-studio-state--layout-render sibling b buffers)))))))
    (t (error "Invalid layout spec node: %S" spec))))
@@ -605,7 +608,11 @@ nodes controls the percentage allocated to the first child."
        (when (buffer-live-p origin)
          (set-buffer origin)
          (goto-char origin-point))
-       (signal (car err) (cdr err))))))
+       (if (eq (car err) 'agent-shell-studio-layout--split-failed)
+           (user-error "Cannot fit %s layout in %d columns by %d lines; try fewer panes (%s)"
+                       (or (car (rassoc layout agent-shell-studio-state-layout-presets)) "custom")
+                       (frame-width) (frame-height) (cadr err))
+         (signal (car err) (cdr err)))))))
 
 ;;;###autoload
 (defun agent-shell-studio-state-apply-layout (&optional dir agent-buf layout workspace-id role-buffers)
