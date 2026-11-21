@@ -681,6 +681,37 @@ SESSION-ID, SESSION-STRATEGY, NEW-SESSION and NO-FOCUS mirror upstream."
           (should-not finished)))
       (should-not agent-shell-studio-relocate--job))))
 
+(ert-deftest agent-shell-studio-relocate/lost-display-notice-does-not-strand-a-worker-or-erase-input ()
+  (dolist (draft '(nil "keep my note"))
+    (agent-shell-studio-relocate-test--supported
+      (agent-shell-studio-relocate target)
+      (agent-shell-studio-relocate-test--tick)
+      (let* ((candidate (plist-get agent-shell-studio-relocate--job :new))
+             (display (get-buffer-process candidate))
+             (worker (agent-shell-studio-relocate--live-worker candidate)))
+        (agent-shell-studio-relocate-test--ready candidate)
+        (with-current-buffer candidate
+          ;; Shell Maker leaves the accumulation marker unset at startup.
+          (set-marker comint-accum-marker nil)
+          (when draft (goto-char (point-max)) (insert draft)))
+        (set-process-sentinel display nil)
+        (delete-process display)
+        (agent-shell-studio-relocate-test--tick)
+        (should (buffer-live-p old))
+        (should-not (process-live-p worker))
+        (should (buffer-live-p candidate))
+        (when draft
+          (with-current-buffer candidate
+            (goto-char (point-min)) (should (search-forward draft nil t))))
+        (should (eq 'recover (plist-get agent-shell-studio-relocate--job :phase)))
+        (agent-shell-studio-relocate-test--tick)
+        (let ((recovery (plist-get agent-shell-studio-relocate--job :new)))
+          (should (file-equal-p source (buffer-local-value 'default-directory recovery)))
+          (agent-shell-studio-relocate-test--ready recovery)
+          (agent-shell-studio-relocate-test--tick)
+          (should (agent-shell-studio-state--agent-shell-ready-p recovery))
+          (should-not agent-shell-studio-relocate--job))))))
+
 (ert-deftest agent-shell-studio-relocate/input-from-source-close-hooks-vetoes-handoff ()
   (dolist (recover '(nil t))
     (agent-shell-studio-relocate-test--supported

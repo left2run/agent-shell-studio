@@ -115,6 +115,8 @@ with the same session ID.  A successful recovery also runs this hook.")
 (defun agent-shell-studio-relocate--own (job buffer)
   "Remember BUFFER as JOB's own allocation, including early constructor errors."
   (setf (plist-get job :new) buffer)
+  (when-let* ((display (get-buffer-process buffer)))
+    (setf (plist-get job :display) display))
   (when (and (eq job agent-shell-studio-relocate--job) (not (plist-get job :watch)))
     (let ((watch (apply-partially #'agent-shell-studio-relocate--remember-worker job)))
       (setf (plist-get job :watch) watch)
@@ -174,9 +176,16 @@ with the same session ID.  A successful recovery also runs this hook.")
       ((or 'clean-up 'session-selection-cancelled)
        (setf (plist-get job :error) "Agent startup cancelled")))))
 
+(defun agent-shell-studio-relocate--lost-display-p (job)
+  "Whether JOB's candidate had a display but no longer has a live one."
+  (let ((buffer (plist-get job :new)))
+    (and (plist-get job :display) (buffer-live-p buffer)
+         (not (process-live-p (get-buffer-process buffer))))))
+
 (defun agent-shell-studio-relocate--discard (job &optional detached)
   "Dispose of JOB's candidate and retain its worker handle before shutdown.
-If the candidate has user input, leave it alone and do not start another.
+Keep a disconnected transcript intact, but stop its worker to allow recovery.
+For a usable display, user input vetoes both shutdown and recovery.
 DETACHED permits cleanup after unloading, but not after mere disable."
   (let* ((new (plist-get job :new))
          (worker (or (agent-shell-studio-relocate--worker new) (plist-get job :worker))))
@@ -186,16 +195,19 @@ DETACHED permits cleanup after unloading, but not after mere disable."
                (or detached (eq job agent-shell-studio-relocate--job)))
       (cl-flet ((check () (agent-shell-studio-relocate--check-input
                            new (agent-shell-studio-compat--viewport new))))
-        (check)
-        (when (and (or detached (eq job agent-shell-studio-relocate--job))
-                   (map-elt (agent-shell-studio-compat--state new) :client))
+        (unless (agent-shell-studio-relocate--lost-display-p job) (check))
+        (when (map-elt (agent-shell-studio-compat--state new) :client)
           (with-current-buffer new (agent-shell-studio-compat--shutdown)))
-        ;; Shutdown can run handlers before giving control back to us.
-        (check)
-        (when (and (or detached (eq job agent-shell-studio-relocate--job))
-                   (not (agent-shell-studio-relocate--kill new)))
-          (error "Replacement shell could not be closed"))))
-    (setf (plist-get job :new) nil (plist-get job :worker) nil)))
+        ;; Without the comint mark, a process-exit notice cannot reliably
+        ;; be distinguished from a draft.  Do not erase either.
+        (if (agent-shell-studio-relocate--lost-display-p job)
+            (message "Keeping disconnected transcript %s for inspection" (buffer-name new))
+          (check)
+          (when (and (or detached (eq job agent-shell-studio-relocate--job))
+                     (not (agent-shell-studio-relocate--kill new)))
+            (error "Replacement shell could not be closed")))))
+    (setf (plist-get job :new) nil (plist-get job :display) nil
+          (plist-get job :worker) nil)))
 
 (defun agent-shell-studio-relocate--failed (job reason &optional stop)
   "Dispose of JOB's failed candidate and recover once, reporting REASON.
@@ -385,6 +397,8 @@ If STOP, retain the source without attempting a recovery."
         (agent-shell-studio-relocate--start job)))
      ((not (agent-shell-studio-relocate--live-shell-p new)) (error "Replacement shell was closed"))
      ((plist-get job :error) (error "%s" (plist-get job :error)))
+     ((agent-shell-studio-relocate--lost-display-p job)
+      (error "Replacement Agent Shell display disconnected"))
      ((agent-shell-initialized-p :shell-buffer new) (agent-shell-studio-relocate--finish job))
      ((agent-shell-studio-relocate--timeout-p (plist-get job :started)) (error "Session startup timed out"))
      (t (agent-shell-studio-relocate--schedule job)))))
@@ -449,7 +463,7 @@ old worker does not exit before timeout, stop and retain the transcript."
     (agent-shell-studio--ensure-enabled)
     (let ((job (list :old old :new nil :directory directory :old-directory source
                      :config config :session-id sid :phase 'relocate
-                     :subscription nil :timer nil :started nil :error nil :reason nil
+                     :subscription nil :timer nil :started nil :display nil :error nil :reason nil
                      :stopping worker :stop-started (float-time) :claim claim
                      :worker nil :watch nil :busy nil :unloading nil :cancel nil
                      :memberships (copy-sequence (agent-shell-studio-shell-workspace-ids old))
