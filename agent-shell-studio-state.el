@@ -1,0 +1,1254 @@
+;;; agent-shell-studio-state.el --- Workspace session slots -*- lexical-binding: t; -*-
+
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Commentary:
+
+;; A slot is one data form.  The :agents table contains one record per
+;; buffer; :agent-keys and :selected-agent-key are local to this file.
+;; Only launch directories are saved for terminals, never a backend name.
+;; At the sidebar boundary, records instead contain ordered :agent-shells
+;; and a :selected-agent-ordinal.  These records are not a disk schema.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'map)
+(require 'seq)
+(require 'subr-x)
+(require 'agent-shell-studio-core)
+(require 'agent-shell-studio-compat)
+(require 'agent-shell-studio-repository)
+(require 'agent-shell-studio-terminal)
+(require 'agent-shell-studio-layout)
+
+(autoload 'agent-shell-studio--ensure-enabled "agent-shell-studio")
+(declare-function agent-shell-studio-capture-workspaces "agent-shell-studio" ())
+(declare-function agent-shell-studio-restore-workspaces-begin "agent-shell-studio" (records))
+(declare-function agent-shell-studio-restore-shell "agent-shell-studio" (id buffer ordinal))
+(declare-function agent-shell-studio-restore-selection "agent-shell-studio" (records))
+(declare-function agent-shell-studio-remember-selections "agent-shell-studio" (records &optional entries))
+(declare-function agent-shell-studio-relocate--active-p "agent-shell-studio-relocate" ())
+(declare-function agent-shell-studio--temporary-shell-p "agent-shell-studio" (buffer))
+(declare-function agent-shell-buffers "agent-shell" ())
+(defvar agent-shell-studio-agent--label)
+
+(defcustom agent-shell-studio-state-directory
+  (locate-user-emacs-file "agent-shell-studio/slots/")
+  "Local directory holding workspace slots."
+  :type 'directory :group 'agent-shell-studio)
+
+(defcustom agent-shell-studio-state-capture-workspaces-function
+  #'agent-shell-studio-capture-workspaces
+  "Function returning ordered live workspace descriptors.
+Include :id, :directory, :layout, :agent-buffers, :magit-buffers
+and :terminal-directories.  Use :selected-agent and :selected-magit
+to specify the selected buffers, including an explicitly empty selection.
+When nil, collect Git families and non-Git directories without a sidebar."
+  :type '(choice (const nil) function) :group 'agent-shell-studio)
+
+(defcustom agent-shell-studio-state-restore-workspaces-begin-function
+  #'agent-shell-studio-restore-workspaces-begin
+  "Function called with validated sidebar records before opening buffers."
+  :type '(choice (const nil) function) :group 'agent-shell-studio)
+
+(defcustom agent-shell-studio-state-restore-shell-function
+  #'agent-shell-studio-restore-shell
+  "Function called with a workspace ID, live shell and saved ordinal.
+Called once per membership, including for an already running shell."
+  :type '(choice (const nil) function) :group 'agent-shell-studio)
+
+(defcustom agent-shell-studio-state-restore-selection-function
+  #'agent-shell-studio-restore-selection
+  "Function selecting a restored workspace and returning its layout context.
+Its argument is the ordered list of sidebar records."
+  :type '(choice (const nil) function) :group 'agent-shell-studio)
+
+(defvar agent-shell-studio-state--last-slot nil "Last slot saved or restored.")
+(defvar agent-shell-studio-state--restore-job nil "Active asynchronous restore job.")
+(defconst agent-shell-studio-state--schema 'agent-shell-studio/workspaces)
+(defconst agent-shell-studio-state--version 1)
+(defconst agent-shell-studio-state--ephemeral-workspace-ids '("virtual:temporary"))
+(defconst agent-shell-studio-state--roles '(:agent-shell :editor :magit :terminal))
+
+(defun agent-shell-studio-state--text-p (value)
+  "Return non-nil if VALUE is a string without text properties."
+  (and (stringp value)
+       (equal-including-properties value (substring-no-properties value))))
+
+(defun agent-shell-studio-state--valid-workspace-title-p (title)
+  "Whether TITLE is nonblank text suitable for one sidebar row."
+  (and (stringp title) (not (string-blank-p title))
+       (not (string-match-p "[[:cntrl:]]" title))))
+
+(defun agent-shell-studio-state--valid-workspace-layout-p (layout)
+  "Return non-nil when LAYOUT is an inheriting or named layout value."
+  (or (eq layout :default)
+      (and (agent-shell-studio-state--text-p layout) (> (length layout) 0))))
+
+(defun agent-shell-studio-state--canonical-directory (dir)
+  "Return DIR expanded, abbreviated, and with a trailing slash.
+Never resolve a remote home or contact a missing checkout to validate a slot."
+  (if-let* ((remote (file-remote-p dir)))
+      (let* ((local (file-remote-p dir 'localname))
+             (file-name-handler-alist nil)
+             (path (cond ((string-prefix-p "/" local) (expand-file-name local "/"))
+                         ((string-prefix-p "~" local)
+                          (let ((slash (or (string-search "/" local) (length local))))
+                            (concat (substring local 0 slash)
+                                    (expand-file-name (substring local slash) "/"))))
+                         (t local))))
+        (concat remote (file-name-as-directory path)))
+    (file-name-as-directory (abbreviate-file-name (expand-file-name dir)))))
+
+(defun agent-shell-studio-state--exact-plist-p (value keys &optional optional)
+  "Whether VALUE has required KEYS and only allowed OPTIONAL keys.
+Duplicate keys are rejected."
+  (and (proper-list-p value)
+       (zerop (% (length value) 2))
+       (let ((actual (cl-loop for (key _value) on value by #'cddr collect key))
+             (allowed (append keys optional)))
+         (and (= (length actual) (length (delete-dups (copy-sequence actual))))
+              (seq-every-p (lambda (key) (memq key actual)) keys)
+              (seq-every-p (lambda (key) (memq key allowed)) actual)))))
+
+(defun agent-shell-studio-state--layout-valid-p (spec)
+  "Return non-nil when SPEC obeys the agent-shell-studio-state layout grammar."
+  (cond
+   ((memq spec '(:agent-shell :editor :magit :terminal)) t)
+   ((and (proper-list-p spec)
+         (memq (car spec) '(left-right top-bottom)))
+    (let* ((rest (cdr spec))
+           (ratio (and (numberp (car rest)) (car rest)))
+           (children (if ratio (cdr rest) rest)))
+      (and (if ratio
+               (and (= (length spec) 4)
+                    (integerp ratio)
+                    (< 0 ratio 100))
+             (= (length spec) 3))
+           (agent-shell-studio-state--layout-valid-p (nth 0 children))
+           (agent-shell-studio-state--layout-valid-p (nth 1 children)))))
+   (t nil)))
+
+(defun agent-shell-studio-state--layout-has-leaf-p (spec leaf)
+  "Return non-nil for a layout SPEC with LEAF."
+  (cond
+   ((keywordp spec) (eq spec leaf))
+   ((and (consp spec) (memq (car spec) '(left-right top-bottom)))
+    (let* ((rest (cdr spec))
+           (children (if (numberp (car rest)) (cdr rest) rest)))
+      (or (agent-shell-studio-state--layout-has-leaf-p (nth 0 children) leaf)
+          (agent-shell-studio-state--layout-has-leaf-p (nth 1 children) leaf))))
+   (t nil)))
+
+(defun agent-shell-studio-state--saved-directory-p (dir)
+  "Return non-nil if DIR is a canonical saved directory."
+  (and (agent-shell-studio-state--text-p dir)
+       (not (string-empty-p dir)) (not (string-match-p "\0" dir))
+       (file-name-absolute-p dir)
+       (equal dir (agent-shell-studio-state--canonical-directory dir))))
+
+(defun agent-shell-studio-state--unique-list-p (list predicate)
+  "Return non-nil if LIST has distinct elements satisfying PREDICATE."
+  (and (proper-list-p list) (seq-every-p predicate list)
+       (= (length list) (length (delete-dups (copy-sequence list))))))
+
+(defun agent-shell-studio-state--key-p (key)
+  "Return non-nil if KEY is usable as a file-local identifier."
+  (and (agent-shell-studio-state--text-p key) (not (string-empty-p key))))
+
+(defun agent-shell-studio-state--claim (value owners owner)
+  "Register VALUE in OWNERS for OWNER, signalling on duplicate ownership."
+  (when-let* ((other (gethash value owners)))
+    (error "Duplicate %S in %s (already owned by %s)" value owner other))
+  (puthash value owner owners))
+
+(defun agent-shell-studio-state--validate-agent (entry)
+  "Signal if the saved agent ENTRY is invalid."
+  (unless (agent-shell-studio-state--exact-plist-p
+           entry '(:key :config-id :session-id :directory) '(:label))
+    (error "Invalid slot agent record: %S" entry))
+  (unless (agent-shell-studio-state--key-p (plist-get entry :key))
+    (error "Invalid agent key: %S" (plist-get entry :key)))
+  (unless (and (symbolp (plist-get entry :config-id)) (plist-get entry :config-id))
+    (error "Invalid config ID for agent %s" (plist-get entry :key)))
+  (unless (or (null (plist-get entry :session-id))
+              (agent-shell-studio-state--text-p (plist-get entry :session-id)))
+    (error "Invalid session ID for agent %s" (plist-get entry :key)))
+  (unless (agent-shell-studio-state--saved-directory-p (plist-get entry :directory))
+    (error "Invalid directory for agent %s" (plist-get entry :key)))
+  (when (and (plist-member entry :label)
+             (not (agent-shell-studio-state--text-p (plist-get entry :label))))
+    (error "Invalid label for agent %s" (plist-get entry :key))))
+
+(defun agent-shell-studio-state--validate-metadata (record seen)
+  "Validate workspace metadata in RECORD using SEEN IDs."
+  (let ((id (plist-get record :id)))
+    (unless (and (agent-shell-studio-state--key-p id)
+                 (not (member id agent-shell-studio-state--ephemeral-workspace-ids)))
+      (error "Invalid persistent workspace ID: %S" id))
+    (agent-shell-studio-state--claim id seen id)
+    (unless (agent-shell-studio-state--saved-directory-p (plist-get record :directory))
+      (error "Noncanonical directory in workspace %s: %S" id (plist-get record :directory)))
+    (unless (agent-shell-studio-state--valid-workspace-layout-p (plist-get record :layout))
+      (error "Invalid layout in workspace %s" id))
+    (when (plist-member record :title)
+      (unless (and (agent-shell-studio-state--text-p (plist-get record :title))
+                   (agent-shell-studio-state--valid-workspace-title-p (plist-get record :title)))
+        (error "Invalid title in workspace %s" id)))
+    (unless (agent-shell-studio-state--unique-list-p
+             (plist-get record :hidden) (lambda (r) (memq r agent-shell-studio-state--roles)))
+      (error "Invalid hidden roles in workspace %s" id))))
+
+(defun agent-shell-studio-state--terminal-key (dir)
+  "Return the adapter's stable key for DIR, abbreviating only local home."
+  (let ((path (agent-shell-studio-terminal-canonical-directory dir)))
+    (if (file-remote-p path) path (abbreviate-file-name path))))
+
+(defun agent-shell-studio-state--validate-dirs (record magits terminals owners)
+  "Validate RECORD's MAGITS and TERMINALS and register terminal OWNERS."
+  (let ((id (plist-get record :id))
+        (selected (plist-get record :selected-magit-directory)))
+    (dolist (dirs (list magits terminals))
+      (unless (agent-shell-studio-state--unique-list-p
+               dirs #'agent-shell-studio-state--saved-directory-p)
+        (error "Invalid or duplicate directory in workspace %s: %S" id dirs)))
+    (when (and selected (not (and (agent-shell-studio-state--saved-directory-p selected)
+                                  (member selected magits))))
+      (error "Invalid selected Magit directory in workspace %s: %S" id selected))
+    (dolist (dir terminals)
+      (agent-shell-studio-state--claim (agent-shell-studio-state--terminal-key dir)
+                                      owners id))))
+
+(defun agent-shell-studio-state--validate-presentation (state)
+  "Check the default layout and status style of STATE."
+  (unless (agent-shell-studio-state--layout-valid-p (plist-get state :default-layout))
+    (error "Invalid default workspace layout: %S" (plist-get state :default-layout)))
+  (when (and (plist-member state :status-style)
+             (not (assq (plist-get state :status-style) agent-shell-studio-state-status-styles)))
+    (error "Invalid workspace status style: %S" (plist-get state :status-style))))
+
+(defun agent-shell-studio-state-validate (state)
+  "Return validated native slot STATE, or signal before changing live state."
+  (unless (and (agent-shell-studio-state--exact-plist-p
+                state '(:schema :version :default-layout :agents :workspaces) '(:status-style))
+               (eq (plist-get state :schema) agent-shell-studio-state--schema)
+               (equal (plist-get state :version) agent-shell-studio-state--version))
+    (error "Unsupported Studio slot format"))
+  (agent-shell-studio-state--validate-presentation state)
+  (let ((agents (make-hash-table :test #'equal)) (used (make-hash-table :test #'equal))
+        (ids (make-hash-table :test #'equal)) (owners (make-hash-table :test #'equal)))
+    (unless (and (proper-list-p (plist-get state :agents))
+                 (proper-list-p (plist-get state :workspaces)))
+      (error "Invalid slot table or workspace list"))
+    (dolist (agent (plist-get state :agents))
+      (agent-shell-studio-state--validate-agent agent)
+      (agent-shell-studio-state--claim (plist-get agent :key) agents "agent table"))
+    (dolist (record (plist-get state :workspaces))
+      (unless (agent-shell-studio-state--exact-plist-p
+               record '(:id :directory :layout :agent-keys :selected-agent-key
+                        :magit-directories :selected-magit-directory :terminal-directories)
+               '(:title :hidden))
+        (error "Invalid workspace record: %S" record))
+      (agent-shell-studio-state--validate-metadata record ids)
+      (let ((id (plist-get record :id)) (keys (plist-get record :agent-keys))
+            (selected (plist-get record :selected-agent-key))
+            (magits (plist-get record :magit-directories)))
+        (unless (agent-shell-studio-state--unique-list-p keys #'agent-shell-studio-state--key-p)
+          (error "Invalid or duplicate agent keys in workspace %s" id))
+        (dolist (key keys)
+          (unless (gethash key agents) (error "Missing agent %s in workspace %s" key id))
+          (puthash key t used))
+        (when (and selected (not (and (agent-shell-studio-state--key-p selected)
+                                      (member selected keys))))
+          (error "Invalid selected agent in workspace %s: %S" id selected))
+        (agent-shell-studio-state--validate-dirs record magits (plist-get record :terminal-directories)
+                                                owners)
+        (unless (or keys magits)
+          (error "No serialisable components in workspace %s" id))))
+    (maphash (lambda (key _) (unless (gethash key used) (error "Unreferenced agent: %s" key)))
+             agents))
+  state)
+
+(defun agent-shell-studio-state--meta (record)
+  "Copy the identity and presentation fields of RECORD."
+  (cl-loop for key in '(:id :directory :layout :title :hidden)
+           when (plist-member record key) append (list key (plist-get record key))))
+
+(defun agent-shell-studio-state--slot-from-records (records layout &optional style)
+  "Pack sidebar RECORDS into a slot using LAYOUT and optional STYLE.
+The same agent entry object denotes one buffer.  Distinct objects stay
+distinct even if their directories and config or session IDs are equal."
+  (let ((keys (make-hash-table :test #'eq)) agents workspaces)
+    (dolist (record records)
+      (unless (agent-shell-studio-state--exact-plist-p
+               record '(:id :directory :layout :agent-shells :selected-agent-ordinal
+                        :magit-directories :selected-magit-directory :terminal-directories)
+               '(:title :hidden))
+        (error "Invalid sidebar record: %S" record))
+      (let ((ordinal (plist-get record :selected-agent-ordinal)) refs)
+        (dolist (entry (plist-get record :agent-shells))
+          (let ((key (gethash entry keys)))
+            (unless key
+              (setq key (format "a%d" (1+ (hash-table-count keys))))
+              (puthash entry key keys)
+              (push (cons :key (cons key entry)) agents))
+            (push key refs)))
+        (setq refs (nreverse refs))
+        (when (and ordinal (not (and (natnump ordinal) (< ordinal (length refs)))))
+          (error "Invalid selected Agent ordinal in workspace %s" (plist-get record :id)))
+        (push (append (agent-shell-studio-state--meta record)
+                      (list :agent-keys refs :selected-agent-key (and ordinal (nth ordinal refs))
+                            :magit-directories (plist-get record :magit-directories)
+                            :selected-magit-directory (plist-get record :selected-magit-directory)
+                            :terminal-directories (plist-get record :terminal-directories)))
+              workspaces)))
+    (append (list :schema agent-shell-studio-state--schema :version agent-shell-studio-state--version
+                  :default-layout layout :agents (nreverse agents) :workspaces (nreverse workspaces))
+            (when style (list :status-style style)))))
+
+(defun agent-shell-studio-state--restore-records (state)
+  "Expand validated STATE into the record-shaped lists consumed by the sidebar."
+  (let ((table (make-hash-table :test #'equal)))
+    (dolist (agent (plist-get state :agents))
+      (puthash (plist-get agent :key) (map-delete (copy-sequence agent) :key) table))
+    (cl-loop for record in (plist-get state :workspaces)
+             for keys = (plist-get record :agent-keys)
+             for magits = (plist-get record :magit-directories)
+             for terms = (plist-get record :terminal-directories)
+             collect (append (agent-shell-studio-state--meta record)
+                             (list :agent-shells (mapcar (lambda (key) (gethash key table)) keys)
+                                   :selected-agent-ordinal
+                                   (seq-position keys (plist-get record :selected-agent-key))
+                                   :magit-directories magits
+                                   :selected-magit-directory (plist-get record :selected-magit-directory)
+                                   :terminal-directories terms)))))
+
+(defun agent-shell-studio-state--agent-shell-session-id (state)
+  "Return STATE's established session ID, or its pending resume ID.
+Agent Shell keeps the requested resume ID after startup.  Prefer an
+established ID, and ignore the pending ID while a failed resume is
+falling back to listing or creating another session."
+  (or (map-nested-elt state '(:session :id))
+      (and (not (seq-some
+                 (lambda (request)
+                   (member (map-elt request :method) '("session/new" "session/list")))
+                 (map-elt state :active-requests)))
+           (map-elt state :resume-session-id))))
+
+(defun agent-shell-studio-state--serialize-agent-shell (buffer)
+  "Return BUFFER's saved Agent Shell entry, or nil if incomplete."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (let* ((state (agent-shell-studio-compat--state))
+             (sid (agent-shell-studio-state--agent-shell-session-id state))
+             (cfg-id (map-nested-elt state '(:agent-config :identifier)))
+             (label (and (boundp 'agent-shell-studio-agent--label)
+                         agent-shell-studio-agent--label)))
+        (when cfg-id
+          (append (list :config-id cfg-id :session-id sid)
+                  (when label (list :label (substring-no-properties label)))))))))
+
+(defun agent-shell-studio-state--buffer-dir (buffer)
+  "Return the saved launch directory for BUFFER."
+  (agent-shell-studio-state--canonical-directory (buffer-local-value 'default-directory buffer)))
+
+(defun agent-shell-studio-state--temporary-agent-p (buffer)
+  "Return non-nil for a registered or upstream temporary agent BUFFER."
+  (if (fboundp 'agent-shell-studio--temporary-shell-p)
+      (agent-shell-studio--temporary-shell-p buffer)
+    (agent-shell-studio-compat--temporary-p buffer)))
+
+(defun agent-shell-studio-state--default-workspace-descriptors ()
+  "Group live agents and Magit buffers by Git family or non-Git directory."
+  (let ((table (make-hash-table :test #'equal)))
+    (cl-labels ((record (buffer)
+                  (let* ((dir (agent-shell-studio-state--buffer-dir buffer))
+                         (repo (agent-shell-studio-repository-context dir))
+                         (id (or (plist-get repo :id) dir))
+                         (workspace (or (gethash id table)
+                                        (puthash id (list :id id :directory (or (plist-get repo :main)
+                                                                                (plist-get repo :checkout) dir)
+                                                          :layout :default :agent-buffers nil
+                                                          :magit-buffers nil :terminal-directories nil)
+                                                 table))))
+                    (cl-pushnew dir (plist-get workspace :terminal-directories) :test #'equal)
+                    workspace)))
+      (dolist (buffer (agent-shell-buffers))
+        (when (buffer-live-p buffer)
+          (let ((r (record buffer))) (push buffer (plist-get r :agent-buffers)))))
+      (dolist (buffer (buffer-list))
+        (when (provided-mode-derived-p (buffer-local-value 'major-mode buffer) 'magit-status-mode)
+          (let ((r (record buffer))) (push buffer (plist-get r :magit-buffers))))))
+    (cl-loop for id in (sort (hash-table-keys table) #'string<)
+             for r = (gethash id table)
+             do (setf (plist-get r :agent-buffers) (nreverse (plist-get r :agent-buffers))
+                      (plist-get r :magit-buffers) (nreverse (plist-get r :magit-buffers))
+                      (plist-get r :terminal-directories)
+                      (seq-filter #'agent-shell-studio-terminal-for-directory
+                                  (nreverse (plist-get r :terminal-directories))))
+             collect r)))
+
+(defun agent-shell-studio-state--validate-workspace-descriptor (descriptor)
+  "Signal when capture DESCRIPTOR does not obey its callback contract."
+  (unless (agent-shell-studio-state--exact-plist-p
+           descriptor
+           '(:id :directory :layout :agent-buffers :magit-buffers :terminal-directories)
+           '(:selected-agent :selected-magit :title))
+    (error "Invalid workspace capture descriptor: %S"
+           descriptor))
+  (unless (and (stringp (plist-get descriptor :id))
+               (> (length (plist-get descriptor :id)) 0))
+    (error "Invalid captured workspace ID"))
+  (when (and (plist-member descriptor :title)
+             (not (agent-shell-studio-state--valid-workspace-title-p (plist-get descriptor :title))))
+    (error "Invalid captured workspace title"))
+  (unless (and (stringp (plist-get descriptor :directory))
+               (> (length (plist-get descriptor :directory)) 0))
+    (error "Invalid captured workspace directory"))
+  (unless (agent-shell-studio-state--valid-workspace-layout-p
+           (plist-get descriptor :layout))
+    (error "Invalid captured workspace layout"))
+  (unless (proper-list-p (plist-get descriptor :agent-buffers))
+    (error "Invalid captured Agent Shell buffer list"))
+  (dolist (buffer (plist-get descriptor :agent-buffers))
+    (unless (buffer-live-p buffer)
+      (error "Captured Agent Shell buffer is not live")))
+  (let ((magits (plist-get descriptor :magit-buffers)))
+    (unless (and (proper-list-p magits) (seq-every-p #'buffer-live-p magits)
+                 (or (null (plist-get descriptor :selected-magit))
+                     (memq (plist-get descriptor :selected-magit) magits)))
+      (error "Invalid captured Magit buffer list or selection")))
+  (dolist (key '(:selected-agent :selected-magit))
+    (when (and (plist-get descriptor key)
+               (not (buffer-live-p (plist-get descriptor key))))
+      (error "Invalid captured selection")))
+  (let ((dirs (plist-get descriptor :terminal-directories)))
+    (unless (and (proper-list-p dirs)
+                 (seq-every-p (lambda (dir) (and (stringp dir) (not (string-empty-p dir)))) dirs))
+      (error "Invalid captured Terminal directories"))))
+
+(defun agent-shell-studio-state--serialize-workspace (descriptor &optional cache excluded)
+  "Serialise DESCRIPTOR, reusing entries in CACHE and skipping EXCLUDED buffers."
+  (agent-shell-studio-state--validate-workspace-descriptor descriptor)
+  (let* ((id (plist-get descriptor :id))
+         (dir (agent-shell-studio-state--canonical-directory (plist-get descriptor :directory)))
+         (magits (plist-get descriptor :magit-buffers))
+         (selected (if (plist-member descriptor :selected-magit)
+                       (plist-get descriptor :selected-magit)
+                     (car magits)))
+         (git-dirs (delete-dups (mapcar #'agent-shell-studio-state--buffer-dir magits)))
+         (term-dirs (mapcar #'agent-shell-studio-state--terminal-key
+                            (plist-get descriptor :terminal-directories)))
+         (hidden (agent-shell-studio-state-hidden-roles id))
+         shells ordinal)
+    (unless (member id agent-shell-studio-state--ephemeral-workspace-ids)
+      (dolist (buffer (plist-get descriptor :agent-buffers))
+        (unless (if excluded (gethash buffer excluded)
+                  (agent-shell-studio-state--temporary-agent-p buffer))
+          (when-let* ((entry (or (and cache (gethash buffer cache))
+                                 (when-let* ((agent (agent-shell-studio-state--serialize-agent-shell buffer)))
+                                   (let ((value (append agent (list :directory
+                                                                    (agent-shell-studio-state--buffer-dir buffer)))))
+                                     (if cache (puthash buffer value cache) value))))))
+            (when (eq buffer (plist-get descriptor :selected-agent)) (setq ordinal (length shells)))
+            (push entry shells))))
+      (when (or shells magits)
+        (append (list :id id :directory dir :layout (plist-get descriptor :layout)
+                      :agent-shells (nreverse shells) :selected-agent-ordinal
+                      (if (plist-member descriptor :selected-agent) ordinal (and shells 0))
+                      :magit-directories git-dirs
+                      :selected-magit-directory (and selected (agent-shell-studio-state--buffer-dir selected))
+                      :terminal-directories term-dirs)
+                (when-let* ((title (plist-get descriptor :title)))
+                  (list :title (substring-no-properties title)))
+                (when hidden (list :hidden hidden)))))))
+
+(defun agent-shell-studio-state--terminal-owner (dir records)
+  "Find a surviving owner for DIR among RECORDS."
+  (let* ((key (agent-shell-studio-state--terminal-key dir))
+         (exact (seq-filter (lambda (r)
+                              (equal key (agent-shell-studio-state--terminal-key (plist-get r :directory))))
+                            records)))
+    (or (seq-find (lambda (r) (plist-get r :agent-shells)) exact)
+        (seq-find (lambda (r) (plist-get r :magit-directories)) exact)
+        (when-let* ((id (plist-get (agent-shell-studio-repository-context key) :id)))
+          (seq-find (lambda (r)
+                      (let ((candidate (plist-get r :id)))
+                        (and (file-name-absolute-p candidate)
+                             (equal (agent-shell-studio-state--terminal-key id)
+                                    (agent-shell-studio-state--terminal-key candidate)))))
+                    records)))))
+
+(defun agent-shell-studio-state--serialize-workspaces (descriptors)
+  "Serialise DESCRIPTORS, retaining shared identity and orphaned terminals."
+  (let ((cache (make-hash-table :test #'eq)) (excluded (make-hash-table :test #'eq))
+        (excluded-dirs (make-hash-table :test #'equal)) records dropped)
+    (dolist (d descriptors)
+      (dolist (b (plist-get d :agent-buffers))
+        (when (agent-shell-studio-state--temporary-agent-p b)
+          (puthash b t excluded)
+          (puthash (agent-shell-studio-state--terminal-key (agent-shell-studio-state--buffer-dir b))
+                   t excluded-dirs)))
+      (when (member (plist-get d :id) agent-shell-studio-state--ephemeral-workspace-ids)
+        (dolist (b (plist-get d :agent-buffers)) (puthash b t excluded))
+        (dolist (dir (cons (plist-get d :directory) (plist-get d :terminal-directories)))
+          (puthash (agent-shell-studio-state--terminal-key dir) t excluded-dirs))))
+    (dolist (d descriptors)
+      (unless (member (plist-get d :id) agent-shell-studio-state--ephemeral-workspace-ids)
+        (if-let* ((record (agent-shell-studio-state--serialize-workspace d cache excluded)))
+            (push record records)
+          (dolist (dir (plist-get d :terminal-directories))
+            (push (cons (agent-shell-studio-state--terminal-key dir)
+                        (agent-shell-studio-state--terminal-key (plist-get d :directory)))
+                  dropped)))))
+    (setq records (nreverse records))
+    (dolist (r records)
+      (setf (plist-get r :terminal-directories)
+            (seq-remove (lambda (dir) (gethash (agent-shell-studio-state--terminal-key dir) excluded-dirs))
+                        (plist-get r :terminal-directories))))
+    (dolist (pair (nreverse dropped))
+      (let ((dir (car pair)))
+        (unless (or (gethash dir excluded-dirs)
+                    (seq-some (lambda (r) (member dir (plist-get r :terminal-directories))) records))
+          (when-let* ((owner (or (agent-shell-studio-state--terminal-owner dir records)
+                                 (agent-shell-studio-state--terminal-owner (cdr pair) records))))
+            (setf (plist-get owner :terminal-directories)
+                  (append (plist-get owner :terminal-directories) (list dir)))))))
+    records))
+
+(defun agent-shell-studio-state-capture ()
+  "Return a validated native slot for the current workspace descriptors."
+  (when (and (fboundp 'agent-shell-studio-relocate--active-p) (agent-shell-studio-relocate--active-p))
+    (user-error "Cannot capture while agent relocation or recovery is active"))
+  (when (eq agent-shell-studio-state-capture-workspaces-function #'agent-shell-studio-capture-workspaces)
+    (agent-shell-studio--ensure-enabled))
+  (let ((descriptors (if agent-shell-studio-state-capture-workspaces-function
+                         (funcall agent-shell-studio-state-capture-workspaces-function)
+                       (agent-shell-studio-state--default-workspace-descriptors))))
+    (unless (proper-list-p descriptors) (error "Workspace capture did not return a list"))
+    (agent-shell-studio-state-validate
+     (agent-shell-studio-state--slot-from-records
+      (agent-shell-studio-state--serialize-workspaces descriptors)
+      (copy-tree agent-shell-studio-state-layout) agent-shell-studio-state-status-style))))
+
+(defun agent-shell-studio-state--sanitise-slot (name)
+  "Replace anything in NAME outside [A-Za-z0-9._-] with a dash."
+  (unless (and (stringp name) (not (string-blank-p name))) (user-error "Empty slot name"))
+  (replace-regexp-in-string "[^A-Za-z0-9._-]" "-" name))
+
+(defun agent-shell-studio-state--slot-file (slot)
+  "Return the absolute path of SLOT's state file.
+SLOT is sanitised first."
+  (when (file-remote-p agent-shell-studio-state-directory) (user-error "Slot storage must be local"))
+  (expand-file-name (concat (agent-shell-studio-state--sanitise-slot slot) ".eld")
+                    agent-shell-studio-state-directory))
+
+(defun agent-shell-studio-state--list-slots ()
+  "Return a sorted list of existing slot names (without `.eld' suffix)."
+  (when (file-directory-p agent-shell-studio-state-directory)
+    (sort
+     (mapcar #'file-name-base
+             (directory-files agent-shell-studio-state-directory nil "\\.eld\\'"))
+     #'string-lessp)))
+
+(defun agent-shell-studio-state--skip-space ()
+  "Skip whitespace and semicolon comments in slot data."
+  (skip-chars-forward " \t\r\n\f")
+  (while (eq (char-after) ?\;)
+    (forward-line 1)
+    (skip-chars-forward " \t\r\n\f")))
+
+(defun agent-shell-studio-state--read-value ()
+  "Read one slot value, accepting only lists, strings, numbers and symbols.
+Use the Lisp reader for strings and atoms only, never compound forms.
+Dispatch syntax cannot create circular data, text properties or objects."
+  (agent-shell-studio-state--skip-space)
+  (cond
+   ((eq (char-after) ?\()
+    (forward-char)
+    (agent-shell-studio-state--skip-space)
+    (let (items)
+      (while (not (eq (char-after) ?\)))
+        (push (agent-shell-studio-state--read-value) items)
+        (agent-shell-studio-state--skip-space))
+      (forward-char)
+      (nreverse items)))
+   ((eq (char-after) ?\") (read (current-buffer)))
+   ((or (eq (char-after) ?\\) (looking-at "[-[:alnum:]_:+*/@%<>=!$&~^.]")
+        (and (char-after) (> (char-after) 127)))
+    ;; A symbol may contain printer escapes, including escaped whitespace.
+    ;; Never enter the reader at a dispatch character or other form opener.
+    (let ((read-circle nil) (read-symbol-shorthands nil))
+      (let ((value (read (current-buffer))))
+        (unless (or (symbolp value) (integerp value)) (error "Invalid slot atom: %S" value))
+        value)))
+   (t (error "Invalid slot data at character %d" (point)))))
+
+(defun agent-shell-studio-state--read-data (file)
+  "Read exactly one data form from local FILE without executing file contents."
+  (unless (and (not (file-remote-p file)) (file-regular-p file))
+    (error "Expected a regular local slot file: %s" file))
+  (condition-case err
+      (with-temp-buffer
+        (let ((format-alist nil) (after-insert-file-functions nil)
+              (file-name-handler-alist nil) (coding-system-for-read 'utf-8-unix))
+          (insert-file-contents file))
+        (goto-char (point-min))
+        (let ((form (agent-shell-studio-state--read-value)))
+          (agent-shell-studio-state--skip-space)
+          (unless (eobp) (error "Trailing data at character %d" (point)))
+          (unless (consp form) (error "Expected a slot record"))
+          form))
+    (error (error "Cannot read slot %s: %s" file (error-message-string err)))))
+
+(defun agent-shell-studio-state--read (slot)
+  "Read SLOT as data, or return nil if the slot file is absent."
+  (let ((file (agent-shell-studio-state--slot-file slot)))
+    (when (file-exists-p file) (agent-shell-studio-state--read-data file))))
+
+(defun agent-shell-studio-state--guard-active-file (file)
+  "Reject a write to FILE while restoring that slot."
+  (when-let* ((job agent-shell-studio-state--restore-job)
+              (active (or (plist-get job :file)
+                          (agent-shell-studio-state--slot-file (plist-get job :slot))))
+              ((or (equal (file-truename active) (file-truename file)) (file-equal-p active file))))
+    (user-error "Cannot replace or delete slot %s while restoring it" active)))
+
+(defun agent-shell-studio-state--write (slot state)
+  "Validate STATE and atomically write SLOT, confirming before replacement.
+Return the destination path.  A failed write leaves the old file intact."
+  (agent-shell-studio-state-validate state)
+  (let* ((file (agent-shell-studio-state--slot-file slot))
+         (directory (file-name-directory file))
+         (replace (or (file-exists-p file) (file-symlink-p file))))
+    (agent-shell-studio-state--guard-active-file file)
+    (when (and replace (not (yes-or-no-p (format "Replace existing slot %s? " file))))
+      (user-error "Slot replacement cancelled"))
+    (make-directory directory t)
+    (let ((stage (make-temp-file (expand-file-name ".slot-" directory))))
+      (unwind-protect
+          (progn
+            (with-temp-buffer
+              (let ((print-length nil) (print-level nil) (print-circle nil)
+                    (print-escape-newlines t) (coding-system-for-write 'utf-8-unix)
+                    (write-region-annotate-functions nil) (write-region-post-annotation-function nil))
+                (prin1 state (current-buffer))
+                (insert "\n")
+                (write-region (point-min) (point-max) stage nil 'silent)))
+            (agent-shell-studio-state--guard-active-file file)
+            (rename-file stage file replace)
+            (setq stage nil)
+            file)
+        (when stage (delete-file stage))))))
+
+(defcustom agent-shell-studio-state-agent-shell-config-makers nil
+  "Local overrides mapping saved identifiers to zero-argument config makers.
+Otherwise restore searches the locally configured Agent Shell registry."
+  :type '(alist :key-type symbol :value-type function) :group 'agent-shell-studio)
+
+(defcustom agent-shell-studio-state-config-resolver-function nil
+  "Optional local function resolving a saved config identifier to an alist.
+Return nil to search the registered overrides and Agent Shell configs."
+  :type '(choice (const nil) function) :group 'agent-shell-studio)
+
+(defcustom agent-shell-studio-state-restore-applies-layout t
+  "Whether to select a restored workspace and apply its layout on completion."
+  :type 'boolean :group 'agent-shell-studio)
+
+(defcustom agent-shell-studio-state-restore-step-delay 0.1
+  "Seconds between restore steps and checks for Agent Shell readiness."
+  :type 'number :group 'agent-shell-studio)
+
+(defcustom agent-shell-studio-state-restore-session-timeout 60
+  "Seconds to wait for an Agent Shell before skipping its initialisation."
+  :type 'number :group 'agent-shell-studio)
+
+(defvar agent-shell-studio-state--defer-directory-checks nil
+  "When non-nil, check directories one at a time during restore, not planning.")
+(defvar agent-shell-studio-state--claimed-agents nil
+  "Buffers already assigned to different agent records during this restore.")
+(defvar agent-shell-agent-configs)
+
+(declare-function agent-shell-initialized-p "agent-shell" (&rest args))
+(declare-function agent-shell-subscribe-to "agent-shell" (&rest args))
+(declare-function agent-shell-unsubscribe "agent-shell" (&rest args))
+(declare-function magit-status-setup-buffer "magit-status" (&optional directory))
+(declare-function magit-toplevel "magit-git" (&optional directory))
+(defvar magit-display-buffer-function)
+(defvar magit-display-buffer-noselect)
+(defvar magit-pre-display-buffer-hook)
+(defvar magit-post-display-buffer-hook)
+(declare-function agent-shell-studio-refresh "agent-shell-studio" ())
+(declare-function agent-shell-studio-preview-status-style "agent-shell-studio" (style))
+
+(defvar-local agent-shell-studio-state--ready-agent-state nil
+  "Pair of state and ACP process whose initialisation event was observed.")
+
+(defun agent-shell-studio-state--live-client (state)
+  "Return the live ACP process in STATE, not its comint display process."
+  (let ((process (map-nested-elt state '(:client :process))))
+    (and (processp process) (process-live-p process) process)))
+
+(defun agent-shell-studio-state--disconnected-p (state)
+  "Return non-nil when STATE has lost an established or started client."
+  (and (not (agent-shell-studio-state--live-client state))
+       (or (map-nested-elt state '(:client :process))
+           (map-nested-elt state '(:session :id))
+           (map-elt state :initialized) (map-elt state :init-finished))))
+
+(defun agent-shell-studio-state--reusable-agent-p (buffer state)
+  "Return non-nil if BUFFER's STATE has a live or provably pending client."
+  (or (agent-shell-studio-state--live-client state)
+      (and (not (agent-shell-studio-state--disconnected-p state))
+           (map-elt state :resume-session-id)
+           (let ((shell (get-buffer-process buffer))) (and shell (process-live-p shell))))))
+
+(defun agent-shell-studio-state--track-agent-initialization (&rest args)
+  "Observe initialisation lifecycle ARGS before Agent Shell subscribers run."
+  (pcase (plist-get args :event)
+    ('init-finished
+     (let ((state (agent-shell-studio-compat--state)))
+       (setq agent-shell-studio-state--ready-agent-state
+             (cons state (agent-shell-studio-state--live-client state)))))
+    ((or 'init-started 'clean-up) (setq agent-shell-studio-state--ready-agent-state nil))))
+
+(defun agent-shell-studio-state--readiness-api-available-p ()
+  "Return non-nil if Agent Shell provides the public readiness predicate."
+  (fboundp 'agent-shell-initialized-p))
+
+(defun agent-shell-studio-state--agent-shell-ready-p (buffer)
+  "Return whether BUFFER completed initialisation for its current state.
+Without the public predicate, only an observed init-finished event is
+conclusive.  A shell initialised before Studio was enabled may time out."
+  (when-let* (((buffer-live-p buffer))
+              (state (agent-shell-studio-compat--state buffer))
+              (process (agent-shell-studio-state--live-client state)))
+    (if (agent-shell-studio-state--readiness-api-available-p)
+        (agent-shell-initialized-p :shell-buffer buffer)
+      (with-current-buffer buffer
+        (and (eq state (car-safe agent-shell-studio-state--ready-agent-state))
+             (eq process (cdr-safe agent-shell-studio-state--ready-agent-state)))))))
+
+(defun agent-shell-studio-state--config-for-id (id)
+  "Return the locally configured Agent Shell alist for ID, or nil.
+Never treat a symbol from the slot as a function to call."
+  (or (and agent-shell-studio-state-config-resolver-function
+           (funcall agent-shell-studio-state-config-resolver-function id))
+      (when-let* ((maker (alist-get id agent-shell-studio-state-agent-shell-config-makers))
+                  ((functionp maker)))
+        (funcall maker))
+      (let ((registry (bound-and-true-p agent-shell-agent-configs)))
+        (cl-loop for entry in (if (functionp registry) (funcall registry) registry)
+                 for config = (if (not (functionp entry)) entry
+                                (condition-case err (funcall entry)
+                                  (error
+                                   (message "Skipping local config maker: %s" (error-message-string err))
+                                   nil)))
+                 when (eq id (map-elt config :identifier)) return config))))
+
+(defun agent-shell-studio-state--dir-live-p (path)
+  "Return non-nil if PATH (post `expand-file-name') exists."
+  (file-directory-p (expand-file-name path)))
+
+(defun agent-shell-studio-state--existing-agent-shell (dir session-id &optional config-id)
+  "Find an unclaimed live or pending shell in DIR for SESSION-ID and CONFIG-ID.
+A nil session ID never identifies an existing buffer."
+  (when session-id
+    (let ((target (agent-shell-studio-state--canonical-directory dir)))
+      (seq-find
+       (lambda (buf)
+         (and (buffer-live-p buf)
+              (not (and agent-shell-studio-state--claimed-agents
+                        (gethash buf agent-shell-studio-state--claimed-agents)))
+              (let ((state (agent-shell-studio-compat--state buf)))
+                (and (agent-shell-studio-state--reusable-agent-p buf state)
+                     (equal target (agent-shell-studio-state--buffer-dir buf))
+                     (or (null config-id)
+                         (eq config-id (map-nested-elt state '(:agent-config :identifier))))
+                     (equal session-id (agent-shell-studio-state--agent-shell-session-id state))))))
+       (and (fboundp 'agent-shell-buffers) (agent-shell-buffers))))))
+
+(defun agent-shell-studio-state--existing-magit (dir)
+  "Return a live Magit status buffer for DIR or its repository root.
+Magit roots status buffers at the repository top level even when the
+workspace lives in a subdirectory.  Resolve the nearest repository, so
+nested repositories and linked worktrees retain their own status buffers."
+  (let ((target (file-name-as-directory (expand-file-name dir)))
+        (buffers (seq-filter
+                  (lambda (buffer)
+                    (with-current-buffer buffer
+                      (derived-mode-p 'magit-status-mode)))
+                  (buffer-list))))
+    (cl-flet ((at-directory (directory)
+                (seq-find
+                 (lambda (buffer)
+                   (equal directory
+                          (file-name-as-directory
+                           (expand-file-name
+                            (buffer-local-value 'default-directory buffer)))))
+                 buffers)))
+      (or (at-directory target)
+          (when-let* ((buffers)
+                      ((fboundp 'magit-toplevel))
+                      ((file-directory-p target))
+                      (root (magit-toplevel target)))
+            (at-directory (file-name-as-directory (expand-file-name root))))))))
+
+(defun agent-shell-studio-state--startup-snapshot ()
+  "Snapshot buffers, client identities and processes before a resumable start."
+  (let ((buffers (make-hash-table :test #'eq)))
+    (dolist (buffer (buffer-list))
+      (let ((state (agent-shell-studio-compat--state buffer)))
+        (puthash buffer (vector state (map-elt state :client) (map-nested-elt state '(:client :process)))
+                 buffers)))
+    (list buffers (process-list) (copy-sequence timer-list) (copy-sequence timer-idle-list))))
+
+(defun agent-shell-studio-state--startup-clean-p (before)
+  "Return non-nil if a failed attempt left no new startup work since BEFORE.
+Be conservative about unrelated activity: skipping an ambiguous fallback
+is preferable to starting a second client."
+  (and (not (seq-difference (process-list) (nth 1 before) #'eq))
+       (not (seq-difference timer-list (nth 2 before) #'eq))
+       (not (seq-difference timer-idle-list (nth 3 before) #'eq))
+       (seq-every-p
+        (lambda (buffer)
+          (let ((old (gethash buffer (car before)))
+                (state (agent-shell-studio-compat--state buffer)))
+            (and old (eq state (aref old 0))
+                 (eq (map-elt state :client) (aref old 1))
+                 (eq (map-nested-elt state '(:client :process)) (aref old 2)))))
+        (buffer-list))))
+
+(defun agent-shell-studio-state--restore-owned-p (job enabled)
+  "Check JOB is still current and an initially ENABLED mode remains enabled."
+  (and (eq job agent-shell-studio-state--restore-job)
+       (or (not enabled) (bound-and-true-p agent-shell-studio-global-mode))))
+
+(defun agent-shell-studio-state--restore-agent-shell-for-dir (dir entry)
+  "Return the existing or restored Agent Shell at DIR for ENTRY."
+  (let* ((job agent-shell-studio-state--restore-job)
+         (enabled (bound-and-true-p agent-shell-studio-global-mode))
+         (cfg-id (plist-get entry :config-id))
+         (sid    (plist-get entry :session-id))
+         (label  (plist-get entry :label))
+         (existing (agent-shell-studio-state--existing-agent-shell dir sid cfg-id))
+         (cfg (and (not existing) (agent-shell-studio-state--config-for-id cfg-id))))
+    (cond
+     (existing
+      (when label
+        (with-current-buffer existing
+          (setq-local agent-shell-studio-agent--label label)))
+      (message "agent-shell-studio-state: agent-shell already open at %s (session %s)"
+               dir sid)
+      existing)
+     ((null cfg)
+      (error "Unknown Agent Shell config-id: %s" cfg-id))
+     ((not (agent-shell-studio-state--restore-owned-p job enabled))
+      (user-error "Restore was cancelled before starting the agent"))
+     (t
+      (let* ((cwd (expand-file-name dir))
+             (default-directory cwd)
+             (cwd-function (lambda () cwd))
+             (before (and sid (agent-shell-studio-state--startup-snapshot)))
+             ;; The strategy avoids prompting, but an explicit ID still resumes.
+             (buf (let ((agent-shell-cwd-function cwd-function))
+                    (condition-case err
+                        (agent-shell-studio-compat--start :config cfg :session-id sid
+                                                         :session-strategy 'new :new-session t :no-focus t)
+                      (error
+                       (unless (and sid (agent-shell-studio-state--restore-owned-p job enabled)
+                                    (agent-shell-studio-state--startup-clean-p before))
+                         (signal (car err) (cdr err)))
+                       (message "Resume failed for %s (%s), starting fresh: %s"
+                                dir cfg-id (error-message-string err))
+                       (agent-shell-studio-compat--start :config cfg :session-strategy 'new
+                                                        :new-session t :no-focus t))))))
+        (when (buffer-live-p buf)
+          (with-current-buffer buf
+            ;; Older agents resolve cwd again when their ACP session starts.
+            (setq-local agent-shell-cwd-function cwd-function)
+            (when label (setq-local agent-shell-studio-agent--label label)))
+          buf))))))
+
+(defun agent-shell-studio-state--restore-magit-for-dir (dir)
+  "Return the existing or newly opened Magit status buffer at DIR."
+  (require 'magit-status)
+  (or (agent-shell-studio-state--existing-magit dir)
+      (if-let* ((root (magit-toplevel (expand-file-name dir))))
+          ;; Only the final layout may display this background buffer.
+          (let ((magit-display-buffer-function #'ignore)
+                (magit-display-buffer-noselect t)
+                (magit-pre-display-buffer-hook nil)
+                (magit-post-display-buffer-hook nil))
+            (magit-status-setup-buffer root))
+        (error "No Git checkout in %s" dir))))
+
+(defun agent-shell-studio-state--restore-terminal-for-dir (dir)
+  "Return the existing or newly created terminal at DIR."
+  (or (agent-shell-studio-terminal-for-directory dir)
+      (agent-shell-studio-ensure-terminal dir)))
+
+(defun agent-shell-studio-state--restore-tasks (workspaces)
+  "Build ordered component tasks from sidebar WORKSPACES.
+Skip unavailable directories unless a running restore will check them
+itself.  Each shared agent task carries every workspace ID and ordinal."
+  (let ((agents (make-hash-table :test #'eq)) (magits (make-hash-table :test #'equal)) tasks)
+    (cl-labels
+        ((add (workspace role dir &rest more)
+           (when (or agent-shell-studio-state--defer-directory-checks
+                     (agent-shell-studio-state--dir-live-p dir))
+             (let ((task (append (list :workspace workspace :role role :directory dir) more)))
+               (push task tasks)
+               task))))
+      (dolist (workspace workspaces)
+        (dolist (dir (plist-get workspace :magit-directories))
+          (unless (gethash dir magits)
+            (puthash dir t magits)
+            (add workspace :magit dir)))
+        (dolist (dir (plist-get workspace :terminal-directories))
+          (add workspace :terminal dir))
+        (cl-loop for entry in (plist-get workspace :agent-shells) for ordinal from 0
+                 for dir = (plist-get entry :directory)
+                 for membership = (cons (plist-get workspace :id) ordinal)
+                 for known = (gethash entry agents)
+                 do (if known (push membership (plist-get known :memberships))
+                      (when-let* ((task (add workspace :agent-shell dir :entry entry :ordinal ordinal
+                                             :memberships (list membership))))
+                        (puthash entry task agents))))))
+    (maphash (lambda (_ task) (setf (plist-get task :memberships)
+                                    (nreverse (plist-get task :memberships)))) agents)
+    (nreverse tasks)))
+
+(defun agent-shell-studio-state--read-slot-name (prompt)
+  "Read a new or existing slot name using PROMPT.
+Defaults to the last-used slot, or \"default\" if none."
+  (let* ((existing (agent-shell-studio-state--list-slots))
+         (default  (or agent-shell-studio-state--last-slot
+                       (car existing)
+                       "default")))
+    (completing-read
+     (format "%s (default %s): " prompt default)
+     existing nil nil nil nil default)))
+
+(defun agent-shell-studio-state--read-existing-slot (prompt)
+  "Read an existing slot name using PROMPT, or signal when none exist."
+  (let ((existing (agent-shell-studio-state--list-slots)))
+    (unless existing
+      (user-error "No saved slots in %s"
+                  (abbreviate-file-name agent-shell-studio-state-directory)))
+    (completing-read
+     (format "%s: " prompt)
+     existing nil t nil nil
+     (or agent-shell-studio-state--last-slot (car existing)))))
+
+(defun agent-shell-studio-state--default-restore-selection (workspaces)
+  "Return the first available layout context among restored WORKSPACES."
+  (let ((live (plist-get agent-shell-studio-state--restore-job :restored)))
+    (cl-loop for workspace in workspaces
+             for shells = (plist-get workspace :agent-shells)
+             for selected = (nth (or (plist-get workspace :selected-agent-ordinal) 0) shells)
+             for buffer = (and live (or (gethash selected live)
+                                        (cl-loop for a in shells thereis (gethash a live))))
+             when (or (buffer-live-p buffer)
+                      (seq-some #'agent-shell-studio-state--existing-magit
+                                (plist-get workspace :magit-directories))
+                      (seq-some #'agent-shell-studio-terminal-for-directory
+                                (plist-get workspace :terminal-directories)))
+             return (list :workspace-id (plist-get workspace :id)
+                          :directory (plist-get workspace :directory) :agent-buffer buffer))))
+
+(defun agent-shell-studio-state--restore-refresh ()
+  "Refresh the workspace sidebar after a restore step."
+  (when (and (plist-get agent-shell-studio-state--restore-job :apply-layout)
+             (fboundp 'agent-shell-studio-refresh))
+    (agent-shell-studio-refresh)))
+
+(defun agent-shell-studio-state--unsubscribe (buffer token)
+  "Release subscription TOKEN in its originating BUFFER."
+  (when (and token (buffer-live-p buffer))
+    (with-current-buffer buffer
+      (ignore-errors (agent-shell-unsubscribe :subscription token)))))
+
+(defun agent-shell-studio-state--restore-clear-wait (job)
+  "Detach JOB's current wait and release its temporary subscription."
+  (let ((buffer (plist-get job :buffer)) (token (plist-get job :subscription)))
+    (setf (plist-get job :subscription) nil (plist-get job :buffer) nil)
+    (agent-shell-studio-state--unsubscribe buffer token)))
+
+(defun agent-shell-studio-state--restore-stop (job reason)
+  "Stop JOB's queue with REASON, leaving every opened buffer alive."
+  (when (eq job agent-shell-studio-state--restore-job)
+    (when-let* ((timer (plist-get job :timer)))
+      (cancel-timer timer))
+    (agent-shell-studio-state--restore-clear-wait job)
+    (setq agent-shell-studio-state--restore-job nil)
+    (message "agent-shell-studio-state: stopped restoring [%s] after %d/%d steps: %s"
+             (plist-get job :slot) (plist-get job :completed)
+             (plist-get job :total) reason)))
+
+;;;###autoload
+(defun agent-shell-studio-state-restore-cancel ()
+  "Cancel the active restore and keep all opened buffers alive.
+An Agent Shell already starting is allowed to finish."
+  (interactive)
+  (if agent-shell-studio-state--restore-job
+      (agent-shell-studio-state--restore-stop agent-shell-studio-state--restore-job "cancelled")
+    (message "agent-shell-studio-state: no restoration in progress")))
+
+(defun agent-shell-studio-state--restore-progress (job &optional elapsed)
+  "Report JOB's current component and optional wait time ELAPSED."
+  (let* ((task (plist-get job :current))
+         (role (plist-get task :role))
+         (label (pcase role
+                  (:magit "Magit")
+                  (:terminal "Terminal")
+                  (:agent-shell
+                   (or (plist-get (plist-get task :entry) :label)
+                       (format "%s" (plist-get (plist-get task :entry)
+                                                :config-id)))))))
+    (message "agent-shell-studio-state: restoring [%s] %d/%d - %s at %s%s"
+             (plist-get job :slot) (1+ (plist-get job :completed))
+             (plist-get job :total) label
+             (plist-get (plist-get task :workspace) :id)
+             (if elapsed (format " (waiting %ds)" elapsed) ""))))
+
+(defun agent-shell-studio-state--restore-complete-step (job)
+  "Record JOB's current step as processed and refresh the managers."
+  (agent-shell-studio-state--restore-clear-wait job)
+  (setf (plist-get job :current) nil
+        (plist-get job :error) nil
+        (plist-get job :completed) (1+ (plist-get job :completed)))
+  (agent-shell-studio-state--restore-refresh))
+
+(defun agent-shell-studio-state--restore-skip-step (job reason)
+  "Record JOB's current task as failed with REASON and release the next step."
+  (let* ((task (plist-get job :current))
+         (entry (plist-get task :entry)))
+    (push (list :task task :reason reason) (plist-get job :failures))
+    (agent-shell-studio-state--restore-complete-step job)
+    (message "agent-shell-studio-state: skipped %s%s at %s (workspace %s): %s"
+             (pcase (plist-get task :role)
+               (:agent-shell (format "Agent Shell %s"
+                                     (or (plist-get entry :label)
+                                         (plist-get entry :config-id))))
+               (:magit "Magit")
+               (:terminal "Terminal"))
+             (if-let* ((sid (plist-get entry :session-id)))
+                 (format " (session %s)" sid) "")
+             (plist-get task :directory) (plist-get (plist-get task :workspace) :id) reason)))
+
+(defun agent-shell-studio-state--restore-finish (job)
+  "Finish JOB and apply the saved initial workspace selection."
+  (agent-shell-studio-state--restore-clear-wait job)
+  (agent-shell-studio-state--restore-refresh)
+  (when (and (eq job agent-shell-studio-state--restore-job)
+             (not (plist-get job :apply-layout))
+             (eq agent-shell-studio-state-restore-selection-function #'agent-shell-studio-restore-selection))
+    (agent-shell-studio-remember-selections (plist-get job :workspaces)))
+  (when (and (eq job agent-shell-studio-state--restore-job) (plist-get job :apply-layout))
+    (let* ((workspaces (plist-get job :workspaces))
+           (context
+            (if agent-shell-studio-state-restore-selection-function
+                (funcall agent-shell-studio-state-restore-selection-function workspaces)
+              (agent-shell-studio-state--default-restore-selection workspaces))))
+      (when (and (eq job agent-shell-studio-state--restore-job) (plist-get context :directory))
+        (agent-shell-studio-state--apply-context context))))
+  (when (eq job agent-shell-studio-state--restore-job) (setq agent-shell-studio-state--restore-job nil))
+  (message "agent-shell-studio-state: finished restoring [%s] (%d steps%s)"
+           (plist-get job :slot) (plist-get job :total)
+           (if-let* ((failures (plist-get job :failures)))
+               (format ", %d skipped; see *Messages*" (length failures)) "")))
+
+(defun agent-shell-studio-state--restore-schedule (job)
+  "Schedule JOB's next step, yielding to input and process output."
+  (setf (plist-get job :timer)
+        (run-at-time agent-shell-studio-state-restore-step-delay nil
+                     #'agent-shell-studio-state--restore-step job)))
+
+(defun agent-shell-studio-state--restore-event (job buffer event)
+  "Record startup failures from BUFFER's public EVENT in JOB."
+  (when (and (eq job agent-shell-studio-state--restore-job)
+             (eq buffer (plist-get job :buffer)))
+    (pcase (map-elt event :event)
+      ('error
+       (setf (plist-get job :error)
+             (or (map-nested-elt event '(:data :message))
+                 "Agent Shell initialisation failed")))
+      ((or 'clean-up 'session-selection-cancelled)
+       (setf (plist-get job :error) "Agent Shell startup cancelled")))))
+
+(defun agent-shell-studio-state--restore-subscribe (job buffer task)
+  "Subscribe JOB to events for BUFFER while TASK remains current."
+  (let ((token (agent-shell-subscribe-to
+                :shell-buffer buffer
+                :on-event (lambda (event)
+                            (when (eq task (plist-get job :current))
+                              (agent-shell-studio-state--restore-event job buffer event))))))
+    (if (and (eq job agent-shell-studio-state--restore-job) (eq task (plist-get job :current)))
+        (setf (plist-get job :subscription) token)
+      (agent-shell-studio-state--unsubscribe buffer token))))
+
+(defun agent-shell-studio-state--restore-start-task (job task)
+  "Restore TASK and wait for its agent in JOB when needed."
+  (let ((dir (plist-get task :directory)) buffer)
+    (setf (plist-get job :current) task (plist-get job :started) (float-time)
+          (plist-get job :last-progress) (float-time) (plist-get job :error) nil)
+    (agent-shell-studio-state--restore-progress job)
+    (unless (agent-shell-studio-state--dir-live-p dir) (error "Directory does not exist: %s" dir))
+    (save-window-excursion
+      (pcase (plist-get task :role)
+        (:magit (agent-shell-studio-state--restore-magit-for-dir dir))
+        (:terminal (agent-shell-studio-state--restore-terminal-for-dir dir))
+        (:agent-shell
+         (let ((agent-shell-studio-state--claimed-agents (plist-get job :claimed)))
+           (setq buffer (agent-shell-studio-state--restore-agent-shell-for-dir dir (plist-get task :entry))))
+         (when (eq job agent-shell-studio-state--restore-job)
+           (unless (buffer-live-p buffer) (error "Agent Shell did not return a live buffer"))
+           (when (agent-shell-studio-state--disconnected-p (agent-shell-studio-compat--state buffer))
+             (error "Agent Shell client is disconnected"))
+           (puthash buffer t (plist-get job :claimed))
+           (puthash (plist-get task :entry) buffer (plist-get job :restored))
+           (dolist (member (plist-get task :memberships))
+             (when (and (eq job agent-shell-studio-state--restore-job)
+                        agent-shell-studio-state-restore-shell-function)
+               (funcall agent-shell-studio-state-restore-shell-function (car member) buffer (cdr member))))
+           (when (and (eq job agent-shell-studio-state--restore-job)
+                      (not (agent-shell-studio-state--agent-shell-ready-p buffer)))
+             (setf (plist-get job :buffer) buffer)
+             (agent-shell-studio-state--restore-subscribe job buffer task))))))
+    (when (eq job agent-shell-studio-state--restore-job)
+      (if (and (plist-get job :buffer) (not (agent-shell-studio-state--agent-shell-ready-p buffer)))
+          (agent-shell-studio-state--restore-refresh)
+        (agent-shell-studio-state--restore-complete-step job)))))
+
+(defun agent-shell-studio-state--restore-step (job)
+  "Advance JOB by at most one component, waiting for full initialisation."
+  ;; A stale timer must never advance a cancelled or replacement restore.
+  (when (eq job agent-shell-studio-state--restore-job)
+    (setf (plist-get job :timer) nil)
+    (condition-case err
+        (cond
+         ((not (frame-live-p (plist-get job :frame)))
+          (agent-shell-studio-state--restore-stop job "original frame was closed"))
+         ;; Constructors and the final layout must not interrupt a prompt.
+         ((active-minibuffer-window)
+          (agent-shell-studio-state--restore-schedule job))
+         (t
+          (with-selected-frame (plist-get job :frame)
+            (condition-case task-error
+                (if (plist-get job :current)
+                    (let ((buffer (plist-get job :buffer))
+                          (elapsed (- (float-time) (plist-get job :started))))
+                      (cond
+                       ((not (buffer-live-p buffer))
+                        (agent-shell-studio-state--restore-skip-step job "Agent Shell buffer was killed"))
+                       ((plist-get job :error)
+                        (agent-shell-studio-state--restore-skip-step job (plist-get job :error)))
+                       ((agent-shell-studio-state--disconnected-p (agent-shell-studio-compat--state buffer))
+                        (agent-shell-studio-state--restore-skip-step job "Agent Shell client disconnected"))
+                       ((agent-shell-studio-state--agent-shell-ready-p buffer)
+                        (agent-shell-studio-state--restore-complete-step job))
+                       ((>= elapsed agent-shell-studio-state-restore-session-timeout)
+                        (agent-shell-studio-state--restore-skip-step
+                         job (format "%s still starting after %ds (startup timeout)"
+                                     (buffer-name buffer) elapsed)))
+                       ((>= (- (float-time) (plist-get job :last-progress)) 5)
+                        (setf (plist-get job :last-progress) (float-time))
+                        (agent-shell-studio-state--restore-progress job elapsed))))
+                  (when-let* ((task (pop (plist-get job :tasks))))
+                    (agent-shell-studio-state--restore-start-task job task)))
+              (error
+               (if (and (eq job agent-shell-studio-state--restore-job)
+                        (plist-get job :current))
+                   (agent-shell-studio-state--restore-skip-step job (error-message-string task-error))
+                 (signal (car task-error) (cdr task-error)))))
+            (when (eq job agent-shell-studio-state--restore-job)
+              (if (or (plist-get job :current) (plist-get job :tasks))
+                  (agent-shell-studio-state--restore-schedule job)
+                (agent-shell-studio-state--restore-finish job))))))
+      ((error quit)
+       (agent-shell-studio-state--restore-stop job (error-message-string err))))))
+
+(defun agent-shell-studio-state--restore-prepare (state workspaces)
+  "Install presentation from validated STATE and pass WORKSPACES to the sidebar."
+  (setq agent-shell-studio-state-layout (plist-get state :default-layout)
+        agent-shell-studio-state-status-style (or (plist-get state :status-style) 'demure-both)
+        agent-shell-studio-state--layout-preset-index
+        (or (cl-position agent-shell-studio-state-layout agent-shell-studio-state-layout-presets
+                         :key #'cdr :test #'equal) 0))
+  (when (and (plist-get agent-shell-studio-state--restore-job :apply-layout)
+             (fboundp 'agent-shell-studio-preview-status-style))
+    (agent-shell-studio-preview-status-style agent-shell-studio-state-status-style))
+  (dolist (workspace workspaces)
+    (let ((id (plist-get workspace :id)) (hidden (plist-get workspace :hidden)))
+      (if hidden (puthash id (copy-sequence hidden) agent-shell-studio-state--hidden-roles)
+        (remhash id agent-shell-studio-state--hidden-roles))))
+  (when agent-shell-studio-state-restore-workspaces-begin-function
+    (funcall agent-shell-studio-state-restore-workspaces-begin-function workspaces)))
+
+;;;###autoload
+(defun agent-shell-studio-state-save (slot)
+  "Save live workspace components under SLOT after confirming any replacement."
+  (interactive (list (agent-shell-studio-state--read-slot-name "Save state to slot")))
+  (agent-shell-studio-state--guard-active-file (agent-shell-studio-state--slot-file slot))
+  (let* ((state (agent-shell-studio-state-capture))
+         (file (agent-shell-studio-state--write slot state)))
+    (setq agent-shell-studio-state--last-slot slot)
+    (message "Saved %d workspaces, %d agents to %s" (length (plist-get state :workspaces))
+             (length (plist-get state :agents)) file)
+    file))
+
+;;;###autoload
+(defun agent-shell-studio-state-restore (slot)
+  "Restore SLOT on the selected frame, one component at a time.
+Validate before changing preferences or enabling integrations.  Wait for
+each agent to initialise, skipping individual failures.  Report details
+in *Messages*.  Cancel with `agent-shell-studio-state-restore-cancel';
+already opened buffers stay alive."
+  (interactive (list (agent-shell-studio-state--read-existing-slot "Restore state from slot")))
+  (when agent-shell-studio-state--restore-job
+    (user-error "Already restoring [%s]; cancel it first" (plist-get agent-shell-studio-state--restore-job :slot)))
+  (if-let* ((raw (agent-shell-studio-state--read slot)))
+      (let* ((state (agent-shell-studio-state-validate raw))
+             (workspaces (agent-shell-studio-state--restore-records state))
+             (tasks (let ((agent-shell-studio-state--defer-directory-checks t))
+                      (agent-shell-studio-state--restore-tasks workspaces)))
+             (job (list :slot slot :file (agent-shell-studio-state--slot-file slot)
+                        :workspaces workspaces :tasks tasks :total (length tasks)
+                        :completed 0 :current nil :buffer nil :subscription nil :timer nil
+                        :started nil :last-progress nil :error nil :failures nil :frame (selected-frame)
+                        :restored (make-hash-table :test #'eq) :claimed (make-hash-table :test #'eq)
+                        :apply-layout agent-shell-studio-state-restore-applies-layout)))
+        (setq agent-shell-studio-state--restore-job job)
+        (condition-case err
+            (progn
+              (agent-shell-studio--ensure-enabled)
+              (setq agent-shell-studio-state--last-slot slot)
+              (agent-shell-studio-state--restore-prepare state workspaces)
+              (when (eq job agent-shell-studio-state--restore-job)
+                (if tasks
+                    (progn
+                      (message "Restoring [%s] sequentially (%d components)" slot (length tasks))
+                      (agent-shell-studio-state--restore-schedule job))
+                  (agent-shell-studio-state--restore-step job))))
+          ((error quit)
+           (agent-shell-studio-state--restore-stop job (error-message-string err))
+           (signal (car err) (cdr err)))))
+    (message "No data in slot %s" slot)))
+
+;;;###autoload
+(defun agent-shell-studio-state-delete (slot)
+  "Delete the saved SLOT after confirmation."
+  (interactive (list (agent-shell-studio-state--read-existing-slot
+                      "Delete state slot")))
+  (agent-shell-studio-state--guard-active-file (agent-shell-studio-state--slot-file slot))
+  (when (yes-or-no-p (format "Really delete agent-shell-studio-state slot %s? " slot))
+    (agent-shell-studio-state--guard-active-file (agent-shell-studio-state--slot-file slot))
+    (delete-file (agent-shell-studio-state--slot-file slot))
+    (when (equal slot agent-shell-studio-state--last-slot)
+      (setq agent-shell-studio-state--last-slot nil))
+    (message "agent-shell-studio-state: deleted slot [%s]" slot)))
+
+(provide 'agent-shell-studio-state)
+;;; agent-shell-studio-state.el ends here
