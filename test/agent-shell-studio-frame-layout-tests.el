@@ -87,7 +87,17 @@
           ;; Opening the sidebar before choosing a workspace is the usual path.
           (agent-shell-studio-toggle)
           (agent-shell-studio-state-apply-layout main a nil main roles)
-          (should (get-buffer-window manager frame))
+          (let* ((panel (get-buffer-window manager frame))
+                 (body (window-body-width panel)))
+            (should panel)
+            (with-current-buffer manager
+              (agent-shell-studio-refresh)
+              (should (= body (agent-shell-studio-card--current-width)))
+              (dolist (shown '(nil t))
+                (let ((agent-shell-studio-card--show-help shown))
+                  (agent-shell-studio-card--render :force t)
+                  (dolist (line (split-string (buffer-string) "\n" t))
+                    (should (<= (string-width line) body)))))))
           (dolist (role roles)
             (let ((w (agent-shell-studio-state--layout-window-for-role (car role))))
               (should (eq (window-buffer w) (cdr role)))

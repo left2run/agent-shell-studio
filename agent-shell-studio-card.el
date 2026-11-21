@@ -350,35 +350,35 @@ Use CHAR as the border string, or a vertical line when CHAR is nil."
   "Insert key descriptions from HELP-KEYS in a box within WIDTH columns.
 HELP-KEYS is an alist of key strings and descriptions.  MANAGER-SIDE
 determines which side of the box faces the frame edge."
-  (let* ((border-face '(:foreground "#4a4a4a"))
-         (cont-face 'success)
-         (opposite-on-right (eq manager-side 'left))
-         (opposite-on-left (eq manager-side 'right))
-         (bubble-width (- width 2))
-         (inner-width (- bubble-width 4))
-         (top (propertize (concat "╭" (make-string (- bubble-width 2) ?─) "╮")
-                          'face border-face))
-         (bot (propertize (concat "╰" (make-string (- bubble-width 2) ?─) "╯")
-                          'face border-face))
-         (le (propertize "│ " 'face border-face))
-         (re (propertize " │" 'face border-face))
-         (right-tail (when opposite-on-right
-                       (concat " " (propertize "│" 'face cont-face))))
-         (left-tail (when opposite-on-left
-                      (concat (propertize "│" 'face cont-face) " "))))
-    (insert (or left-tail "") top (or right-tail "") "\n")
-    (dolist (pair help-keys)
-      (let* ((key (propertize (car pair) 'face 'bold))
-             (desc (cdr pair))
-             (key-len (length (car pair)))
-             (desc-len (length desc))
-             (gap (max 1 (- inner-width key-len desc-len))))
-        (insert (or left-tail "")
-                le key (make-string gap ?\s) desc
-                (make-string (max 0 (- inner-width key-len gap desc-len)) ?\s)
-                re
-                (or right-tail "") "\n")))
-    (insert (or left-tail "") bot (or right-tail "") "\n")))
+  (if (< width 8)
+      (progn
+        (insert "\n")
+        (dolist (pair help-keys) (insert (truncate-string-to-width (car pair) width) "\n"))
+        (insert "\n"))
+    (let* ((border-face '(:foreground "#4a4a4a"))
+           (cont-face 'success)
+           (opposite-on-right (eq manager-side 'left))
+           (opposite-on-left (eq manager-side 'right))
+           (bubble-width (- width 2))
+           (inner-width (- bubble-width 4))
+           (top (propertize (concat "╭" (make-string (- bubble-width 2) ?─) "╮")
+                            'face border-face))
+           (bot (propertize (concat "╰" (make-string (- bubble-width 2) ?─) "╯")
+                            'face border-face))
+           (le (propertize "│ " 'face border-face))
+           (re (propertize " │" 'face border-face))
+           (right-tail (when opposite-on-right
+                         (concat " " (propertize "│" 'face cont-face))))
+           (left-tail (when opposite-on-left
+                        (concat (propertize "│" 'face cont-face) " "))))
+      (insert (or left-tail "") top (or right-tail "") "\n")
+      (dolist (pair help-keys)
+        (let* ((key (propertize (truncate-string-to-width (car pair) (1- inner-width)) 'face 'bold))
+               (desc (truncate-string-to-width (cdr pair) (max 0 (- inner-width (string-width key) 1)))))
+          (insert (or left-tail "") le
+                  (agent-shell-studio-card--row-body inner-width key desc nil nil)
+                  re (or right-tail "") "\n")))
+      (insert (or left-tail "") bot (or right-tail "") "\n"))))
 
 ;;; --- Lookup helpers ---------------------------------------------
 
@@ -399,7 +399,7 @@ determines which side of the box faces the frame edge."
   (let ((win (get-buffer-window (current-buffer)))
         (spec agent-shell-studio-card--spec))
     (if win
-        (max 30 (window-body-width win))
+        (window-body-width win)
       (or (and spec (agent-shell-studio-card-spec-default-width spec)) 45))))
 
 (defun agent-shell-studio-card--ensure-selected (entries)
@@ -460,8 +460,10 @@ the entry ID for mouse selection."
 Use WIDTH columns and orient the borders for MANAGER-SIDE.
 Return a plist with :lines, the propertised rows without newlines, and
 :card-positions, an alist of card IDs and zero-based first content rows."
-  (let ((card-positions nil)
-        result-lines)
+  (let* ((body-width width)
+         ;; Frames smaller than the card furniture still get a clipped view.
+         (width (max 8 body-width))
+         card-positions result-lines)
     (with-temp-buffer
       ;; Make the spec available for rendering helpers that read from
       ;; `agent-shell-studio-card--spec' (e.g. `agent-shell-studio-card--render-card').
@@ -505,7 +507,10 @@ Return a plist with :lines, the propertised rows without newlines, and
                            (eq ?\n (aref str (1- (length str)))))
                       (substring str 0 (1- (length str)))
                     str)))
-        (setq result-lines (split-string str "\n"))))
+        (setq result-lines (split-string str "\n"))
+        (when (or (< body-width width) (null entries))
+          (setq result-lines (mapcar (lambda (line) (truncate-string-to-width line body-width))
+                                     result-lines)))))
     (list :lines result-lines
           :card-positions (nreverse card-positions))))
 

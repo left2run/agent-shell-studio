@@ -21,7 +21,9 @@ Can be `left' or `right'."
   :group 'agent-shell-studio)
 
 (defcustom agent-shell-studio-width 55
-  "Width of the workspace sidebar in columns."
+  "Preferred sidebar width in columns.
+On opening, limit it to one third of the frame, with a 30-column floor
+for that limit.  A smaller preferred width is still respected."
   :type 'integer
   :group 'agent-shell-studio)
 

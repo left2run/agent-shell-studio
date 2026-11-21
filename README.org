@@ -78,6 +78,11 @@ puts the sidebar on the left and adds optional global shortcuts:
 (keymap-global-set "M-T" #'agent-shell-studio-toggle-terminal)
 #+end_src
 
+The sidebar width is a preference. At 80 columns the default of 55 opens
+a 30-column sidebar; wider frames allow up to one third of the frame
+until the preference is reached. Studio draws to the actual text area,
+excluding the window divider and fringes.
+
 The jump picker (=/=) uses Helm automatically if installed; otherwise it
 uses ordinary Emacs completion. Set =agent-shell-studio-jump-use-helm= to
 =nil= to use your normal completion UI even when Helm is installed.

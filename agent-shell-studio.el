@@ -995,6 +995,7 @@ own bottom border.  The continuous panel border keeps its column."
 Below the header, show separate Agent and Git groups when expanded."
   (let* ((agent-shell-studio--workspace-context dir)
          (width (+ inner-width 4))
+         (agent-shell-studio-subtab-indent (max 0 (min agent-shell-studio-subtab-indent (- width 6))))
          (left-is-same (not (eq (and agent-shell-studio-card--spec (agent-shell-studio-card-spec-side agent-shell-studio-card--spec)) 'right)))
          (shells (aref fields 5)) (magits (agent-shell-studio--magits fields))
          (selected-p (equal dir agent-shell-studio-card--selected-id))
