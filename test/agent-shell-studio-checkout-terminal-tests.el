@@ -1,0 +1,170 @@
+;;; agent-shell-studio-checkout-terminal-tests.el --- Per-checkout terminal tests -*- lexical-binding: t; -*-
+
+(require 'agent-shell-studio-family-tests)
+
+(defmacro wmtt--with-terminals (&rest body)
+  "Run BODY with real checkout identities and fake terminal buffers."
+  (declare (indent 0) (debug t))
+  `(let ((lookup (symbol-function 'agent-shell-studio-terminal-for-directory)))
+    (wmft--with-family
+     (let ((linked-terminal (generate-new-buffer " *wmtt-linked*")))
+       (push linked-terminal buffers)
+       (dolist (pair (list (cons terminal main) (cons linked-terminal wt)))
+         (with-current-buffer (car pair)
+           (setq major-mode 'ghostel-mode default-directory (cdr pair))
+           (agent-shell-studio-attach-terminal (current-buffer) (cdr pair))))
+       (cl-letf (((symbol-function 'agent-shell-studio-terminal-for-directory)
+                  lookup)
+                 ((symbol-function 'agent-shell-studio-ensure-terminal)
+                  (lambda (&rest _) (ert-fail "Selection spawned a terminal"))))
+         (setq agent-shell-studio-card--entries (agent-shell-studio--entries))
+         ,@body)))))
+
+(ert-deftest workspace-terminal/magit-only-switch-preserves-other-views ()
+  (wmtt--with-terminals
+    (agent-shell-studio--apply-layout main a)
+    (let ((agent-window (agent-shell-studio-state--layout-window-for-role :agent-shell))
+          (editor-window (agent-shell-studio-state--layout-window-for-role :editor))
+          (term-window (agent-shell-studio-state--layout-window-for-role :terminal))
+          (windows (window-list nil 'no-minibuf)))
+      (with-current-buffer editor (insert "one\ntwo\nthree\n"))
+      (set-window-point editor-window 6)
+      (agent-shell-studio--select main h)
+      (should (equal windows (window-list nil 'no-minibuf)))
+      (should (eq (window-buffer term-window) linked-terminal))
+      (should (eq (window-buffer agent-window) a))
+      (should (= (window-point editor-window) 6))
+      (agent-shell-studio--select main b)
+      (should (eq (window-buffer term-window) linked-terminal))
+      (agent-shell-studio--select main g)
+      (should (eq (window-buffer term-window) terminal))
+      (should (eq (window-buffer agent-window) b)))))
+
+(ert-deftest workspace-terminal/missing-pane-returns-without-hidden-preference ()
+  (wmtt--with-terminals
+    (kill-buffer linked-terminal)
+    (agent-shell-studio--apply-layout main a)
+    (with-current-buffer editor (insert "one\ntwo\nthree\n"))
+    (set-window-point (agent-shell-studio-state--layout-window-for-role :editor) 6)
+    (agent-shell-studio--select main h)
+    (should-not (agent-shell-studio-state--layout-window-for-role :terminal))
+    (should-not (memq :terminal (agent-shell-studio-state-hidden-roles main)))
+    (should (buffer-live-p terminal))
+    (should (= (window-point (agent-shell-studio-state--layout-window-for-role :editor)) 6))
+    (agent-shell-studio--select main g)
+    (should (eq (window-buffer (agent-shell-studio-state--layout-window-for-role :terminal)) terminal))
+    (should (= (window-point (agent-shell-studio-state--layout-window-for-role :editor)) 6))
+    (should (eq (window-buffer (agent-shell-studio-state--layout-window-for-role :agent-shell)) a))))
+
+(ert-deftest workspace-terminal/explicitly-hidden-stays-hidden ()
+  (wmtt--with-terminals
+    (agent-shell-studio-state-set-role-hidden main :terminal t)
+    (agent-shell-studio--apply-layout main a)
+    (agent-shell-studio--select main h)
+    (should-not (agent-shell-studio-state--layout-window-for-role :terminal))
+    (should (memq :terminal (agent-shell-studio-state-hidden-roles main)))
+    (should (eq (alist-get :terminal (plist-get (agent-shell-studio-current-selection)
+                                             :role-buffers)) linked-terminal))
+    (agent-shell-studio-toggle-terminal)
+    (should (eq (window-buffer (agent-shell-studio-state--layout-window-for-role :terminal)) linked-terminal))))
+
+(ert-deftest workspace-terminal/explicit-create-uses-magit-checkout ()
+  (wmtt--with-terminals
+    (agent-shell-studio--select main h t)
+    (let (created-at)
+      (cl-letf (((symbol-function 'agent-shell-studio-ensure-terminal)
+                 (lambda (dir) (setq created-at dir) linked-terminal)))
+        (agent-shell-studio--create-role-buffer :terminal (agent-shell-studio-current-selection))
+        (should (equal created-at wt))))))
+
+(ert-deftest workspace-terminal/focusing-magit-updates-terminal ()
+  (wmtt--with-terminals
+    (agent-shell-studio--apply-layout main a)
+    (let ((git-window (agent-shell-studio-state--layout-window-for-role :magit)))
+      (set-window-dedicated-p git-window nil)
+      (set-window-buffer git-window h)
+      (select-window git-window)
+      (agent-shell-studio--auto-select)
+      (should (eq (window-buffer (agent-shell-studio-state--layout-window-for-role :terminal)) linked-terminal))
+      (should (eq (window-buffer (agent-shell-studio-state--layout-window-for-role :agent-shell)) a)))))
+
+(ert-deftest workspace-terminal/dropped-owner-transfers-all-terminal-directories ()
+  (wmtt--with-terminals
+    (with-current-buffer a (setq agent-shell--state nil))
+    (let* ((descriptors
+            (list (list :id "virtual:downloads" :directory main :layout :default
+                        :agent-buffers (list a) :magit-buffers nil
+                        :terminal-directories (list main wt))
+                  (list :id main :directory main :layout :default
+                        :agent-buffers nil :magit-buffers (list g) :terminal-directories nil)))
+           (records (agent-shell-studio-state--serialize-workspaces descriptors)))
+      (should (= (length records) 1))
+      (should (equal (sort (copy-sequence (plist-get (car records) :terminal-directories)) #'string<)
+                     (sort (list main wt) #'string<)))
+      (should (agent-shell-studio-state-validate (wmt--workspace-state records))))))
+
+(ert-deftest workspace-terminal/dropped-linked-owner-transfers-to-main-family ()
+  (wmtt--with-terminals
+    (with-current-buffer b (setq agent-shell--state nil))
+    (let* ((descriptors
+            (list (list :id "virtual:downloads" :directory wt :layout :default
+                        :agent-buffers (list b) :magit-buffers nil
+                        :terminal-directories (list wt))
+                  (list :id main :directory main :layout :default
+                        :agent-buffers nil :magit-buffers (list g) :terminal-directories nil)))
+           (records (agent-shell-studio-state--serialize-workspaces descriptors)))
+      (should (= (length records) 1))
+      (should (equal (plist-get (car records) :terminal-directories) (list wt)))
+      (should (agent-shell-studio-state-validate (wmt--workspace-state records))))))
+
+(ert-deftest workspace-terminal/capture-keeps-terminal-without-other-checkout-buffers ()
+  (wmtt--with-terminals
+    (with-current-buffer linked-terminal
+      (setq default-directory "/tmp/") (rename-buffer " *wmtt-renamed*" t))
+    (dolist (buffer (list b c h)) (kill-buffer buffer))
+    (let* ((records (agent-shell-studio-state--serialize-workspaces (agent-shell-studio-capture-workspaces)))
+           (saved (car records)))
+      (should (= (length records) 1))
+      (should (equal (plist-get saved :terminal-directories) (list main wt)))
+      (should (agent-shell-studio-state-validate (wmt--workspace-state records)))
+      (should (equal (mapcar (lambda (task) (plist-get task :directory))
+                             (seq-filter (lambda (task) (eq (plist-get task :role) :terminal))
+                                         (agent-shell-studio-state--restore-tasks records)))
+                     (list main wt))))))
+
+(ert-deftest workspace-terminal/restore-skips-missing-checkouts ()
+  (wmtt--with-terminals
+    (let ((record (wmt--workspace-record main main :terminal-directories (list main (concat root "gone/") wt))))
+      (should (agent-shell-studio-state-validate (wmt--workspace-state (list record))))
+      (should (equal (mapcar (lambda (task) (plist-get task :directory))
+                             (seq-filter (lambda (task) (eq (plist-get task :role) :terminal))
+                                         (agent-shell-studio-state--restore-tasks (list record))))
+                     (list main wt))))))
+
+(ert-deftest workspace-terminal/schema-rejects-invalid-or-duplicate-ownership ()
+  (dolist (dirs '(("/tmp/" "/tmp/") ("/tmp") ("/tmp/" . invalid) (3)))
+    (should-error (agent-shell-studio-state-validate
+                   (wmt--workspace-state (list (wmt--workspace-record "/tmp/" "/tmp/" :terminal-directories dirs))))))
+  (should-error
+   (agent-shell-studio-state-validate
+    (wmt--workspace-state
+     (list (wmt--workspace-record "/tmp/" "/tmp/" :terminal-directories '("/tmp/checkout/"))
+           (wmt--workspace-record "second" "/tmp/checkout/" :terminal-directories '("/tmp/checkout/")))))))
+
+(ert-deftest workspace-terminal/aliases-have-one-owner-and-one-exclusion ()
+  (wmtt--with-terminals
+    (let* ((alias (concat root "alias/"))
+           (records (list (list :id main :directory main :magit-buffers (list g))
+                          (list :id "virtual:downloads" :directory alias :agent-buffers (list a)))))
+      (make-symbolic-link main (directory-file-name alias))
+      (let ((owned (agent-shell-studio--assign-terminal-owners records)))
+        (should-not (member main (plist-get (car owned) :terminal-directories)))
+        (should (equal (plist-get (cadr owned) :terminal-directories) (list main))))
+      (with-current-buffer a (setq-local default-directory alias))
+      (agent-shell-studio--register-temporary-shell a)
+      (let ((owned (agent-shell-studio--assign-terminal-owners records)))
+        (should-not (seq-some (lambda (entry)
+                                (member main (plist-get entry :terminal-directories)))
+                              owned))))))
+
+(provide 'agent-shell-studio-checkout-terminal-tests)
