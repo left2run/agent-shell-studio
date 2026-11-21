@@ -246,5 +246,36 @@
         (agent-shell-studio-state-send-other-file-to-layout-agent-shell)
         (should (eq inserted target))))))
 
+(ert-deftest agent-shell-studio-actions-card-scroll-and-page-bounds ()
+  (save-window-excursion
+    (with-temp-buffer
+      (set-window-buffer (selected-window) (current-buffer))
+      (agent-shell-studio-card-mode)
+      (let* ((page (max 1 (- (window-body-height) 2)))
+             (agent-shell-studio-card-scroll-step 3)
+             (last-input-event nil)
+             (agent-shell-studio-card--spec
+              (make-agent-shell-studio-card-spec
+               :side 'left :card-rows-fn
+               (lambda (id _fields _width) (list (list :left id :right "")))))
+             (agent-shell-studio-card--entries
+              (cl-loop for i below (* 3 (window-body-height))
+                       collect (cons (format "card-%d" i) []))))
+        (agent-shell-studio-card-scroll-up)
+        (should (= 3 agent-shell-studio-card--viewport-offset))
+        (agent-shell-studio-card-scroll-down 2)
+        (should (= 1 agent-shell-studio-card--viewport-offset))
+        (agent-shell-studio-card-page-down)
+        (should (= (1+ page) agent-shell-studio-card--viewport-offset))
+        (agent-shell-studio-card-page-up)
+        (should (= 1 agent-shell-studio-card--viewport-offset))
+        (agent-shell-studio-card-scroll-down 10000)
+        (should (zerop agent-shell-studio-card--viewport-offset))
+        (agent-shell-studio-card-scroll-up 10000)
+        (let ((bottom agent-shell-studio-card--viewport-offset))
+          (should (> bottom page))
+          (agent-shell-studio-card-page-down)
+          (should (= bottom agent-shell-studio-card--viewport-offset)))))))
+
 (provide 'agent-shell-studio-actions-tests)
 ;;; agent-shell-studio-actions-tests.el ends here

@@ -66,15 +66,17 @@ The foreground retains the state's usual colour."
   "Pill face for status COLOR and TYPE, either `git' or `agent'."
   (if (eq (agent-shell-studio--status-style-setting
            (if (eq type 'git) :git-tone :agent-tone)) 'quiet)
-      `(:foreground ,color
-        :background ,(face-background 'agent-shell-studio-quiet-git-pill-face nil t))
-    `(:foreground "black" :background ,color)))
+      (let ((background (face-background 'agent-shell-studio-quiet-git-pill-face nil t)))
+        (append '(:inherit agent-shell-studio-quiet-git-pill-face)
+                (and color (list :foreground color))
+                (and background (list :background background))))
+    (if color (list :foreground "black" :background color) '(:inherit default))))
 
 (defun agent-shell-studio--demure-status (label color)
   "Return a filled circle and LABEL in COLOR, without a background fill.
 The circle matches the larger filled glyph in the Ink droplet spinner."
   (propertize (concat "● " (substring-no-properties label))
-              'face `(:foreground ,color)))
+              'face (if color (list :foreground color) '(:inherit default))))
 
 ;;; --- Mode & keymap ----------------------------------------------
 
@@ -89,6 +91,7 @@ The circle matches the larger filled glyph in the Ink droplet spinner."
     (define-key map (kbd "<up>")   #'agent-shell-studio-prev)
     (define-key map (kbd "RET")    #'agent-shell-studio-activate)
     (define-key map [escape]       #'agent-shell-studio-navigate-up)
+    (define-key map (kbd "^")      #'agent-shell-studio-navigate-up)
     ;; Workspace and Magit tabs can be moved manually.
     (define-key map (kbd "M-n")    #'agent-shell-studio-move-project-down)
     (define-key map (kbd "M-p")    #'agent-shell-studio-move-project-up)
@@ -140,7 +143,7 @@ Inherits refresh/help/scroll keys from `agent-shell-studio-card-mode-map'.")
           agent-shell-studio-card-modeline-prefix
           " Agent Shell Studio  "
           (:eval (if (eq agent-shell-studio--navigation-level 'shells)
-                     "Shells · RET focus · ESC back  "
+                     "Shells · RET focus · ^ back  "
                    "Workspaces · RET enter  "))
           (:propertize "?" face bold) " for help"))
   (setq agent-shell-studio-card--spec
@@ -153,7 +156,7 @@ Inherits refresh/help/scroll keys from `agent-shell-studio-card-mode-map'.")
          :card-rows-fn #'agent-shell-studio--card-rows
          :empty-message "No workspaces"
          :help-keys (append '(("RET" . "Enter workspace / focus shell")
-                              ("ESC" . "Back to workspaces")
+                              ("^ / ESC" . "Back to workspaces")
                               ("C-n/p, ↑/↓" . "Navigate current level")
                               ("M-n/p" . "Move workspace")
                               ("C-M-S-n/p" . "Move Magit")
@@ -161,11 +164,15 @@ Inherits refresh/help/scroll keys from `agent-shell-studio-card-mode-map'.")
                               ("S/R/D" . "Save / restore / delete a workspace slot")
                               ("TAB" . "Collapse/expand others")
                               ("/"   . "Search tabs")
+                              ("g"   . "Refresh including Git")
                               ("v / C-u v" . "Cycle / choose status style")
                               ("c"   . "New shell")
                               ("o"   . "Open directory")
                               ("k"   . "Kill shell/repo")
                               ("r"   . "Restart shell")
+                              ("C-c C-c" . "Interrupt shell")
+                              ("t"   . "View traffic")
+                              ("l"   . "Toggle logging")
                               ("d"   . "Delete killed")
                               ("m"   . "Set mode")
                               ("M"   . "Set model")
@@ -519,38 +526,19 @@ for an end corner, or nil for a junction between adjacent tabs."
                                    right-visual-len)
   "Return one sub-tab row of WIDTH columns containing LEFT and RIGHT.
 LEFT-IS-SAME puts the guide on the left.  SELECTED highlights only the
-guide cell.  LEFT-VISUAL-LEN and RIGHT-VISUAL-LEN override the
-respective character counts when display properties affect the width."
+guide cell.  LEFT-VISUAL-LEN and RIGHT-VISUAL-LEN override plain widths."
   (let* ((indent agent-shell-studio-subtab-indent)
-         ;; Keep the existing content columns and pixel-width accounting;
-         ;; selection changes only the single guide cell outside them.
-         (content-w (- width indent 5))
-         (lv (or left-visual-len (length (substring-no-properties left))))
-         (rv (or right-visual-len
-                 (length (substring-no-properties right)))))
-    (when (> (+ lv rv 1) content-w)
-      ;; `truncate-string-to-width' counts character widths and can't
-      ;; see display properties — the agent icon renders 2 columns wide
-      ;; on a single character.  Compensate by the hidden difference
-      ;; between the declared visual length and the string width.
-      (let* ((max-left (max 0 (- content-w rv 2)))
-             (hidden (max 0 (- lv (string-width
-                                   (substring-no-properties left))))))
-        (setq left (concat (truncate-string-to-width
-                            left (max 0 (- max-left hidden)))
-                           "…")
-              lv (1+ max-left))))
-    (let* ((gap (max 1 (- content-w lv rv)))
-           (body (concat left (make-string gap ?\s) right))
-           (pad (make-string indent ?\s))
-           (cont (propertize "│" 'face 'success))
-           (rail (if selected
-                     (propertize " " 'face 'agent-shell-studio-subtab-indicator-face)
-                   (propertize "│" 'face 'agent-shell-studio-subtab-border-face)))
-           (guide (if left-is-same (concat rail " ") (concat " " rail))))
-      (if left-is-same
-          (concat pad guide body "  " cont)
-        (concat cont "  " body guide pad)))))
+         (body (agent-shell-studio-card--row-body
+                (- width indent 5) left right left-visual-len right-visual-len))
+         (pad (make-string indent ?\s))
+         (cont (propertize "│" 'face 'success))
+         (rail (if selected
+                   (propertize " " 'face 'agent-shell-studio-subtab-indicator-face)
+                 (propertize "│" 'face 'agent-shell-studio-subtab-border-face)))
+         (guide (if left-is-same (concat rail " ") (concat " " rail))))
+    (if left-is-same
+        (concat pad guide body "  " cont)
+      (concat cont "  " body guide pad))))
 
 (defun agent-shell-studio--done-badge (face duration &optional timer-after demure)
   "The unseen-completion status as (STRING . VISUAL-LEN).
@@ -606,13 +594,14 @@ SHELL-FIELDS starts with
 `[BUF NAME STATUS MODE MODEL PERMS LABEL DONE DURATION]'."
   (let* ((buf    (aref shell-fields 0))
          (status (aref shell-fields 2))
-         (mode   (aref shell-fields 3))
-         (model  (aref shell-fields 4))
+         (mode   (agent-shell-studio-card--single-line (aref shell-fields 3)))
+         (model  (agent-shell-studio-card--single-line (aref shell-fields 4)))
          (perms  (aref shell-fields 5))
          (display (aref shell-fields 11))
-         (id (car display))
+         (id (and (car display) (agent-shell-studio-card--single-line (car display))))
          (label (if display (cdr display) (aref shell-fields 6)))
-         (title (and (stringp label) (not (string-blank-p label)) label))
+         (title (and (stringp label) (not (string-blank-p label))
+                     (agent-shell-studio-card--single-line label)))
          (title-text
           (if id
               (concat (propertize (concat "#" id) 'face 'font-lock-constant-face
@@ -625,8 +614,7 @@ SHELL-FIELDS starts with
          (demure (eq (agent-shell-studio--status-style-setting :agent-tone) 'demure))
          (icon-cell (agent-shell-studio-agent--agent-icon buf))
          (icon (and (> (cdr icon-cell) 0) (car icon-cell)))
-         (context (and (buffer-live-p buf)
-                       (agent-shell-studio-agent--get-context-usage buf)))
+         (context (and (> (length shell-fields) 12) (aref shell-fields 12)))
          (status-raw (substring-no-properties status))
          (status-face (get-text-property 0 'face status))
          (status-color (face-foreground status-face nil t))
@@ -638,7 +626,8 @@ SHELL-FIELDS starts with
          ;; killed or put back to work meanwhile shows its real state.
          (badge-cell (cond
                       (done-p (agent-shell-studio--done-badge
-                               (if demure `(:foreground ,status-color) badge-face)
+                               (if demure (if status-color (list :foreground status-color)
+                                            '(:inherit default)) badge-face)
                                duration agent-left demure))
                       (demure
                        (let ((text (concat (when (and duration-label (not agent-left))
@@ -672,14 +661,15 @@ SHELL-FIELDS starts with
     (append
      (list (list title-text "" (and id (string-width title-text))))
      (list
-     (list (propertize checkout-label 'face 'font-lock-string-face)
-           (or perms-str "") (string-width checkout-label))
+     (list (propertize (agent-shell-studio-card--single-line checkout-label)
+                       'face 'font-lock-string-face)
+           (or perms-str ""))
      ;; Context usage and status, right above the mode.
      (if agent-left
          (let* ((available (and width
                                 (max 0 (- width agent-shell-studio-subtab-indent 6
                                           (or (cdr badge-cell)
-                                              (length (car badge-cell)))))))
+                                              (string-width (car badge-cell)))))))
                 (context (if available
                              (if (zerop available) ""
                                (truncate-string-to-width
@@ -691,7 +681,7 @@ SHELL-FIELDS starts with
      (list (concat (or icon "") (when icon " ")
                    (propertize model 'face 'font-lock-negation-char-face))
            (propertize mode-str 'face 'font-lock-type-face)
-           (+ (cdr icon-cell) (if icon 1 0) (length model)))))))
+           (+ (cdr icon-cell) (if icon 1 0) (string-width model)))))))
 
 (defun agent-shell-studio--sub-rows-for-shell (shell-fields selected width
                                               left-is-same)
@@ -846,7 +836,7 @@ two-cell images."
                        (propertize name 'face 'font-lock-comment-face)))
               (label-len (if (> (cdr icon-cell) 0)
                              (cdr icon-cell)
-                           (length name)))
+                           (string-width name)))
               (num (number-to-string count)))
           (push (concat label " " num) parts)
           (setq vlen (+ vlen label-len 1 (length num)))))
@@ -884,9 +874,11 @@ Only the second row follows the Git status alignment setting."
                     (truncate-string-to-width (or ahead-behind "") ahead-width nil nil "…")
                   ""))
          (path-width (max 1 (- inner-width folder-width 1)))
-         (path-display (agent-shell-studio--checkout-label dir path-width))
+         (path-display (agent-shell-studio-card--single-line
+                        (agent-shell-studio--checkout-label dir path-width)))
          (branch-display (truncate-string-to-width
-                          branch (max 1 (- inner-width branch-icon-width 1)) nil nil "…")))
+                          (agent-shell-studio-card--single-line branch)
+                          (max 1 (- inner-width branch-icon-width 1)) nil nil "…")))
     (list
      (list :left (concat (when folder (concat folder " "))
                         (propertize path-display 'face 'font-lock-string-face))
@@ -907,7 +899,7 @@ Only the second row follows the Git status alignment setting."
 Show the workspace label and checkout count above agent and activity counts."
   (let* ((shells (aref fields 5))
          (title (gethash dir agent-shell-studio--titles))
-         (path (agent-shell-studio--workspace-label dir))
+         (path (agent-shell-studio-card--single-line (agent-shell-studio--workspace-label dir)))
          (folder (agent-shell-studio--folder-icon 'font-lock-keyword-face))
          (icon (agent-shell-studio-git--git-icon))
          (checkouts (aref fields 10))
@@ -1079,10 +1071,12 @@ The selected style is included when saving workspace state."
       (agent-shell-studio-preview-status-style next))))
 
 (defun agent-shell-studio-refresh-full ()
-  "Refresh the sidebar after clearing cached Git status and repository data."
+  "Refresh the sidebar, including cached Git data and rendered rows."
   (interactive)
   (clrhash agent-shell-studio--magit-fields-cache)
   (agent-shell-studio-repository-clear-cache)
+  (when-let* ((panel (agent-shell-studio--buffer)))
+    (with-current-buffer panel (setq agent-shell-studio-card--cards-cache nil)))
   (agent-shell-studio-refresh))
 
 (defun agent-shell-studio-refresh ()
@@ -1463,7 +1457,7 @@ the command again to focus the selected Agent or Magit pane if visible."
 (defun agent-shell-studio--agent-name (buf)
   "Return the agent kind from BUF's name, or an empty string.
 Agent Shell uses the naming pattern \"KIND Agent @ PROJECT\"."
-  (let ((name (buffer-name buf)))
+  (let ((name (agent-shell-studio-card--single-line (buffer-name buf))))
     (if (string-match "\\`\\(.*\\) Agent @ " name)
         (match-string 1 name)
       "")))
@@ -1486,10 +1480,10 @@ remaining pixels split into two badge-coloured stretch spaces, so
 the pill occupies exactly WIDTH columns and the columns after it
 stay on the character grid.  Otherwise centring falls back to
 whole spaces.  FACE may also be a complete pill face attribute plist."
-  (let ((face-spec (if (and (listp face) (plist-member face :background))
-                       face
-                     `(:foreground "black"
-                       :background ,(face-foreground face nil t))))
+  (let ((face-spec (if (consp face) face
+                     (if-let* ((color (face-foreground (or face 'default) nil t)))
+                         (list :foreground "black" :background color)
+                       (list :inherit (or face 'default)))))
         (content (copy-sequence content)))
     (add-face-text-property 0 (length content) face-spec t content)
     (if (and (display-graphic-p) (fboundp 'string-pixel-width))
@@ -1576,7 +1570,7 @@ See `agent-shell-studio--jump-row' for the display and target fields."
     (dolist (entry agent-shell-studio-card--entries)
       (let* ((dir (car entry))
              (fields (cdr entry))
-             (label (agent-shell-studio--workspace-label dir))
+             (label (agent-shell-studio-card--single-line (agent-shell-studio--workspace-label dir)))
              (path (if folder (concat folder " " label) label)))
         (push (agent-shell-studio--jump-row :path path :workspace-id dir
                                            :detail (agent-shell-studio--jump-project-detail dir))
@@ -1591,8 +1585,9 @@ See `agent-shell-studio--jump-row' for the display and target fields."
             (push (agent-shell-studio--jump-row
                    :path path :workspace-id dir :child buf
                    :description (concat (agent-shell-studio--grid-glyph "nf-md-tag" "#" 'font-lock-keyword-face)
-                                        " " (or (aref sf 6)
-                                                 (aref sf 1)))
+                                        " " (agent-shell-studio-card--single-line
+                                             (or (aref sf 6)
+                                                 (aref sf 1))))
                    :status (if (and (aref sf 7) (string= status-raw "Ready"))
                                (cons (concat (agent-shell-studio--activity-icon
                                               "nf-md-checkbox_marked_circle" "✓" nil) " Done")
@@ -1604,10 +1599,11 @@ See `agent-shell-studio--jump-row' for the display and target fields."
           (let ((checkout (aref mf 5))
                 (status (aref mf 2)))
             (push (agent-shell-studio--jump-row
-                   :path (concat (when folder (concat folder " ")) (or checkout dir))
+                   :path (concat (when folder (concat folder " ")) (agent-shell-studio-card--single-line (or checkout dir)))
                    :workspace-id dir :child (aref mf 0)
                    :description (concat (when git-icon (concat git-icon " "))
-                                        (or (aref mf 1) ""))
+                                        (agent-shell-studio-card--single-line
+                                         (or (aref mf 1) "")))
                    :status (and status (cons status (aref mf 3)))
                    :detail (or (and checkout (agent-shell-studio--repo-kind checkout)) ""))
                   rows)))))
@@ -1642,7 +1638,7 @@ Reserve original labels too, so an annotation cannot shadow a natural name."
        (let ((display (car candidate)))
          (if (= (gethash display counts) 1)
              candidate
-           (let* ((base (concat display " — " (cadr candidate)))
+           (let* ((base (concat display " — " (agent-shell-studio-card--single-line (cadr candidate))))
                   (label base)
                   (index 1))
              (while (or (gethash label counts) (gethash label used))
@@ -2566,8 +2562,9 @@ Open the sidebar if necessary and start browsing workspace headers."
     (agent-shell-studio--invalidate-magit-cache)))
 
 (defun agent-shell-studio--record-completion ()
-  "Mark a completed turn when its shell is not visible."
-  (unless (get-buffer-window (current-buffer) t)
+  "Mark a completed turn unseen unless its shell or viewport is visible."
+  (if (agent-shell-studio--shell-visible-p (current-buffer))
+      (remhash (current-buffer) agent-shell-studio--unseen-done)
     (puthash (current-buffer) t agent-shell-studio--unseen-done)))
 
 (defun agent-shell-studio--track-visible-selection (&rest _)

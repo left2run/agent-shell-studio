@@ -25,10 +25,12 @@ profile where you want to try it. For a source checkout instead:
 #+end_src
 
 Run =M-x agent-shell-studio=. Browse with the arrow keys or =C-n= / =C-p=.
-=RET= on a workspace enters it and applies its layout; =RET= on a child
-focuses that buffer. Escape returns to the workspace headers. =?= shows the
-sidebar commands. =/= jumps by name, =g= refreshes Git status, and =TAB=
-toggles collapsing the other cards. Agent tabs follow recent prompts; you
+=RET= on a workspace enters it and applies its layout; =RET= on a tab
+focuses that buffer. Press =^= to return to the workspace headers in any
+terminal or graphical Emacs. Graphical Escape also works; the terminal
+Meta prefix is unchanged. =?= shows the sidebar commands. =/= opens the
+jump picker, =g= refreshes the sidebar, and =TAB= toggles collapsing the
+other cards. Agent tabs follow recent prompts; you
 can reorder workspaces with =M-n= / =M-p= and Git tabs with =C-M-S-n= /
 =C-M-S-p=. =N= names a conversation and =n= names the workspace.
 

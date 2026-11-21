@@ -40,6 +40,7 @@
                 (cl-assert (derived-mode-p 'agent-shell-studio-mode))
                 (cl-assert (eq (key-binding [down]) #'agent-shell-studio-next))
                 (cl-assert (eq (key-binding [up]) #'agent-shell-studio-prev))
+                (cl-assert (eq (key-binding (kbd "^")) #'agent-shell-studio-navigate-up))
                 (call-interactively (key-binding [down]))
                 (call-interactively (key-binding [up]))
                 (agent-shell-studio-activate)

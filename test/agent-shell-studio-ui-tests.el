@@ -1,0 +1,187 @@
+;;; agent-shell-studio-ui-tests.el --- Sidebar interaction regressions -*- lexical-binding: t; -*-
+
+(require 'agent-shell-studio-test-helper)
+
+(defmacro agent-shell-studio-ui-test--with-panel (&rest body)
+  "Run BODY with a hidden panel and two independently named chat buffers."
+  (declare (indent 0) (debug t))
+  `(let* ((root (make-temp-file "studio-ui-" t))
+          (first-dir (file-name-as-directory (expand-file-name "zulu" root)))
+          (second-dir (file-name-as-directory (expand-file-name "alpha" root)))
+          (first (wmt--make-shell-buffer "First Agent @ Zulu" first-dir))
+          (second (wmt--make-shell-buffer "Second Agent @ Alpha" second-dir))
+          (panel (generate-new-buffer " *studio-ui-panel*"))
+          (live (list first second))
+          (agent-shell-studio-buffer-name (buffer-name panel))
+          (agent-shell-studio-global-mode t)
+          (agent-shell-studio-collapse-others nil)
+          (agent-shell-studio--titles (make-hash-table :test #'equal))
+          (agent-shell-studio--project-order (make-hash-table :test #'equal))
+          (agent-shell-studio--last-shell (make-hash-table :test #'equal))
+          (agent-shell-studio--last-magit (make-hash-table :test #'equal))
+          (agent-shell-studio--status-log (make-hash-table :test #'eq))
+          (agent-shell-studio--unseen-done (make-hash-table :test #'eq)))
+     (unwind-protect
+         (save-window-excursion
+           (make-directory first-dir)
+           (make-directory second-dir)
+           (puthash first-dir 1 agent-shell-studio--project-order)
+           (puthash second-dir 2 agent-shell-studio--project-order)
+           (puthash first-dir "Zulu" agent-shell-studio--titles)
+           (puthash second-dir "Alpha" agent-shell-studio--titles)
+           (with-current-buffer first
+             (setq-local major-mode 'agent-shell-mode agent-shell-studio-agent--label "Nightly invoice"))
+           (with-current-buffer second
+             (setq-local major-mode 'agent-shell-mode agent-shell-studio-agent--label "Morning notes"))
+           (cl-letf (((symbol-function 'agent-shell-buffers) (lambda () live)))
+             (with-current-buffer panel
+               (agent-shell-studio-mode)
+               ,@body)))
+       (wmt--kill-shell-buffers (list panel first second))
+       (delete-directory root t))))
+
+(ert-deftest agent-shell-studio-ui/viewport-is-seen ()
+  "A visible upstream viewport acknowledges only its own conversation."
+  (agent-shell-studio-ui-test--with-panel
+    (let ((viewport (get-buffer-create (concat (buffer-name first) agent-shell-viewport--suffix))))
+      (unwind-protect
+          (progn
+            (with-current-buffer viewport (setq-local major-mode 'agent-shell-viewport-view-mode))
+            (should (eq viewport (agent-shell-viewport--buffer :shell-buffer first :existing-only t)))
+            (set-window-buffer (selected-window) viewport)
+            (with-current-buffer first (agent-shell-studio--record-completion))
+            (should-not (gethash first agent-shell-studio--unseen-done))
+            (with-current-buffer second (agent-shell-studio--record-completion))
+            (should (aref (agent-shell-studio--shell-fields second) 7))
+            (set-window-buffer (selected-window) panel)
+            (with-current-buffer first (agent-shell-studio--record-completion))
+            (should (aref (agent-shell-studio--shell-fields first) 7))
+            (set-window-buffer (selected-window) viewport)
+            (puthash first "Working" agent-shell-studio--status-log)
+            (cl-letf (((symbol-function 'agent-shell-studio-agent--get-combined-status)
+                       (lambda (_) (propertize "Ready" 'face 'success))))
+              (should-not (aref (agent-shell-studio--shell-fields first) 7)))
+            (should (gethash second agent-shell-studio--unseen-done))
+            (should-not (agent-shell-viewport--buffer :shell-buffer second :existing-only t)))
+        (kill-buffer viewport)))))
+
+(ert-deftest agent-shell-studio-ui/usage-alone-repaints-without-git-invalidation ()
+  (agent-shell-studio-ui-test--with-panel
+    (let ((agent-shell-show-context-usage-indicator t)
+          (agent-shell-studio--magit-fields-cache (make-hash-table :test #'equal)))
+      (puthash first-dir 'cached agent-shell-studio--magit-fields-cache)
+      (with-current-buffer first
+        (setq-local agent-shell--state (list (list :usage (cons :context-used 10)
+                                                   (cons :context-size 100)))))
+      (agent-shell-studio-refresh)
+      (should (string-match-p "10/100 (10%)" (buffer-string)))
+      (with-current-buffer first
+        (setcdr (assq :context-used (map-elt agent-shell--state :usage)) 40))
+      (agent-shell-studio-refresh)
+      (should (string-match-p "40/100 (40%)" (buffer-string)))
+      (should-not (string-match-p "10/100" (buffer-string)))
+      (should (eq 'cached (gethash first-dir agent-shell-studio--magit-fields-cache))))))
+
+(deftheme agent-shell-studio-ui-test)
+(defface agent-shell-studio-ui-test-status '((t (:foreground "red")))
+  "Controlled status colour for the disposable sidebar.")
+(custom-theme-set-faces 'agent-shell-studio-ui-test
+                        '(agent-shell-studio-ui-test-status ((t (:foreground "blue")))))
+
+(defun agent-shell-studio-ui-test--pill-color ()
+  "Read the baked background of a rendered Ready badge."
+  (save-excursion
+    (goto-char (point-min))
+    (search-forward "Ready")
+    (plist-get (get-text-property (1- (point)) 'face) :background)))
+
+(ert-deftest agent-shell-studio-ui/theme-and-full-refresh-repaint ()
+  (agent-shell-studio-ui-test--with-panel
+    (let ((agent-shell-studio-status-style 'classic))
+      (cl-letf (((symbol-function 'agent-shell-studio-agent--get-combined-status)
+                 (lambda (_) (propertize "Ready" 'face 'agent-shell-studio-ui-test-status))))
+        (unwind-protect
+            (progn
+              (agent-shell-studio-refresh)
+              (should (equal (agent-shell-studio-ui-test--pill-color) "red"))
+              (enable-theme 'agent-shell-studio-ui-test)
+              (agent-shell-studio-refresh)
+              (should (equal (agent-shell-studio-ui-test--pill-color) "blue"))
+              (set-face-foreground 'agent-shell-studio-ui-test-status "green")
+              (agent-shell-studio-refresh-full)
+              (should (equal (agent-shell-studio-ui-test--pill-color) "green")))
+          (disable-theme 'agent-shell-studio-ui-test)
+          (face-spec-recalc 'agent-shell-studio-ui-test-status (selected-frame)))))))
+
+(ert-deftest agent-shell-studio-ui/labels-preserve-physical-row-geometry ()
+  (agent-shell-studio-ui-test--with-panel
+    (let ((label "e\u0301\u754c\nsecond\tline")
+          (width 31))
+      (with-current-buffer first (setq agent-shell-studio-agent--label label))
+      (setf (agent-shell-studio-card-spec-default-width agent-shell-studio-card--spec) width)
+      (agent-shell-studio-refresh)
+      (let* ((data (agent-shell-studio-card--cards-data))
+             (rows (seq-filter (lambda (s) (eq (get-text-property 0 'agent-shell-studio-shell s) first))
+                               (plist-get data :lines)))
+             (jump (seq-find (lambda (r) (eq (map-elt r :child) first)) (agent-shell-studio--jump-rows))))
+        (should (= 4 (length rows)))
+        (should (string-match-p "e\u0301\u754c second line" (car rows)))
+        (should-not (string-match-p "[\t\r\n]" (map-elt jump :description)))
+        (should (seq-every-p (lambda (s) (= width (string-width s))) rows))
+        (should (equal label (agent-shell-studio-agent--get-label first)))))))
+
+(ert-deftest agent-shell-studio-ui/cell-clipping-counts-columns ()
+  "Both renderers reserve image cells and handle wide or combining text."
+  (dolist (text '("\u754c\u754c\u754c\u754c" "e\u0301e\u0301" "I \u754c\u754c\u754c\u754c"))
+    (let* ((image (string-prefix-p "I " text))
+           (declared (and image (1+ (string-width text)))))
+      (dolist (right '("X" "\u754c\u754c\u754c\u754c\u754c"))
+        (let ((agent-shell-studio-subtab-indent 2))
+          (dolist (row (list (agent-shell-studio--sub-row 15 t nil text right declared)
+                             (with-temp-buffer
+                               (agent-shell-studio-card--render-card-line "|" "|" 8 text right declared)
+                               (buffer-substring (point-min) (1- (point-max))))))
+            (should (= (+ (string-width row) (if (string-match-p "I" row) 1 0))
+                       (if (string-prefix-p "|" row) 10 15)))))))))
+
+(ert-deftest agent-shell-studio-ui/no-unspecified-pill-colors ()
+  (cl-letf (((symbol-function 'face-foreground) (lambda (&rest _) nil))
+            ((symbol-function 'face-background) (lambda (&rest _) nil)))
+    (dolist (style '(classic quiet-git))
+      (let* ((agent-shell-studio-status-style style)
+             (pill (agent-shell-studio-card--status-pill
+                    "Clean" (agent-shell-studio--status-pill-face nil 'git)))
+             (jump (agent-shell-studio--jump-badge "Ready" 'success 13)))
+        (dolist (s (list pill jump))
+          (let ((face (get-text-property 0 'face s)))
+            (dolist (attr '(:foreground :background))
+              (when (and (listp face) (plist-member face attr))
+                (should (stringp (plist-get face attr)))))))))))
+
+(ert-deftest agent-shell-studio-ui/back-and-scroll-setting-are-discoverable ()
+  (agent-shell-studio-ui-test--with-panel
+    (should (eq (key-binding "^") #'agent-shell-studio-navigate-up))
+    (should (eq (key-binding [escape]) #'agent-shell-studio-navigate-up))
+    (should-not (eq (lookup-key agent-shell-studio-mode-map "\e") #'agent-shell-studio-navigate-up))
+    (should (eq (key-binding (kbd "M-n")) #'agent-shell-studio-move-project-down))
+    (should (assq 'agent-shell-studio-card-scroll-step (get 'agent-shell-studio 'custom-group)))))
+
+(ert-deftest agent-shell-studio-ui/short-sidebar-help-is-readable ()
+  (agent-shell-studio-ui-test--with-panel
+    (let ((window-min-height 2))
+      (delete-other-windows)
+      (split-window (selected-window) 7)
+      (switch-to-buffer panel)
+      (call-interactively (key-binding "?"))
+      (let ((help (window-buffer (selected-window))))
+        (with-current-buffer help
+          (dolist (key '("^" "g" "t" "l" "C-c C-c"))
+            (should (string-match-p (concat "^ *" (regexp-quote key) "\\(?:[, /]\\|$\\)")
+                                    (buffer-string))))
+          ;; Native help can scroll; a pinned sidebar must fit its window.
+          (should (or (derived-mode-p 'help-mode)
+                      (<= (count-lines (point-min) (point-max))
+                          (window-body-height (selected-window))))))))))
+
+(provide 'agent-shell-studio-ui-tests)
+;;; agent-shell-studio-ui-tests.el ends here

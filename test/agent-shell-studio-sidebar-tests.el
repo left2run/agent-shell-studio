@@ -1666,7 +1666,8 @@
 
 (ert-deftest agent-shell-studio-status-style/git-presets ()
   "Legacy Git presets retain their pill styling in a separate status row."
-  (cl-letf (((symbol-function 'agent-shell-studio-git--git-icon) (lambda () nil)))
+  (cl-letf (((symbol-function 'agent-shell-studio-git--git-icon) (lambda () nil))
+            ((symbol-function 'face-foreground) (lambda (&rest _) "orange")))
     (dolist (style '(classic quiet-git git-left agent-left))
       (let ((agent-shell-studio-status-style style))
         (dolist (width '(26 60))
@@ -1702,13 +1703,11 @@
   (with-temp-buffer
     (cl-letf (((symbol-function 'agent-shell-studio-agent--agent-icon)
                (lambda (_) '("" . 0)))
-              ((symbol-function 'agent-shell-studio-agent--get-context-usage)
-               (lambda (_) "151k/258k (58%)"))
               ((symbol-function 'display-graphic-p) (lambda (&optional _) nil)))
       (dolist (done '(nil t))
         (let* ((fields (vector (current-buffer) "shell"
                                (propertize "Ready" 'face 'success)
-                               "Auto" "Model" "2" nil done 53 nil 0 nil nil))
+                               "Auto" "Model" "2" nil done 53 nil 0 nil "151k/258k (58%)"))
                (agent-shell-studio-status-style 'classic)
                (original (agent-shell-studio--subtab-content-specs fields)))
           (dolist (style '(quiet-git git-left))
@@ -1808,6 +1807,8 @@
   (should (equal (cdr (assq 'demure agent-shell-studio-state-status-styles))
                  '(:agent-side left :git-side left :agent-tone demure :git-tone quiet)))
   (cl-letf (((symbol-function 'agent-shell-studio-git--git-icon) (lambda () nil))
+            ((symbol-function 'face-foreground)
+             (lambda (face &rest _) (if (eq face 'success) "green" "orange")))
             ((symbol-function 'agent-shell-studio-agent--agent-icon)
              (lambda (_) '("" . 0)))
             ((symbol-function 'display-graphic-p) (lambda (&optional _) nil)))
@@ -2345,8 +2346,9 @@
           (search-forward "Modified")
           (let ((badge-face (get-text-property (1- (point)) 'face)))
             (should (equal (car badge-face)
-                           `(:foreground "black"
-                             :background ,(face-foreground 'warning nil t))))
+                           (if-let* ((color (face-foreground 'warning nil t)))
+                               (list :foreground "black" :background color)
+                             '(:inherit warning))))
             (should (eq (cadr badge-face)
                         'agent-shell-studio-jump-alternate-row-face))))))))
 

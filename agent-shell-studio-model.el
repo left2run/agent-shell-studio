@@ -293,10 +293,18 @@ Cleared when the buffer is shown again or its sub-tab is selected;
 surfaces as the leading done segment in collapsed tabs' activity
 summaries.")
 
+(defun agent-shell-studio--shell-visible-p (buf)
+  "Whether BUF or its existing Agent Shell viewport is on screen."
+  (and (buffer-live-p buf)
+       (or (get-buffer-window buf t)
+           (when-let* ((view (agent-shell-viewport--buffer :shell-buffer buf :existing-only t)))
+             (get-buffer-window view t)))))
+
 (defun agent-shell-studio--shell-fields (buf)
-  "Shell sub-tab vector [BUF NAME STATUS MODE MODEL PERMS LABEL DONE DURATION].
-When a provider supplies session display data, append slots for parent,
-depth and the (ID . TITLE) pair.
+  "Collect the sidebar fields for shell BUF.
+The vector contains [BUF NAME STATUS MODE MODEL PERMS LABEL DONE
+DURATION PARENT DEPTH DISPLAY USAGE].  DISPLAY is an optional (ID . TITLE)
+pair; USAGE is the visible context-usage string.
 DONE tracks background completions: set when the status crosses
 Working -> Ready while the buffer is not shown in any window, cleared
 once the buffer is displayed again — an unseen-update marker.
@@ -306,23 +314,20 @@ DURATION is the current or most recently completed turn in seconds."
          (prev (gethash buf agent-shell-studio--status-log)))
     (puthash buf raw agent-shell-studio--status-log)
     (cond
-     ((get-buffer-window buf t)
+     ((agent-shell-studio--shell-visible-p buf)
       (remhash buf agent-shell-studio--unseen-done))
      ((and (equal prev "Working") (equal raw "Ready"))
       (puthash buf t agent-shell-studio--unseen-done)))
     (let* ((label (agent-shell-studio-agent--get-label buf))
-           (fields (vector buf
-                           (buffer-name buf)
-                           status
-                           (agent-shell-studio-agent--get-session-mode buf)
-                           (agent-shell-studio-agent--get-model-id buf)
-                           (agent-shell-studio-agent--count-pending-permissions buf)
-                           label
-                           (and (gethash buf agent-shell-studio--unseen-done) t)
-                           (agent-shell-studio-agent--get-turn-duration buf status)))
            (display (run-hook-with-args-until-success
                      'agent-shell-studio-shell-session-display-functions buf label)))
-      (vconcat fields (vector nil 0 display)))))
+      (vector buf (buffer-name buf) status
+              (agent-shell-studio-agent--get-session-mode buf)
+              (agent-shell-studio-agent--get-model-id buf)
+              (agent-shell-studio-agent--count-pending-permissions buf)
+              label (and (gethash buf agent-shell-studio--unseen-done) t)
+              (agent-shell-studio-agent--get-turn-duration buf status)
+              nil 0 display (agent-shell-studio-agent--get-context-usage buf)))))
 
 (defvar-local agent-shell-studio--restored-memberships nil
   "Memberships from the last slot, used only when no provider supplies them.")
