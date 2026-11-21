@@ -1,0 +1,68 @@
+;;; agent-shell-studio-core.el --- Shared sidebar options -*- lexical-binding: t; -*-
+
+;; Copyright (C) 2026 Alexander Dergachev
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Commentary:
+
+;; Options used across Studio's UI, workspace model and integrations.
+
+;;; Code:
+
+(defgroup agent-shell-studio nil
+  "Manage workspaces for Agent Shell sessions, Git worktrees and terminals."
+  :group 'tools)
+
+(defcustom agent-shell-studio-side 'left
+  "Side of the frame on which to display the workspace sidebar.
+Can be `left' or `right'."
+  :type '(choice (const :tag "Left" left)
+                 (const :tag "Right" right))
+  :group 'agent-shell-studio)
+
+(defcustom agent-shell-studio-width 55
+  "Width of the workspace sidebar in columns."
+  :type 'integer
+  :group 'agent-shell-studio)
+
+(defcustom agent-shell-studio-collapse-others t
+  "When non-nil, show sub-tabs only for the selected workspace.
+Use `agent-shell-studio-toggle-collapse' to toggle this setting."
+  :type 'boolean
+  :group 'agent-shell-studio)
+
+(defcustom agent-shell-studio-subtab-indent 2
+  "Columns the shell sub-tab boxes are indented inside the project card."
+  :type 'integer
+  :group 'agent-shell-studio)
+
+(defcustom agent-shell-studio-jump-split-by-type nil
+  "When non-nil, list workspaces before their children in the jump table.
+With Helm, split workspaces, Agent sessions and Git worktrees into
+sections.  Waiting and Done shells also appear under Needs Attention;
+active shells with status Working appear under Working.
+When nil, list each workspace followed by its Agent and Git tabs."
+  :type 'boolean
+  :group 'agent-shell-studio)
+
+(defconst agent-shell-studio-buffer-name " *Agent Shell Studio*"
+  "Name of the workspace sidebar buffer.")
+
+(defcustom agent-shell-studio-downloads-directory (expand-file-name "~/Downloads/")
+  "Directory collected on the virtual Downloads card."
+  :type 'directory :group 'agent-shell-studio)
+
+(defcustom agent-shell-studio-refresh-interval 2
+  "Seconds between status updates while a sidebar is visible."
+  :type 'number :group 'agent-shell-studio)
+
+(defvar agent-shell-studio-global-mode)
+
+(autoload 'agent-shell-studio--ensure-enabled "agent-shell-studio")
+
+(defun agent-shell-studio--buffer ()
+  "Return the workspace sidebar buffer, or nil."
+  (get-buffer agent-shell-studio-buffer-name))
+
+(provide 'agent-shell-studio-core)
+;;; agent-shell-studio-core.el ends here

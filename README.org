@@ -1,0 +1,6 @@
+#+title: Agent Shell Studio
+
+* Licence and credits
+
+Agent Shell Studio is an independent extension by Alexander Dergachev,
+licensed under [[file:COPYING][GPLv3 or later]] (=GPL-3.0-or-later=).
