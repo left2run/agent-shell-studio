@@ -348,7 +348,31 @@ class HarnessTest(unittest.TestCase):
                 self.assertIn(diagnostic, output)
                 self.assertFalse(list(self.root.glob("*.elc")))
 
+    def write_fixture_picker(self, body=""):
+        path = self.root / (ENTRY + "-picker.el")
+        path.write_text(f""";;; agent-shell-studio-picker.el --- Fixture picker -*- lexical-binding: t; -*-
+
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Commentary:
+
+;; Exercise installation of the optional picker interface.
+
+;;; Code:
+
+{body}
+(provide 'agent-shell-studio-picker)
+;;; agent-shell-studio-picker.el ends here
+""")
+
+    def test_package_rejects_a_picker_that_loads_the_controller(self):
+        self.write_fixture_picker("(require 'agent-shell-studio)")
+        code, output = self.run_build("package")
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("Loading the installed picker activated", output)
+
     def test_archive_is_installable_deterministic_and_source_only(self):
+        self.write_fixture_picker()
         (self.root / "test" / "poison.el").write_text('(error "Packaged the tests")')
         (self.root / "stale.elc").write_bytes(b"not bytecode")
         code, output = self.run_build("lint")
@@ -360,7 +384,8 @@ class HarnessTest(unittest.TestCase):
             archive, = (self.root / ".build" / "archive").glob("*.tar")
             with tarfile.open(archive) as tar:
                 self.assertEqual({Path(m.name).name for m in tar if m.isfile()},
-                                 {ENTRY + ".el", ENTRY + "-pkg.el", "COPYING", "README.org"})
+                                 {ENTRY + ".el", ENTRY + "-pkg.el", ENTRY + "-picker.el",
+                                  "COPYING", "README.org"})
             self.assertTrue((archive.parent / "archive-contents").is_file())
             checksums.append(hashlib.sha256(archive.read_bytes()).hexdigest())
         self.assertEqual(*checksums)
