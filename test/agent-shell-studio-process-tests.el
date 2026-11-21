@@ -219,5 +219,74 @@
       (should-not (agent-shell-studio-process-tests--restore "retry"))
       (should (equal (funcall favorite) "saved")))))
 
+(ert-deftest agent-shell-studio-process/exited-replacement-cannot-replace-transcript ()
+  (skip-unless (fboundp 'agent-shell-initialized-p))
+  (require 'agent-shell-studio-relocate)
+  (agent-shell-studio-process-tests--with-worker
+    (let* ((dir (expand-file-name "target/" wmt-root))
+           (buf (agent-shell-studio-process-tests--start wmt-root config))
+           (id (agent-shell-session-id :shell-buffer buf))
+           observed
+           (agent-shell-studio-relocate-finished-hook
+            (cons (lambda (_old new)
+                    (push (list (buffer-local-value 'default-directory new)
+                                (agent-shell-session-id :shell-buffer new)
+                                (and (agent-shell-studio-state--live-client
+                                      (agent-shell-studio-compat--state new)) t))
+                          observed))
+                  agent-shell-studio-relocate-finished-hook)))
+      (make-directory dir)
+      (write-region "" nil (expand-file-name "exit-on-resume" dir) nil 'silent)
+      (with-current-buffer buf (agent-shell-studio-relocate dir))
+      (agent-shell-studio-process-tests--wait (lambda () (not agent-shell-studio-relocate--job)))
+      ;; Recovery is allowed to replace the old buffer only with a live
+      ;; client back in the source directory, never with the dead candidate.
+      (should (or (buffer-live-p buf)
+                  (and (= 1 (length observed)) (equal (cdar observed) (list id t))
+                       (file-equal-p (caar observed) wmt-root))))
+      (should-not (seq-some (lambda (event) (file-equal-p (car event) dir)) observed)))))
+
+(ert-deftest agent-shell-studio-process/restore-cannot-resume-a-relocating-worker ()
+  (skip-unless (fboundp 'agent-shell-initialized-p))
+  (require 'agent-shell-studio-relocate)
+  (agent-shell-studio-process-tests--with-worker
+    (let* ((dir (expand-file-name "moved/" wmt-root))
+           (buf (agent-shell-studio-process-tests--start wmt-root config))
+           (id (agent-shell-session-id :shell-buffer buf)))
+      (make-directory dir)
+      (agent-shell-studio-state-save "busy")
+      (with-current-buffer buf (agent-shell-studio-relocate dir))
+      (should-error (agent-shell-studio-state-restore "busy") :type 'user-error)
+      (agent-shell-studio-process-tests--wait (lambda () (not agent-shell-studio-relocate--job)))
+      (let ((active (seq-filter
+                     (lambda (shell)
+                       (and (equal id (agent-shell-session-id :shell-buffer shell))
+                            (agent-shell-studio-state--live-client (agent-shell-studio-compat--state shell))))
+                     (agent-shell-buffers))))
+        (should (= (length active) 1))
+        (should (file-equal-p (buffer-local-value 'default-directory (car active)) dir))))))
+
+(ert-deftest agent-shell-studio-process/late-upstream-insertion-survives-a-relocation ()
+  (skip-unless (fboundp 'agent-shell-initialized-p))
+  (require 'agent-shell-studio-relocate)
+  (agent-shell-studio-process-tests--with-worker
+    (let* ((dir (expand-file-name "target/" wmt-root))
+           (buf (agent-shell-studio-process-tests--start wmt-root config))
+           (draft "Keep this unsent message"))
+      (make-directory dir)
+      (with-current-buffer buf
+        (agent-shell-studio-relocate dir)
+        (should agent-shell-studio-relocate--job)
+        (agent-shell-insert :text draft :no-focus t :shell-buffer buf))
+      (agent-shell-studio-process-tests--wait (lambda () (not agent-shell-studio-relocate--job)))
+      (should (buffer-live-p buf))
+      (with-current-buffer buf
+        (should-not buffer-read-only)
+        (should (string-match-p (regexp-quote draft) (agent-shell--input))))
+      (should-not (seq-some (lambda (shell)
+                              (and (file-equal-p dir (buffer-local-value 'default-directory shell))
+                                   (agent-shell-studio-state--live-client (agent-shell-studio-compat--state shell))))
+                            (agent-shell-buffers))))))
+
 (provide 'agent-shell-studio-process-tests)
 ;;; agent-shell-studio-process-tests.el ends here

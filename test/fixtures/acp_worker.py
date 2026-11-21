@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import time
 
 
 def main():
@@ -31,6 +32,9 @@ def main():
             print(json.dumps({"method": method, "pid": os.getpid(), "directory": os.getcwd(),
                               "cwd": params.get("cwd"), "session": params.get("sessionId")}), file=log)
         print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
+        if method in ("session/load", "session/resume") and os.path.isfile("exit-on-resume"):
+            time.sleep(0.025)
+            return
 
 
 if __name__ == "__main__":

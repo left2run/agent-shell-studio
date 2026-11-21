@@ -2283,32 +2283,90 @@ Virtual workspaces use their corresponding Agent Shell constructor."
       (agent-shell-new-shell))))
   (agent-shell-studio--schedule-refresh 0.5))
 
+(defvar agent-shell-studio-relocate--handoff)
+
+(defun agent-shell-studio--capture-relocated-shell (old new recovered &optional memberships)
+  "Capture OLD's card state for handoff to NEW before OLD's kill hooks.
+MEMBERSHIPS were resolved before disconnecting the original client.
+Keep them all when RECOVERED; otherwise move the checkout's card."
+  (let* ((source (and (buffer-live-p old) (agent-shell-studio--workspace-id-for-dir
+                                          (buffer-local-value 'default-directory old))))
+         (destination (if source (agent-shell-studio--workspace-id-for-dir
+                                  (buffer-local-value 'default-directory new))
+                        (agent-shell-studio--workspace-id-for-shell new)))
+         (members (copy-sequence (or memberships (and source (agent-shell-studio-shell-workspace-ids old)))))
+         (manager (agent-shell-studio--buffer))
+         ranks selections)
+    (unless recovered
+      (setq members
+            (if (member source members)
+                (delete-dups (mapcar (lambda (id) (if (equal id source) destination id)) members))
+              (cons destination (remove destination members)))))
+    (maphash (lambda (id table)
+               (when-let* ((rank (gethash old table))) (push (cons id rank) ranks)))
+             agent-shell-studio--restored-shell-ranks)
+    (dolist (table (list agent-shell-studio--last-shell agent-shell-studio--restore-selected-agents))
+      (let (ids)
+        (maphash (lambda (id buf) (when (eq old buf) (push id ids))) table)
+        (push (cons table ids) selections)))
+    (list :source source :destination destination :members members
+          :order (gethash old agent-shell-studio--shell-order) :ranks ranks :selections selections
+          :fallback (and (eq old (plist-get agent-shell-studio--fallback-context :agent-buffer))
+                         (copy-sequence agent-shell-studio--fallback-context))
+          :manager manager
+          :selected (and manager (eq old (buffer-local-value 'agent-shell-studio--selected-shell manager))
+                         (or (buffer-local-value 'agent-shell-studio-card--selected-id manager) destination))
+          :navigation (and manager (eq old (buffer-local-value 'agent-shell-studio--navigation-child manager))
+                           (or (buffer-local-value 'agent-shell-studio--navigation-id manager) destination)))))
+
 (defun agent-shell-studio-replace-relocated-shell (old new)
-  "Replace OLD with relocated NEW in manager ordering and remembered selections."
-  (let ((id (agent-shell-studio--workspace-id-for-shell new))
-        (order (gethash old agent-shell-studio--shell-order)))
-    (remhash old agent-shell-studio--shell-order)
-    (when order (puthash new order agent-shell-studio--shell-order))
-    (let (keys)
-      (maphash (lambda (key buffer) (when (eq buffer old) (push key keys)))
-               agent-shell-studio--last-shell)
-      (dolist (key keys) (remhash key agent-shell-studio--last-shell)))
-    (puthash id new agent-shell-studio--last-shell)
-    (when (eq (plist-get agent-shell-studio--fallback-context :agent-buffer) old)
-      (setq agent-shell-studio--fallback-context
-            (list :workspace-id id :directory (agent-shell-studio--selection-dir id new)
-                  :agent-buffer new)))
-    (when-let* ((manager (agent-shell-studio--buffer)))
-      (with-current-buffer manager
-        (let ((selected (eq agent-shell-studio--selected-shell old)))
-          (when selected
-            (setq agent-shell-studio--selected-shell new
-                  agent-shell-studio-card--selected-id id))
-          (when (eq agent-shell-studio--navigation-child old)
-            (setq agent-shell-studio--navigation-child new
-                  agent-shell-studio--navigation-id id))
-          (agent-shell-studio--resync)
-          (when selected (agent-shell-studio--select id new t)))))))
+  "Transfer OLD's memberships, ranks and remembered selections to NEW."
+  (let* ((state (or (bound-and-true-p agent-shell-studio-relocate--handoff)
+                    (agent-shell-studio--capture-relocated-shell old new nil)))
+         (source (plist-get state :source))
+         (destination (plist-get state :destination))
+         (members (plist-get state :members)))
+    (cl-flet ((card (id) (cond ((member id members) id)
+                               ((or (null source) (equal id source)) destination))))
+      (with-current-buffer new (setq-local agent-shell-studio--restored-memberships members))
+      (remhash old agent-shell-studio--shell-order)
+      (when-let* ((order (plist-get state :order))) (puthash new order agent-shell-studio--shell-order))
+      (dolist (entry (plist-get state :ranks))
+        (when-let* ((table (gethash (car entry) agent-shell-studio--restored-shell-ranks)))
+          (remhash old table))
+        ;; If the destination was a secondary card, preserve its own rank.
+        (when-let* ((id (card (car entry)))
+                    ((or (equal id (car entry)) (not (assoc id (plist-get state :ranks)))))
+                    (table (or (gethash id agent-shell-studio--restored-shell-ranks)
+                               (puthash id (make-hash-table :test #'eq :weakness 'key)
+                                        agent-shell-studio--restored-shell-ranks))))
+          (puthash new (cdr entry) table)))
+      (dolist (entry (plist-get state :selections))
+        (let ((table (car entry)))
+          (dolist (prior (cdr entry))
+            (when (eq (gethash prior table) old) (remhash prior table))
+            (when-let* ((id (card prior))
+                        ((or (equal id prior) (memq (gethash id table) (list nil old)))))
+              (puthash id new table)))))
+      (when-let* ((context (plist-get state :fallback))
+                  ((memq (plist-get agent-shell-studio--fallback-context :agent-buffer) (list nil old))))
+        (let ((id (or (card (plist-get context :workspace-id)) destination)))
+          (setf (plist-get context :workspace-id) id (plist-get context :agent-buffer) new
+                (plist-get context :directory) (agent-shell-studio--selection-dir id new))
+          (setq agent-shell-studio--fallback-context context)))
+      (agent-shell-studio--replace-frame-shell old new #'card)
+      (when-let* ((manager (plist-get state :manager)) ((buffer-live-p manager)))
+        (with-current-buffer manager
+          (when-let* ((selected (plist-get state :selected))
+                      ((memq agent-shell-studio--selected-shell (list nil old))))
+            (setq agent-shell-studio-card--selected-id (or (card selected) destination)
+                  agent-shell-studio--selected-shell new)
+            (puthash agent-shell-studio-card--selected-id new agent-shell-studio--last-shell))
+          (when-let* ((cursor (plist-get state :navigation))
+                      ((memq agent-shell-studio--navigation-child (list nil old))))
+            (setq agent-shell-studio--navigation-id (or (card cursor) destination)
+                  agent-shell-studio--navigation-child new))
+          (agent-shell-studio--resync))))))
 
 (defun agent-shell-studio--adopt-restarted-shell (old new)
   "Replace OLD with NEW in every card that remembers the restarted buffer."
