@@ -1,0 +1,27 @@
+# profile/group  package  upstream-version  origin  SHA256
+# ELPA hashes cover the uncompressed tar (including when served as .tar.lz).
+# GitHub hashes cover the codeload tar.gz at the full commit indicated.
+core seq 2.24 gnu 8693439fd9bc447345aa6e1b5a4121107a474c4e7de5a511bbd2b8586aa0a88f
+core compat 31.1.0.0 gnu d0b21a401990575b0fed84f5e692440c3e16aaa8e679172e38ee131b88ecff9c
+core cond-let 1.1.5 nongnu cb12ebffaab37fc12d60a3d749d304f67012a6580750f260b013b124bfb592e6
+core llama 1.0.6 nongnu eafea6f32985ebf2c0266cdeff3a7b72eaf674c7a51e1c424fbc0e4166310337
+core transient 0.13.9 gnu af7093ecafa130fd6a69bb95c8e5ef6068f3644af02671801d8b9af97cf8db96
+core with-editor 3.6.0 nongnu 1494a25e0d329c404434255f2060c39e8ddb8ee41e54ed0d065478a96e9b5f4b
+4.0.0 dash 2.20.0 gnu 28f84b0905f84520163f5dd2087e47cac042bd27b7ec34eeb293f1ada7d36cb2
+4.0.0 git-commit 4.0.0 nongnu 917a9597ef1953bb5293ede70899b087bd9ecf9a55e021b8d31d1f404744d081
+4.0.0 magit-section 4.0.0 nongnu-lz 67d1d7fbb68350089dfd944585a6fbeeed445d5aa2241db43bff5a87cb11dcb7
+4.0.0 magit 4.0.0 nongnu-lz 506e8edc360656bd867655c5db4a3671cf4697b24bf9c6f67749c864f243316a
+0.84.1 acp 0.15.2 xenodium/acp.el@242cef63d76cc1073485847f67a21f6d8406d158 4dc2aa1b5ca98bb4680d21605a3b3362189c0d08cfdd8735196216986dd64f64
+0.84.1 shell-maker 0.97.5 xenodium/shell-maker@dcc05a8cf24eb62f2f611fd2d009a161fada5f6e bf572e4e783b97e86f9faa38fc20e39463f34aa165a5b0fb7192ef4d5443a99d
+0.84.1 agent-shell 0.84.1 xenodium/agent-shell@6a53e549e363373f9a0f7c73dc81ef6f98688b59 90f04d676d3b1e3975cc6551c9f73e3c09658eff76e96ccdb738993b11334e62
+4.7.2 magit-section 4.7.2 nongnu 6bef08e8268d975020598108cbf612d3318be9897a8bfab4aa58163b654d767d
+4.7.2 magit 4.7.2 nongnu 706409897ef693894c329b992086822f39dc6d71d03a83bdde1ad7ed12416572
+0.98.2 acp 0.20.1 xenodium/acp.el@b6364289072681c124fb88a6ae2d4b5dc47e9d07 6189c13c973951bfc259bee11296475081cc660733c9eac50dc2781050309ae8
+0.98.2 shell-maker 0.98.3 xenodium/shell-maker@cba42efd503bbdf19a7244b9119efd8764e99ecb 3fc16eb486976d34da26a082327bfafc6054d316f287f5f0da70ac1ef837b1e8
+0.98.2 agent-shell 0.98.2 xenodium/agent-shell@086096f6ebcc9971a8c9273e427e0ac697ec304c 600dc06d7938efcd0a4d26bea8d0e2b5e5876550a0a409fcfb75a9ebebd38ee9
+helm async 2.0 gnu bfdfa780ef8a8a01212a4db3df55320023c0fb8c81e58312a97d2f0312839f60
+helm wfnames 1.2 nongnu 7f4667e48afc7e837ddece5af65330afd84fd8f22e1c43b637961bd41d19c0fb
+helm helm-core 4.0.9 nongnu 4e0b43e8b52892df8d8ea3635e29c98a8eb41f8a40b736e485c1b92f6bf0098a
+helm helm 4.0.9 nongnu 3fcefd5575bf23da19f0fda86f2f7e9814863a9dcd2947720fee10e4fcb90229
+lint let-alist 1.0.6 gnu 153f93dd5b10b603459d53016bcaa623be969088f3092b8065fd91c704f561ba
+lint package-lint 0.26 nongnu 32340aea12530b21ea76fc8060a5ce722b61c78b4c40ad88719bdafd53c0f869

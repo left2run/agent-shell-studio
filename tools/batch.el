@@ -1,0 +1,216 @@
+;;; batch.el --- Isolated Studio build driver  -*- lexical-binding: t; -*-
+
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Commentary:
+
+;; Run only via build.py, which supplies the disposable home and source tree.
+;; Nothing from this file is included in the installable package.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'package)
+(require 'subr-x)
+
+(defvar studio-build-root (getenv "STUDIO_BUILD_ROOT"))
+(unless (and noninteractive studio-build-root
+             (file-in-directory-p user-emacs-directory studio-build-root)
+             (file-in-directory-p (getenv "HOME") studio-build-root))
+  (error "Run this driver with make, not in a user Emacs"))
+(defvar studio-build-source (expand-file-name "src/" studio-build-root))
+(defvar studio-build-files (directory-files studio-build-source t "\\.el\\'"))
+(defvar studio-build-main (expand-file-name "agent-shell-studio.el" studio-build-source))
+
+(setq package-user-dir (expand-file-name "elpa" user-emacs-directory)
+      package-directory-list nil
+      package-archives nil
+      enable-local-variables nil
+      enable-local-eval nil
+      create-lockfiles nil
+      make-backup-files nil
+      custom-file (expand-file-name "custom.el" user-emacs-directory))
+
+(defun studio-build-description (file)
+  "Read the package descriptor from FILE."
+  (with-temp-buffer
+    (insert-file-contents file)
+    (package-buffer-info)))
+
+(defun studio-build-prepare ()
+  "Generate package metadata and activate only the staged sources."
+  (dolist (dir (directory-files package-user-dir t directory-files-no-dot-files-regexp))
+    (let* ((name (replace-regexp-in-string "-[0-9].*\\'" "" (file-name-nondirectory dir)))
+           (pkg-file (expand-file-name (concat name "-pkg.el") dir)))
+      (unless (file-exists-p pkg-file)
+        (package-generate-description-file
+         (studio-build-description (expand-file-name (concat name ".el") dir)) pkg-file))
+      (let ((inhibit-message t))
+        (package-generate-autoloads name dir))))
+  (package-initialize)
+  (dolist (entry package-alist)
+    (dolist (req (package-desc-reqs (cadr entry)))
+      (unless (package-installed-p (car req) (cadr req))
+        (error "%s needs %s >= %s" (car entry) (car req) (package-version-join (cadr req)))))))
+
+(defun studio-build-source-version (package constant)
+  "Read the upstream version CONSTANT without loading PACKAGE."
+  (let ((file (locate-library (symbol-name package))))
+    (unless file (error "Missing required package: %s" package))
+    (with-temp-buffer
+      (insert-file-contents file)
+      (unless (re-search-forward (concat "^(defconst " (symbol-name constant) "[ \t\n]+") nil t)
+        (error "No %s version in %s" constant file))
+      (let ((version (read (current-buffer))))
+        (unless (stringp version) (error "Invalid %s version in %s" constant file))
+        version))))
+
+(defun studio-build-versions ()
+  "Check semantic versions without preloading dependencies for Studio or ERT."
+  (let ((expected (getenv "STUDIO_EXPECT_AGENT"))
+        (emacs (getenv "STUDIO_EXPECT_EMACS"))
+        (agent (studio-build-source-version 'agent-shell 'agent-shell--version))
+        (acp (studio-build-source-version 'acp 'acp-package-version))
+        (shell (studio-build-source-version 'shell-maker 'shell-maker-version))
+        (requires (package-desc-reqs (cadr (assq 'agent-shell package-alist)))))
+    (when (or (version< emacs-version "29.1")
+              (and (not (string-empty-p emacs)) (not (version= emacs emacs-version))))
+      (error "Unexpected Emacs: %s" emacs-version))
+    (when (or (version< agent "0.84.1")
+              (and (not (string-empty-p expected)) (not (equal expected agent))))
+      (error "Unexpected Agent Shell: %s (profile %s)" agent expected))
+    (when (or (version-list-< (version-to-list shell) (cadr (assq 'shell-maker requires)))
+              (version-list-< (version-to-list acp) (cadr (assq 'acp requires))))
+      (error "Incompatible ACP or Shell Maker for Agent Shell %s" agent))
+    (unless (package-installed-p 'magit '(4 0))
+      (error "Magit 4.0 or newer is required"))
+    (message "Emacs %s; Agent Shell %s; ACP %s; Shell Maker %s; %s"
+             emacs-version agent acp shell
+             (package-desc-full-name (cadr (assq 'magit package-alist))))))
+
+(defun studio-build-doctor ()
+  "Probe the upstream APIs used by the port without starting an agent."
+  (require 'agent-shell)
+  (require 'magit)
+  (dolist (fn '(magit-status-setup-buffer magit-toplevel magit-anything-modified-p
+                magit-rebase-in-progress-p magit-merge-in-progress-p
+                magit-sequencer-in-progress-p magit-get-current-branch
+                magit-get-upstream-branch magit-rev-diff-count))
+    (unless (fboundp fn) (error "Unavailable Magit API: %s" fn)))
+  (dolist (fn '(agent-shell-initialized-p agent-shell-config-option
+                agent-shell-set-config-option-value agent-shell-save-traffic))
+    (let ((available (fboundp fn)))
+      (message "%s: %s" fn (if available "available" "unavailable"))
+      (when (and (member agent-shell--version '("0.84.1" "0.98.2"))
+                 (not (eq available (equal agent-shell--version "0.98.2"))))
+        (error "Unexpected %s capability for Agent Shell %s" fn agent-shell--version)))))
+
+(defun studio-build-test (with-helm)
+  "Run project ERT cases with Helm activated only when WITH-HELM is non-nil."
+  (require 'ert)
+  (when with-helm (require 'helm))
+  (push studio-build-source load-path)
+  (require 'agent-shell-studio)
+  (let ((before (ert-select-tests t t))
+        (test-dir (expand-file-name "test" studio-build-source)))
+    (when (file-directory-p test-dir)
+      (push test-dir load-path)
+      (dolist (file (directory-files test-dir t "\\.el\\'"))
+        (unless (assoc file load-history)
+          (load file nil t t))))
+    (let ((tests (cl-set-difference (ert-select-tests t t) before)))
+      (unless tests (error "No ERT tests in test/*.el"))
+      (ert-run-tests-batch-and-exit
+       (cons 'member (sort (mapcar #'ert-test-name tests) #'string-lessp))))))
+
+(defun studio-build-lint ()
+  "Run all three lint gates and fail on any diagnostic."
+  (require 'bytecomp)
+  (require 'checkdoc)
+  (require 'package-lint)
+  (push studio-build-source load-path)
+  (let ((byte-compile-error-on-warn t)
+        (package-lint-main-file studio-build-main)
+        (failed nil))
+    (dolist (file studio-build-files)
+      (unless (byte-compile-file file) (setq failed t))
+      (with-temp-buffer
+        (insert-file-contents file t)
+        (emacs-lisp-mode)
+        (dolist (issue (package-lint-buffer))
+          (pcase-let ((`(,line ,col ,type ,description) issue))
+            (message "%s:%s:%s: package-lint %s: %s"
+                     (file-name-nondirectory file) line col type description))
+          (setq failed t))
+        (let ((checkdoc-create-error-function
+               (lambda (description start _end &optional _unfixable)
+                 (message "%s:%s: checkdoc: %s" (file-name-nondirectory file)
+                          (line-number-at-pos start) description)
+                 (setq failed t)
+                 nil)))
+          (checkdoc-current-buffer t))))
+    (when failed (error "Studio lint failed"))
+    (message "Byte compilation, package-lint and checkdoc clean (%s libraries)"
+             (length studio-build-files))))
+
+(defun studio-build-package ()
+  "Build the tar and local index, then install and require it using package.el."
+  (let* ((desc (studio-build-description studio-build-main))
+         (name (package-desc-name desc))
+         (full (package-desc-full-name desc))
+         (dir (expand-file-name "archive/" studio-build-root))
+         (tar (expand-file-name (concat full ".tar") dir))
+         (index (list 1 (cons name (vector (package-desc-version desc) (package-desc-reqs desc)
+                                          (package-desc-summary desc) 'tar
+                                          (package-desc-extras desc))))))
+    (unless (eq name 'agent-shell-studio) (error "Wrong package name: %s" name))
+    (make-directory dir)
+    (package-generate-description-file
+     desc (expand-file-name "agent-shell-studio-pkg.el" studio-build-source))
+    (unless (zerop (call-process (getenv "STUDIO_BUILD_PYTHON") nil t nil "-B"
+                                 (expand-file-name "archive.py" (getenv "STUDIO_BUILD_TOOLS"))
+                                 tar studio-build-source))
+      (error "Could not create package tar"))
+    (with-temp-file (expand-file-name "archive-contents" dir) (prin1 index (current-buffer)))
+    (when (locate-library "agent-shell-studio") (error "Source tree leaked onto load-path"))
+    (let ((package-archives (list (cons "studio" dir)))
+          (package-check-signature nil))
+      (package-refresh-contents)
+      (package-install name))
+    (let ((installed (expand-file-name full package-user-dir)))
+      (unless (and (file-readable-p (expand-file-name "agent-shell-studio-autoloads.el" installed))
+                   (file-in-directory-p (locate-library "agent-shell-studio") installed))
+        (error "Installed package or generated autoloads missing"))
+      (unless (and (autoloadp (symbol-function name)) (commandp name))
+        (error "Missing interactive entry autoload for %s" name))
+      (when (bound-and-true-p agent-shell-studio-global-mode)
+        (error "Studio enabled itself on install"))
+      (save-window-excursion
+        (let ((original (window-buffer)) (window-min-width 1))
+          (funcall name)
+          (unless (and (derived-mode-p 'agent-shell-studio-mode)
+                       (bound-and-true-p agent-shell-studio-global-mode)
+                       (= 1 (length (seq-filter (lambda (w) (window-parameter w 'window-side))
+                                               (window-list nil 'no-minibuf)))))
+            (error "Installed entry point did not open exactly one sidebar"))
+          (agent-shell-studio-global-mode -1)
+          (unless (and (buffer-live-p original)
+                       (null (get-buffer agent-shell-studio-buffer-name)))
+            (error "Disabling the installed package disturbed existing buffers"))))
+      (message "Installed %s, opened its sole sidebar, and disabled it" full))))
+
+(studio-build-prepare)
+(studio-build-versions)
+(let ((command (getenv "STUDIO_BUILD_COMMAND")))
+  (unless (or (member command '("doctor" "deps")) (file-readable-p studio-build-main))
+    (error "Missing root library agent-shell-studio.el"))
+  (pcase command
+    ("deps" nil)
+    ("doctor" (studio-build-doctor))
+    ("test" (studio-build-test nil))
+    ("test-helm" (studio-build-test t))
+    ("lint" (studio-build-lint))
+    ("package" (studio-build-package))
+    (_ (error "Unknown build command: %s" command))))
+
+;;; batch.el ends here

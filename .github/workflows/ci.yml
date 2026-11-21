@@ -1,0 +1,43 @@
+name: Package checks
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        emacs: ['29.1', '30.2', '31.1']
+        agent: ['0.84.1', '0.98.2']
+    name: Emacs ${{ matrix.emacs }} / Agent Shell ${{ matrix.agent }}
+    env:
+      STUDIO_AGENT_VERSION: ${{ matrix.agent }}
+      STUDIO_MAGIT_VERSION: ${{ matrix.emacs == '29.1' && '4.0.0' || '4.7.2' }}
+      STUDIO_EXPECT_EMACS: ${{ matrix.emacs }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: purcell/setup-emacs@34c6ded44899fd1bf74d2889558befd1750e61a7
+        with:
+          version: ${{ matrix.emacs }}
+      - name: Fetch and verify locked dependency sources
+        run: make deps
+      - name: Check real dependency versions and capabilities
+        env:
+          STUDIO_OFFLINE: '1'
+        run: make doctor
+      - name: Run core ERT, Helm ERT, lint and installation independently
+        env:
+          STUDIO_OFFLINE: '1'
+        run: make -k test test-helm lint package
+      - name: Check isolation and failure gates
+        if: always() && matrix.emacs == '31.1' && matrix.agent == '0.84.1'
+        env:
+          STUDIO_OFFLINE: '1'
+        run: make harness-test

@@ -1,0 +1,16 @@
+PYTHON ?= python3
+EMACS ?= emacs
+export EMACS
+
+.DEFAULT_GOAL := test
+.PHONY: test test-helm lint package deps doctor harness-test
+
+# STUDIO_AGENT_VERSION=0.84.1 (default) or 0.98.2 selects a locked profile.
+# STUDIO_MAGIT_VERSION=4.7.2 (default) or 4.0.0 (tested floor on Emacs 29.1).
+# STUDIO_ELPA=/absolute/elpa copies selected preinstalled packages, offline.
+# STUDIO_OFFLINE=1 prohibits fetching even when using the lock.
+test test-helm lint package deps doctor:
+	$(PYTHON) -B tools/build.py $@
+
+harness-test:
+	$(PYTHON) -B tools/test_harness.py
