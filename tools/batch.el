@@ -88,10 +88,70 @@
              emacs-version agent acp shell
              (package-desc-full-name (cadr (assq 'magit package-alist))))))
 
+(defun studio-build-keywords-p (fn keys)
+  "Return non-nil when FN advertises the keyword arguments in KEYS."
+  (let* ((usage (car (help-split-fundoc (or (documentation fn t) "") fn)))
+         (words (and usage (split-string (upcase usage) "[ ()\n\t]+" t))))
+    (cl-subsetp (cons "&KEY" keys) words :test #'equal)))
+
+(defun studio-build-check-agent-contracts ()
+  "Probe the private launch, send, event and shutdown contracts without a worker."
+  (dolist (fn '(agent-shell--start agent-shell--new-shell agent-shell--read-shell-buffer
+                agent-shell--shell-buffer agent-shell--get-files-context agent-shell--project-files
+                agent-shell-insert agent-shell--current-shell agent-shell-viewport--buffer
+                agent-shell--emit-event agent-shell--shutdown agent-shell--resolve-session-mode-name))
+    (unless (fboundp fn) (error "Unavailable Agent Shell API: %s" fn)))
+  ;; Do not start a process or prompt for a provider just to test launch keywords.
+  (dolist (spec '((agent-shell--start "CONFIG" "SESSION-ID" "SESSION-STRATEGY" "NEW-SESSION" "NO-FOCUS")
+                  (agent-shell--new-shell "LOCATION" "CONFIG" "NO-DISPLAY")
+                  (agent-shell--read-shell-buffer "PROMPT")))
+    (unless (studio-build-keywords-p (car spec) (cdr spec))
+      (error "%s lacks required keywords: %s" (car spec) (cdr spec))))
+  (unless (zerop (car (func-arity #'agent-shell--project-files)))
+    (error "agent-shell--project-files must accept a zero-argument picker call"))
+  (with-temp-buffer
+    (setq-local major-mode 'agent-shell-mode)
+    (setq-local shell-maker--config (make-shell-maker-config :name "Agent"))
+    (setq-local agent-shell-session-strategy 'new-deferred)
+    (setq-local agent-shell--state (list (cons :buffer (current-buffer)) (list :event-subscriptions)))
+    (let* ((target (current-buffer))
+           (file (locate-library "agent-shell"))
+           (mention (concat "@" (file-name-nondirectory file))))
+      (with-temp-buffer
+        (let ((agent-shell-prefer-viewport-interaction nil)
+              (text (agent-shell--get-files-context :files (list file)
+                                                    :agent-cwd (file-name-directory file))))
+          (unless (equal text mention)
+            (error "agent-shell--get-files-context failed to format a relative file mention"))
+          (agent-shell-insert :text text :shell-buffer target :no-focus t)))
+      (unless (string-suffix-p mention (buffer-string))
+        (error "agent-shell-insert failed to insert into the specified shell buffer")))
+    (unless (and (eq (agent-shell--current-shell) (current-buffer))
+                 (eq (agent-shell--shell-buffer :no-create t :no-error t) (current-buffer)))
+      (error "Cannot resolve the current Agent Shell buffer"))
+    (when (agent-shell-viewport--buffer :shell-buffer (current-buffer) :existing-only t)
+      (error "agent-shell-viewport--buffer did not respect :existing-only"))
+    (let (received)
+      (agent-shell-subscribe-to :shell-buffer (current-buffer) :event 'clean-up
+                                :on-event (lambda (event) (setq received event)))
+      (agent-shell--emit-event :event 'clean-up :data '((:probe . t)))
+      (unless (and (eq (map-elt received :event) 'clean-up)
+                   (equal (map-elt received :data) '((:probe . t))))
+        (error "agent-shell--emit-event did not deliver the subscribed event")))
+    (agent-shell--shutdown))
+  (message "Agent Shell: launch, targeted file insertion, viewport lookup, event dispatch and shutdown OK")
+  (let ((relocation (and (fboundp 'agent-shell-initialized-p)
+                         (fboundp 'agent-shell--input) (zerop (car (func-arity #'agent-shell--input)))
+                         (studio-build-keywords-p 'agent-shell--start '("CWD")))))
+    (message "Agent Shell relocation prerequisites: %s" (if relocation "available" "unavailable"))
+    (when (and (equal agent-shell--version "0.98.2") (not relocation))
+      (error "Expected relocation input and :cwd support on Agent Shell %s" agent-shell--version))))
+
 (defun studio-build-doctor ()
-  "Probe the upstream APIs used by the port without starting an agent."
+  "Probe the upstream APIs used by Studio without starting an agent."
   (require 'agent-shell)
   (require 'magit)
+  (studio-build-check-agent-contracts)
   (dolist (fn '(magit-status-setup-buffer magit-toplevel magit-anything-modified-p
                 magit-rebase-in-progress-p magit-merge-in-progress-p
                 magit-sequencer-in-progress-p magit-get-current-branch
@@ -123,15 +183,34 @@
       (ert-run-tests-batch-and-exit
        (cons 'member (sort (mapcar #'ert-test-name tests) #'string-lessp))))))
 
+(defun studio-build-check-declarations ()
+  "Report incorrect declarations of Studio functions or libraries and return their errors."
+  (require 'check-declare)
+  (let ((claims (mapcar (lambda (file) (cons file (check-declare-scan file))) studio-build-files))
+        (check-declare-ext-errors t)
+        errors)
+    (pcase-dolist (`(,target . ,decls) (check-declare-sort claims))
+      (unless (string-match-p "\\`agent-shell-studio\\(?:-.*\\)?\\.el\\'"
+                              (file-name-nondirectory target))
+        (setq decls (seq-filter (lambda (decl)
+                                  (string-match-p "\\`agent-shell-studio\\(?:-\\|\\'\\)" (cadr decl)))
+                                decls)))
+      (when decls
+        (pcase-dolist (`(,file ,fn ,problem) (check-declare-verify target decls))
+          (push fn errors)
+          (message "%s: check-declare: %s in %s: %s"
+                   (file-name-nondirectory file) fn (file-name-nondirectory target) problem))))
+    errors))
+
 (defun studio-build-lint ()
-  "Run all three lint gates and fail on any diagnostic."
+  "Run the package lint gates and fail on any diagnostic."
   (require 'bytecomp)
   (require 'checkdoc)
   (require 'package-lint)
   (push studio-build-source load-path)
   (let ((byte-compile-error-on-warn t)
         (package-lint-main-file studio-build-main)
-        (failed nil))
+        (failed (studio-build-check-declarations)))
     (dolist (file studio-build-files)
       (unless (byte-compile-file file) (setq failed t))
       (with-temp-buffer
@@ -150,7 +229,7 @@
                  nil)))
           (checkdoc-current-buffer t))))
     (when failed (error "Studio lint failed"))
-    (message "Byte compilation, package-lint and checkdoc clean (%s libraries)"
+    (message "Byte compilation, package-lint, checkdoc and internal declarations clean (%s libraries)"
              (length studio-build-files))))
 
 (defun studio-build-package ()

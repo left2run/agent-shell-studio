@@ -1,9 +1,9 @@
 """Stage only the dependencies selected for this build. Never activate the input ELPA."""
 
 import hashlib
+import json
 import os
 from pathlib import Path, PurePosixPath
-import re
 import shutil
 import subprocess
 import tarfile
@@ -18,6 +18,13 @@ FETCH_ENV = {"PATH": os.pathsep.join((os.defpath, "/opt/homebrew/bin", "/usr/loc
              "LC_ALL": "C"}
 PROFILES = ("0.84.1", "0.98.2")
 MAGIT = ("4.0.0", "4.7.2")
+
+
+def emacs_executable():
+    emacs = shutil.which(os.getenv("EMACS") or "emacs")
+    if not emacs:
+        raise ValueError("Emacs executable not found; set EMACS=/absolute/path/to/emacs")
+    return str(Path(emacs).absolute())
 
 
 def download(url):
@@ -79,6 +86,42 @@ def unpack(path, dest, git):
                 shutil.copyfileobj(source, target)
 
 
+def stage_local(dest, elpa, groups, rows):
+    roots = ["agent-shell", "magit"]
+    if "helm" in groups:
+        roots.append("helm")
+    if "lint" in groups:
+        roots.append("package-lint")
+    with tempfile.TemporaryDirectory(prefix="studio-elpa-", dir="/tmp") as tmp:
+        run = Path(tmp).resolve()
+        fallback = run / "fallback"
+        fallback.mkdir()
+        # The only permitted backfills are the lint tool and built-in updates.
+        # Use the normal checksum gate, never the network or another user ELPA.
+        for group, name, version, origin, digest in rows:
+            if (name not in ("seq", "let-alist", "package-lint")
+                    or group not in {"core", *groups}
+                    or any(p.is_dir() for p in elpa.glob(f"{name}-[0-9]*"))):
+                continue
+            if name != "package-lint" and not (CACHE / digest).exists():
+                continue
+            path = archive(name, version, origin, digest, offline=True)
+            unpack(path, fallback / f"{name}-{version}", "@" in origin)
+
+        result = subprocess.run(
+            [emacs_executable(), "-Q", "--batch", f"--init-directory={run / '.emacs.d'}",
+             "-l", str(TOOLS / "byte-only.el"), "-l", str(TOOLS / "local-elpa.el"),
+             str(elpa.resolve()), str(fallback), *roots],
+            cwd=run, env={"HOME": str(run), "TMPDIR": str(run), "PATH": os.defpath,
+                          "LANG": "en_US.UTF-8"}, capture_output=True, text=True)
+        if result.returncode:
+            raise ValueError(result.stderr.strip() or "Cannot resolve STUDIO_ELPA")
+        for source in map(Path, json.loads(result.stdout)):
+            copy = shutil.copytree(source, dest / source.name, ignore=shutil.ignore_patterns(
+                ".git", "*.elc", "*.eln", "*-autoloads.el", "eln-cache"))
+            copy.chmod(copy.stat().st_mode | 0o700)
+
+
 def stage(dest, profile, magit, groups, elpa=None, offline=False):
     if profile not in PROFILES:
         raise ValueError(f"Unknown Agent Shell profile {profile}; choose from {PROFILES}")
@@ -87,29 +130,12 @@ def stage(dest, profile, magit, groups, elpa=None, offline=False):
     if elpa and not elpa.is_dir():
         raise ValueError(f"STUDIO_ELPA is not a directory: {elpa}")
     dest.mkdir(parents=True, exist_ok=True)
-    for row in (TOOLS / "deps.lock").read_text().splitlines():
-        if not row or row.startswith("#"):
-            continue
-        group, name, version, origin, digest = row.split()
+    rows = [row.split() for row in (TOOLS / "deps.lock").read_text().splitlines()
+            if row and not row.startswith("#")]
+    if elpa:
+        return stage_local(dest, elpa, groups, rows)
+    for group, name, version, origin, digest in rows:
         if group not in {"core", profile, magit, *groups}:
             continue
-        if elpa:
-            if name == "git-commit" and any(elpa.glob("magit-[0-9]*/git-commit.el")):
-                continue  # Later Magit releases include this former package.
-            candidates = [p for p in elpa.glob(f"{name}-[0-9]*")
-                          if (p / f"{name}.el").is_file()]
-            if candidates:
-                source = max(candidates, key=lambda p: tuple(map(int, re.findall(
-                    r"\d+", p.name[len(name):]))))
-                copy = shutil.copytree(source, dest / source.name, ignore=shutil.ignore_patterns(
-                    ".git", "*.elc", "*.eln", "*-autoloads.el", "eln-cache"))
-                copy.chmod(copy.stat().st_mode | 0o700)
-                continue
-            # Never fill in a missing runtime from a different installation.
-            # Only backfill the lint tool and built-in ELPA updates when cached.
-            if name not in ("seq", "let-alist", "package-lint"):
-                continue
-            if name != "package-lint" and not (CACHE / digest).exists():
-                continue  # Validate the built-in version in this particular Emacs.
-        path = archive(name, version, origin, digest, offline or bool(elpa))
+        path = archive(name, version, origin, digest, offline)
         unpack(path, dest / f"{name}-{version}", "@" in origin)

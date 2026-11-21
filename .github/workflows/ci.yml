@@ -32,12 +32,17 @@ jobs:
         env:
           STUDIO_OFFLINE: '1'
         run: make doctor
+      - name: Resolve installed Magit 4.0 dependencies without a lock profile hint
+        if: matrix.emacs == '29.1'
+        env:
+          STUDIO_OFFLINE: '1'
+        run: STUDIO_ELPA="$PWD/.build/deps/${STUDIO_AGENT_VERSION}-magit-4.0.0" STUDIO_MAGIT_VERSION= make doctor
       - name: Run core ERT, Helm ERT, lint and installation independently
         env:
           STUDIO_OFFLINE: '1'
         run: make -k test test-helm lint package
       - name: Check isolation and failure gates
-        if: always() && matrix.emacs == '31.1' && matrix.agent == '0.84.1'
+        if: always() && matrix.emacs == '31.1'
         env:
           STUDIO_OFFLINE: '1'
         run: make harness-test

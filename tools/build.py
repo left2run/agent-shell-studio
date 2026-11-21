@@ -1,14 +1,15 @@
-"""Run a single isolated Emacs. Python 3.9+, curl, and xz 5.4+ (historic ELPA)."""
+"""Run an isolated Studio build. Python 3.9+, curl and xz 5.4+ for fetching."""
 
 import argparse
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 
-from deps import MAGIT, PROFILES, TOOLS, stage
+from deps import MAGIT, PROFILES, TOOLS, emacs_executable, stage
 
 
 def environment(run, command, profile):
@@ -31,6 +32,27 @@ def environment(run, command, profile):
     return env
 
 
+def preflight_git(run, env):
+    override = os.getenv("STUDIO_GIT")
+    if override:
+        git = Path(override)
+        if not git.is_absolute() or not git.is_file() or not os.access(git, os.X_OK):
+            raise ValueError("STUDIO_GIT must be an absolute path to an executable Git")
+        # Expose only the chosen executable, not its (possibly user-owned) bin directory.
+        bin_dir = run / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "git").symlink_to(git)
+        env["PATH"] = str(bin_dir) + os.pathsep + env["PATH"]
+    git = shutil.which("git", path=env["PATH"])
+    if not git:
+        raise ValueError("Git is not on the isolated PATH; set STUDIO_GIT=/absolute/path/to/git")
+    result = subprocess.run([git, "--version"], cwd=run, env=env, capture_output=True, text=True)
+    version = result.stdout.strip()
+    if result.returncode or not re.match(r"^git version [0-9]+\.[0-9]+", version):
+        raise ValueError(f"Git preflight failed for {git}; check STUDIO_GIT ({result.stderr.strip() or version})")
+    print(version, flush=True)
+
+
 def run_command(command):
     project = Path.cwd()
     build = project / ".build"
@@ -44,6 +66,8 @@ def run_command(command):
         run = Path(tmp).resolve()
         expect = profile if not local else os.getenv("STUDIO_AGENT_VERSION", "")
         env = environment(run, command, expect)
+        if command in ("doctor", "test", "test-helm"):
+            preflight_git(run, env)
         init = run / "home" / ".emacs.d"
         tools = {"test-helm": {"helm"}, "lint": {"lint"}, "deps": {"helm", "lint"}}.get(command, set())
         stage(init / "elpa", profile, magit, tools, Path(local).resolve() if local else None, offline)
@@ -59,10 +83,7 @@ def run_command(command):
         if command == "package":
             for filename in ("COPYING", "README.org"):
                 shutil.copyfile(project / filename, source / filename)
-        emacs = shutil.which(os.getenv("EMACS", "emacs"))
-        if not emacs:
-            raise ValueError("Emacs executable not found; set EMACS=/absolute/path/to/emacs")
-        subprocess.run([str(Path(emacs).absolute()), "-Q", "--batch",
+        subprocess.run([emacs_executable(), "-Q", "--batch",
                         f"--init-directory={init}", "-l", str(TOOLS / "byte-only.el"),
                         "-l", str(TOOLS / "batch.el")],
                        cwd=run, env=env, check=True)

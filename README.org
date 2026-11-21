@@ -10,17 +10,20 @@ away from the selected checkout.
 
 * Try it
 
-You need Emacs 29.1 or later, [[https://github.com/xenodium/agent-shell][Agent Shell]], and
-[[https://magit.vc/][Magit]]. Have at least one Agent Shell or Magit status buffer open to see a
-card. No agent service is needed to browse an existing Git workspace. The
-package does not install agents, set credentials, or bind global keys.
+You need Emacs 29.1 or later, [[https://github.com/xenodium/agent-shell][Agent Shell]] 0.84.1 or later, and
+[[https://magit.vc/][Magit]] 4.0 or later with Git available. Have at least one Agent Shell or
+Magit status buffer open to see a card. No agent service is needed to
+browse an existing Git workspace. Studio does not install agents, set
+credentials, or bind global keys. No other workspace manager, personal
+init file or particular locale is required.
 
-With dependencies installed, build the archive with =make package=, then
-use =M-x package-install-file= to install the tar file from =.build/archive/= in the Emacs
-profile where you want to try it. For a source checkout instead:
+To install a locally built archive, run =make package= (see [[*Development][Development]]),
+then use =M-x package-install-file= on the tar file in =.build/archive/=.
+Install the runtime dependencies in the Emacs profile where you will use
+Studio. To load a source checkout there instead:
 
 #+begin_src emacs-lisp
-(add-to-list 'load-path "~/Code/agent-shell-studio")
+(add-to-list 'load-path "/path/to/agent-shell-studio")
 (require 'agent-shell-studio)
 #+end_src
 
@@ -209,21 +212,46 @@ An explicit =nil= saves an empty selection.
 
 * Development
 
-=make test= runs ERT, =make lint= checks Lisp documentation, packaging and
-byte compilation, and =make package= builds and smoke-installs an archive.
-Tests and packaging use disposable Emacs state. No user init, saved slot,
-or agent account is part of the test suite.
+Building and testing the checkout require Make, Python 3.9+ and Emacs.
+Git must be available to run the Git checks. Fetching uncached locked
+sources needs =curl=; historical ELPA archives served as =.tar.lz= also
+need =xz= 5.4+ to decompress them. Python, curl and xz are not required
+to use an installed Studio package.
+
+=make doctor= checks the selected dependencies without starting an agent.
+=make test= runs ERT without Helm; =make test-helm= runs it with Helm.
+=make lint= checks byte compilation, packaging, docstrings and declarations
+between Studio libraries. =make harness-test= tests the build tools.
+=make package= builds a local archive and smoke-installs it in a disposable
+Emacs. None of these commands loads your init, uses your saved slots, or
+needs an agent account.
 
 #+begin_src sh
-make test                         # locked Agent Shell 0.84.1, without Helm
-make test-helm                    # exercise the optional Helm UI
-STUDIO_AGENT_VERSION=0.98.2 make test
-STUDIO_ELPA="$HOME/.emacs.d/elpa" make test  # copy local dependencies instead
+make deps                         # fetch and verify all groups for the default profile
+STUDIO_OFFLINE=1 make test test-helm
+STUDIO_AGENT_VERSION=0.98.2 make deps
+STUDIO_AGENT_VERSION=0.98.2 STUDIO_OFFLINE=1 make doctor
 #+end_src
 
-The lock file pins dependency releases and checksums. The first locked run
-needs a network connection; subsequent runs can use =STUDIO_OFFLINE=1=.
-Use =EMACS=/path/to/emacs= to test a different binary.
+The lock file pins releases and SHA-256 checksums. The default profile uses
+Agent Shell 0.84.1 and Magit 4.7.2; =STUDIO_MAGIT_VERSION=4.0.0= selects
+the older locked Magit. Prime each profile separately. =STUDIO_OFFLINE=1=
+forbids downloads and still verifies cached archives.
+
+To build or test against a local installation, set
+=STUDIO_ELPA=/absolute/path/to/elpa= on =doctor=, =test=, =test-helm=,
+=lint= or =package=. The driver reads the installed package descriptors
+(or source headers) and copies the required sources to a disposable ELPA.
+For example, Magit 4.0.0 brings in its separate =git-commit= and =dash=
+packages without a Magit version override. The local tree is never activated
+or modified. Missing or incompatible requirements fail the build; only the
+lint tool and built-in library updates may come from the verified cache.
+This mode does not download packages or authenticate local source files.
+
+Use =EMACS=/absolute/path/to/emacs= to select the batch executable. The Git
+preflight for =doctor= and both ERT targets prints the version found on the
+isolated system path. For a nonstandard Git, set =STUDIO_GIT=/absolute/path/to/git=;
+the driver exposes just that executable, not the rest of your shell's =PATH=.
 
 * Licence and credits
 

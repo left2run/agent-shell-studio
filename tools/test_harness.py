@@ -9,7 +9,9 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
+import deps
 from deps import MAGIT, PROFILES, stage
 
 
@@ -142,6 +144,154 @@ class HarnessTest(unittest.TestCase):
         self.assertNotEqual(code, 0, output)
         self.assertIn("agent-shell", output)
         self.assertEqual(list(elpa.iterdir()), [])
+
+    def local_package(self, name, version, requires="()"):
+        """Create an installed source package in the disposable local ELPA."""
+        directory = self.root / "local" / f"{name}-{version}"
+        directory.mkdir(parents=True)
+        (directory / f"{name}.el").write_text(f"(provide '{name})\n")
+        (directory / f"{name}-pkg.el").write_text(
+            f'(define-package "{name}" "{version}" "Fixture" \'{requires})\n')
+        return directory
+
+    def local_stage(self):
+        dest = self.root / "staged"
+        with patch.object(deps, "CACHE", self.root / "empty-cache"):
+            stage(dest, PROFILES[0], MAGIT[-1], set(), self.root / "local", offline=True)
+        return {p.name for p in dest.iterdir()}
+
+    def test_local_magit_stages_its_own_transitive_requirements(self):
+        self.local_package("agent-shell", "0.84.1")
+        self.local_package("magit", "4.0.0", '((magit-section "4.0") (git-commit "4.0"))')
+        self.local_package("git-commit", "4.0.0")
+        self.local_package("magit-section", "4.0.0", '((dash "2.19.1"))')
+        self.local_package("dash", "2.20.0")
+        self.local_package("cond-let", "1.1.5")  # Installed but not required.
+        self.assertEqual(self.local_stage(), {"magit-4.0.0", "magit-section-4.0.0",
+                                             "git-commit-4.0.0", "dash-2.20.0",
+                                             "agent-shell-0.84.1"})
+
+    def test_local_magit_does_not_stage_obsolete_dependencies(self):
+        self.local_package("agent-shell", "0.98.2")
+        self.local_package("magit", "4.0.0", '((dash "2.19.1"))')
+        self.local_package("magit", "4.7.2", '((llama "1.0"))')
+        self.local_package("llama", "1.0.6")
+        self.local_package("dash", "2.20.0")
+        self.assertEqual(self.local_stage(), {"magit-4.7.2", "llama-1.0.6", "agent-shell-0.98.2"})
+
+    def test_local_magit_rejects_broken_required_package(self):
+        self.local_package("agent-shell", "0.84.1")
+        self.local_package("magit", "4.0.0", '((dash "2.19.1"))')
+        with self.assertRaisesRegex(ValueError, "dash"):
+            self.local_stage()  # Do not borrow the locked runtime.
+        dash = self.local_package("dash", "2.18")
+        with self.assertRaisesRegex(ValueError, "dash"):
+            self.local_stage()
+        (dash / "dash-pkg.el").write_text("invalid\n")
+        with self.assertRaisesRegex(ValueError, "dash"):
+            self.local_stage()
+
+    def test_corrupt_cache_is_not_treated_as_an_offline_miss(self):
+        cache = self.root / "downloads"
+        digest = "0" * 64
+        path = cache / digest / "dash-2.20.0.tar"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"corrupt")
+        with patch.object(deps, "CACHE", cache), patch.object(deps, "download") as fetch:
+            with self.assertRaisesRegex(ValueError, "Invalid SHA256"):
+                deps.archive("dash", "2.20.0", "gnu", digest, offline=True)
+            fetch.assert_not_called()
+
+    def test_corrupt_cached_builtin_cannot_backfill_local_elpa(self):
+        self.local_package("agent-shell", "0.84.1")
+        self.local_package("magit", "4.0.0", '((seq "2.24"))')
+        lock = (TOOLS / "deps.lock").read_text().splitlines()
+        _, name, version, _, digest = next(row.split() for row in lock if row.startswith("core seq "))
+        cache = self.root / "downloads"
+        path = cache / digest / f"{name}-{version}.tar"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"corrupt")
+        with patch.object(deps, "CACHE", cache), self.assertRaisesRegex(ValueError, "Invalid SHA256"):
+            stage(self.root / "staged", PROFILES[0], MAGIT[-1], set(), self.root / "local", offline=True)
+
+    def test_git_override_preflights_and_exposes_only_git(self):
+        git = shutil.which("git", path=os.defpath) or os.environ["STUDIO_GIT"]
+        marker = self.root / "git.log"
+        chosen = self.root / "selected-git"
+        chosen.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{marker}"\nexec "{git}" "$@"\n')
+        chosen.chmod(0o755)
+        neighbor = self.root / "studio-neighbor-canary"
+        neighbor.write_text("#!/bin/sh\nexit 0\n")
+        neighbor.chmod(0o755)
+        (self.root / "test" / "git.el").write_text("""
+(ert-deftest harness-git-override ()
+  (should-not (executable-find "studio-neighbor-canary"))
+  (should (zerop (process-file "git" nil nil nil "version"))))
+""")
+        code, output = self.run_build("test", STUDIO_GIT=str(chosen))
+        self.assertEqual(code, 0, output)
+        self.assertTrue(marker.exists(), "the explicit Git was never invoked")
+        calls = marker.read_text().splitlines()
+        self.assertEqual(calls[0], "--version")
+        self.assertIn("version", calls[1:])
+
+    def test_git_preflight_fails_before_running_tests(self):
+        (self.root / "test" / "unreachable.el").write_text('(error "Started test suite")')
+        for candidate in ("missing", "not-git"):
+            git = self.root / candidate
+            if candidate == "not-git":
+                git.write_text("#!/bin/sh\necho 'not a Git version'\n")
+                git.chmod(0o755)
+            with self.subTest(candidate=candidate):
+                code, output = self.run_build("test", STUDIO_GIT=str(git))
+                self.assertNotEqual(code, 0, output)
+                self.assertIn("STUDIO_GIT", output)
+                self.assertNotIn("Started test suite", output)
+
+    def test_doctor_rejects_broken_private_contracts(self):
+        elpa = self.root / "borrowed"
+        stage(elpa, os.getenv("STUDIO_AGENT_VERSION") or PROFILES[0],
+              os.getenv("STUDIO_MAGIT_VERSION") or MAGIT[-1], set(), offline=True)
+        source, = elpa.glob("agent-shell-*/agent-shell.el")
+        original = source.read_text()
+        for name, change in (
+                ("agent-shell--shutdown", "(defun agent-shell--shutdown (required) required)"),
+                ("agent-shell--emit-event", "(fmakunbound 'agent-shell--emit-event)"),
+                ("agent-shell-viewport--buffer",
+                 "(cl-defun agent-shell-viewport--buffer (&key shell-buffer existing-only) shell-buffer)"),
+                ("agent-shell--project-files", "(defun agent-shell--project-files (dir) dir)"),
+                ("agent-shell-insert", "(cl-defun agent-shell-insert (&key text shell-buffer no-focus) text)"),
+                ("agent-shell--get-files-context",
+                 '(defun agent-shell--get-files-context (&rest _) "wrong target")')):
+            with self.subTest(name=name):
+                source.write_text(original + "\n" + change + "\n")
+                code, output = self.run_build("doctor", STUDIO_ELPA=str(elpa))
+                self.assertNotEqual(code, 0, output)
+                self.assertIn(name, output)
+
+    def test_doctor_requires_relocation_contract_only_on_the_capable_pin(self):
+        profile = os.getenv("STUDIO_AGENT_VERSION") or PROFILES[0]
+        elpa = self.root / "borrowed"
+        stage(elpa, profile, os.getenv("STUDIO_MAGIT_VERSION") or MAGIT[-1], set(), offline=True)
+        source, = elpa.glob("agent-shell-*/agent-shell.el")
+        with source.open("a") as file:
+            file.write("\n(fmakunbound 'agent-shell--input)\n")
+        code, output = self.run_build("doctor", STUDIO_ELPA=str(elpa))
+        self.assertEqual(code == 0, profile == "0.84.1", output)
+        self.assertIn("relocation", output.lower())
+
+    def test_lint_checks_internal_declarations_only(self):
+        for name, target, expected in (
+                ("agent-shell-studio-fixture-missing", "agent-shell-studio", False),
+                ("agent-shell-studio-fixture-missing", "misspelled-library", False),
+                ("optional-external-missing", "optional-external", True)):
+            with self.subTest(name=name, target=target):
+                declaration = f'(declare-function {name} "{target}" ())'
+                self.main.write_text(SOURCE.replace(";;; Code:", ";;; Code:\n\n" + declaration))
+                code, output = self.run_build("lint")
+                self.assertEqual(code == 0, expected, output)
+                if not expected:
+                    self.assertIn(name, output)
 
     def test_borrowed_sources_and_autoloads_remain_untouched(self):
         elpa = self.root / "borrowed"
