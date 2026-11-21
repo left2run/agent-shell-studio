@@ -219,6 +219,29 @@
                         (agent-shell-buffers)))
       (should-not (agent-shell-studio-process-tests--restore "owner")))))
 
+(ert-deftest agent-shell-studio-process/stopping-worker-keeps-its-session-after-buffer-kill ()
+  ;; The older ACP client kills the process synchronously.
+  (skip-unless (fboundp 'agent-shell-initialized-p))
+  (agent-shell-studio-process-tests--with-worker
+    (write-region "" nil (expand-file-name "hold-on-stop" wmt-root) nil 'silent)
+    (let* ((owner (agent-shell-studio-process-tests--start wmt-root config))
+           (worker (agent-shell-studio-state--live-client (agent-shell-studio-compat--state owner)))
+           (sid (agent-shell-session-id :shell-buffer owner)))
+      (unwind-protect
+          (progn
+            (agent-shell-studio-state-save "stopping")
+            (cl-letf (((symbol-function 'yes-or-no-p) (lambda (&rest _) t)))
+              (agent-shell-studio-process-tests--sidebar-key wmt-root owner "k"))
+            (kill-buffer owner)
+            (should (process-live-p worker))
+            (should (agent-shell-studio-process-tests--restore "stopping"))
+            (should-not (seq-find (lambda (b) (equal sid (agent-shell-session-id :shell-buffer b)))
+                                  (agent-shell-buffers))))
+        (when (process-live-p worker) (delete-process worker)))
+      (should-not (agent-shell-studio-process-tests--restore "stopping"))
+      (should (seq-find (lambda (b) (equal sid (agent-shell-session-id :shell-buffer b)))
+                        (agent-shell-buffers))))))
+
 (ert-deftest agent-shell-studio-process/failed-favorite-retries-with-fresh-handshake ()
   (agent-shell-studio-process-tests--with-worker
     (let* ((agent-shell-studio-state-restore-session-timeout 1.5)

@@ -321,10 +321,14 @@ Only transfer metadata to a replacement shell with the original name."
 
 (defun agent-shell-studio-agent--stop ()
   "Stop the current ACP worker, keeping its shell and transcript available."
-  (let ((worker (map-nested-elt (agent-shell-studio-compat--state) '(:client :process))))
+  (let* ((state (agent-shell-studio-compat--state))
+         (worker (map-nested-elt state '(:client :process))))
     (unless (and (processp worker) (process-live-p worker))
       (user-error "No running agent in %s" (buffer-name)))
-    ;; The upstream shutdown clears :client before an asynchronous exit.
+    ;; Shutdown detaches the client immediately; the transcript may die first.
+    (when-let* ((sid (agent-shell-studio-compat--session-id state)))
+      (process-put worker 'agent-shell-studio-session-claim
+                   (cons (map-nested-elt state '(:agent-config :identifier)) sid)))
     (agent-shell-studio-compat--shutdown)
     (setq agent-shell-studio-agent--stop-process worker)
     (message (if (process-live-p worker) "Stopping agent in %s" "Stopped agent in %s")

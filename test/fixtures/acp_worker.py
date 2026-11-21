@@ -2,12 +2,15 @@
 
 import json
 import os
+import signal
 import sys
 import time
 
 
 def main():
     trace, = sys.argv[1:]
+    if os.path.isfile("hold-on-stop"):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
     for line in sys.stdin:
         request = json.loads(line)
         if "id" not in request:

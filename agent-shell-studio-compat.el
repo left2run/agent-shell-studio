@@ -32,6 +32,18 @@
 
 (define-error 'agent-shell-studio--session-conflict "Session already in use" 'user-error)
 
+(defun agent-shell-studio-compat--session-id (state)
+  "Return STATE's established session ID, or its pending resume ID.
+Agent Shell keeps the requested resume ID after startup.  Prefer an
+established ID, and ignore the pending ID while a failed resume is
+falling back to listing or creating another session."
+  (or (map-nested-elt state '(:session :id))
+      (and (not (seq-some
+                 (lambda (request)
+                   (member (map-elt request :method) '("session/new" "session/list")))
+                 (map-elt state :active-requests)))
+           (map-elt state :resume-session-id))))
+
 (defun agent-shell-studio-compat--check-session-writer (config-id session-id &optional except)
   "Reject a second writer for CONFIG-ID and SESSION-ID, ignoring process EXCEPT.
 An exiting process keeps its claim even if its buffer or relocation is gone."
@@ -43,7 +55,7 @@ An exiting process keeps its claim even if its buffer or relocation is gone."
                                     (equal claim (process-get proc 'agent-shell-studio-session-claim))))
                              (process-list))))
       (signal 'agent-shell-studio--session-conflict
-              (list (format "A relocation worker for %s session %s is still running" config-id session-id))))))
+              (list (format "A worker for %s session %s is still running" config-id session-id))))))
 
 (defun agent-shell-studio-compat--pending-form-p (state)
   "Return non-nil if an elicitation in STATE is awaiting a response."
