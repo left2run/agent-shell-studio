@@ -1,0 +1,716 @@
+;;; agent-shell-studio-model.el --- Group live shells and Git checkouts -*- lexical-binding: t; -*-
+
+;; Copyright (C) 2026 Alexander Dergachev
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Commentary:
+
+;; Discover workspaces, resolve memberships and order their children.
+
+;;; Code:
+
+(require 'agent-shell-studio-core)
+(require 'agent-shell-studio-repository)
+(require 'agent-shell-studio-card)
+(require 'agent-shell-studio-agent)
+(require 'agent-shell-studio-git)
+(require 'agent-shell-studio-terminal)
+
+(defvar agent-shell-studio-state--hidden-roles)
+
+(defconst agent-shell-studio--temporary-workspace-id "virtual:temporary"
+  "Synthetic card ID for temporary agent shells.")
+
+(defconst agent-shell-studio--downloads-workspace-id "virtual:downloads"
+  "Card ID for shells rooted in `agent-shell-studio-downloads-directory'.")
+
+;;; --- Sidebar selection -------------------------------------------
+
+(defvar-local agent-shell-studio--registered-workspace-id nil
+  "Virtual workspace ID explicitly assigned to this shell buffer.")
+
+(defvar-local agent-shell-studio--selected-shell nil
+  "Selected Agent Shell buffer, or nil for a workspace without a shell.
+The workspace itself is identified by `agent-shell-studio-card--selected-id'.")
+
+(defvar-local agent-shell-studio--navigation-level 'workspaces
+  "Keyboard navigation level: `workspaces' or `shells'.")
+
+(defvar-local agent-shell-studio--navigation-id nil
+  "Workspace highlighted in the sidebar, independent of active selection.
+Browsing does not apply layouts or clear unseen completions.")
+
+(defvar-local agent-shell-studio--refresh-timer nil
+  "Timer for auto-refreshing shell statuses.")
+
+(defvar agent-shell-studio--layout-overrides (make-hash-table :test #'equal)
+  "Workspace ID -> explicitly selected layout preset name.
+An absent entry means the workspace inherits `agent-shell-studio-state-layout'.")
+
+(defvar agent-shell-studio--titles (make-hash-table :test #'equal)
+  "Workspace ID -> optional display name, independent of repository paths.
+Names are captured and restored with the corresponding workspace record.")
+
+(defvar agent-shell-studio--restore-shell-bases
+  (make-hash-table :test #'equal)
+  "Workspace ID -> base index reserved while restoring shell order.")
+;;; --- Selection model (pure) ---------------------------------------
+
+(defun agent-shell-studio--positions (entries)
+  "Flatten ENTRIES into selectable family or child positions."
+  (let (positions)
+    (dolist (entry entries)
+      (let* ((id (car entry)) (fields (cdr entry))
+             (children (agent-shell-studio--children fields)))
+        (if (and children (or (not agent-shell-studio-collapse-others)
+                                    (aref fields 6) (aref fields 7)))
+            (dolist (buffer children) (push (cons id buffer) positions))
+          (push (cons id nil) positions))))
+    (nreverse positions)))
+
+(defun agent-shell-studio--position-index (positions dir shell)
+  "Index of (DIR . SHELL) in POSITIONS, or nil."
+  (seq-position positions (cons dir shell) #'equal))
+
+(defun agent-shell-studio--step (positions dir shell delta)
+  "Return the entry in POSITIONS at offset DELTA from (DIR . SHELL).
+Stop at the first or last entry if the offset is out of range.
+If the starting pair is absent, return the first entry, or nil if empty."
+  (when positions
+    (let ((idx (agent-shell-studio--position-index positions dir shell)))
+      (if (null idx)
+          (car positions)
+        (nth (max 0 (min (1- (length positions)) (+ idx delta)))
+             positions)))))
+
+(defvar agent-shell-studio--last-shell (make-hash-table :test #'equal)
+  "DIR -> the shell buffer last selected in that project.
+Selecting a project header lands back on this shell instead of the
+first sub-tab, so switching projects returns to where you left off.
+Entries whose buffer is gone are ignored at lookup time.")
+
+(defun agent-shell-studio--remembered-shell (dir shells)
+  "DIR's last-selected shell when it is still one of SHELLS, else nil."
+  (let ((buf (gethash dir agent-shell-studio--last-shell)))
+    (and buf (memq buf shells) buf)))
+
+(defun agent-shell-studio--default-shell (entries dir)
+  "Shell buffer that selecting DIR's bare header lands on, or nil.
+The shell last selected in DIR when it still exists, else the first
+shell of DIR's entry in ENTRIES."
+  (when-let* ((entry (assoc dir entries))
+              (shells (aref (cdr entry) 5)))
+    (or (agent-shell-studio--remembered-shell
+         dir (mapcar (lambda (sf) (aref sf 0)) shells))
+        (aref (car shells) 0))))
+
+;;; --- Entries -------------------------------------------------------
+
+(defvar agent-shell-studio--project-order)
+
+(defvar agent-shell-studio--last-magit (make-hash-table :test #'equal)
+  "Family ID to the independently selected Magit buffer.")
+
+(defvar agent-shell-studio--magit-order (make-hash-table :test #'equal)
+  "Family ID to its manually ordered Magit checkout directories.")
+(defvar agent-shell-studio--checkout-order (make-hash-table :test #'equal)
+  "Checkout directory to its stable first-seen order.")
+(defvar agent-shell-studio--checkout-order-next 0)
+(defvar-local agent-shell-studio--navigation-child nil
+  "The Agent or Magit child currently browsed within the active family.")
+(defvar-local agent-shell-studio--navigation-role nil
+  "Role of the browsed child, retained when that child buffer is killed.")
+(defvar agent-shell-studio--selecting nil
+  "Non-nil while selection is updating windows, to suppress focus recursion.")
+
+(defvar agent-shell-studio-shell-workspaces-functions nil
+  "Optional providers of workspace memberships for an Agent Shell buffer.
+Each function receives BUFFER and returns a list of workspace directory IDs,
+or nil to keep the default grouping.  The first non-nil result wins.
+Providers must return cached data without I/O: refresh calls them repeatedly.
+One buffer may belong to several workspaces; it remains one session.")
+
+(defvar agent-shell-studio-shell-parent-functions nil
+  "Optional providers of parent relationships between Agent Shell buffers.
+Each function receives BUFFER and CANDIDATES, the buffers in this workspace,
+and returns a parent buffer or nil.  The first non-nil result wins.
+Only live parents in CANDIDATES are accepted.  Cycles become independent
+roots.  Providers must return cached data without I/O and leave both
+arguments unchanged.  With no provider, session grouping stays flat.")
+
+(defvar agent-shell-studio-shell-session-display-functions nil
+  "Functions returning display metadata for an Agent Shell buffer.
+Each receives BUFFER and its LABEL and returns (ID . TITLE) or nil.
+ID is a string.  TITLE is the sidebar title, or nil for an ID alone.
+The first non-nil result wins.  Providers must use cached metadata only.")
+
+(defvar agent-shell-studio--workspace-context nil
+  "Workspace whose shared child is currently being collected or rendered.")
+
+(defun agent-shell-studio--family-id (directory)
+  "Resolve DIRECTORY to its family, preserving virtual IDs and non-Git paths."
+  (if (or (null directory) (agent-shell-studio--virtual-workspace-p directory)) directory
+    (or (plist-get (agent-shell-studio-repository-context directory) :id) directory)))
+
+(defun agent-shell-studio--checkout (buffer &optional workspace-id)
+  "Return BUFFER's checkout root, or its original directory outside Git.
+WORKSPACE-ID selects a provider membership for a shared child buffer."
+  (let ((dir (agent-shell-studio--buffer-dir
+              buffer (or workspace-id agent-shell-studio--workspace-context))))
+    (or (plist-get (agent-shell-studio-repository-context dir) :checkout) dir)))
+
+(defun agent-shell-studio--magit-child-p (buffer)
+  "Whether BUFFER is a live Magit status child."
+  (and (bufferp buffer) (buffer-live-p buffer)
+       (provided-mode-derived-p (buffer-local-value 'major-mode buffer) 'magit-status-mode)))
+
+(defun agent-shell-studio--magits (fields)
+  "Return the ordered Git children of FIELDS."
+  (aref fields 8))
+
+(defun agent-shell-studio--children (fields)
+  "Return every selectable Agent and Git child of FIELDS in display order."
+  (append (mapcar (lambda (sf) (aref sf 0)) (aref fields 5))
+          (mapcar (lambda (mf) (aref mf 0)) (agent-shell-studio--magits fields))))
+
+(defun agent-shell-studio--default-magit (entries id)
+  "Return the remembered live Magit buffer for ID in ENTRIES.
+If it is no longer available, return the first live Git child, or nil."
+  (when-let* ((fields (cdr (assoc id entries))))
+    (let ((buffers (mapcar (lambda (mf) (aref mf 0)) (agent-shell-studio--magits fields))))
+      (setq buffers (seq-filter #'buffer-live-p buffers))
+      (or (and (memq (gethash id agent-shell-studio--last-magit) buffers)
+               (gethash id agent-shell-studio--last-magit))
+          (car buffers)))))
+
+(defun agent-shell-studio--regroup-live-workspaces ()
+  "Move live workspace preferences to newly discovered Git families.
+The earliest card order survives; main checkout preferences win conflicts."
+  (dolist (table (list agent-shell-studio--project-order agent-shell-studio--last-shell
+                        agent-shell-studio--last-magit agent-shell-studio--magit-order
+                        agent-shell-studio--layout-overrides
+                        agent-shell-studio--titles
+                        agent-shell-studio-state--hidden-roles))
+    (let (keys)
+      (maphash (lambda (key _) (push key keys)) table)
+      (dolist (key (sort keys #'string<))
+        (let ((family (agent-shell-studio--family-id key)))
+          (unless (equal family key)
+            (let ((old (gethash key table)) (current (gethash family table)))
+              (when (or (null current)
+                        (and (eq table agent-shell-studio--project-order) (< old current)))
+                (puthash family old table)))
+            (remhash key table))))))
+  (setq agent-shell-studio-card--selected-id (agent-shell-studio--family-id agent-shell-studio-card--selected-id)
+        agent-shell-studio--navigation-id (agent-shell-studio--family-id agent-shell-studio--navigation-id)))
+
+(defun agent-shell-studio--checkout-lessp (a b family)
+  "Order checkout A before B within FAMILY, main first then first-seen."
+  (cond ((equal a b) nil) ((equal a family) t) ((equal b family) nil)
+        (t (< (gethash a agent-shell-studio--checkout-order 0)
+              (gethash b agent-shell-studio--checkout-order 0)))))
+
+(defun agent-shell-studio--sort-magits (buffers family)
+  "Sort Git BUFFERS by FAMILY's manual order, then normal checkout order.
+Manual order is independent of Agent order and can move the main checkout."
+  (let ((order (gethash family agent-shell-studio--magit-order)))
+    (cl-stable-sort
+     buffers
+     (lambda (a b)
+       (let* ((a (agent-shell-studio--checkout a))
+              (b (agent-shell-studio--checkout b))
+              (i (seq-position order a #'equal))
+              (j (seq-position order b #'equal)))
+         (cond ((and i j) (< i j))
+               (i t)
+               (j nil)
+               (t (agent-shell-studio--checkout-lessp a b family))))))))
+
+(defun agent-shell-studio--selection-context (id &optional shell)
+  "Return the layout context for workspace ID and Agent buffer SHELL.
+If SHELL is nil, use the workspace's default shell.  The selected
+Magit buffer determines the terminal checkout independently of SHELL."
+  (let* ((shell (or shell (agent-shell-studio--default-shell agent-shell-studio-card--entries id)))
+         (dir (agent-shell-studio--selection-dir id shell)))
+    (when dir
+      (append (list :workspace-id id :directory dir :agent-buffer shell)
+              (when (assoc id agent-shell-studio-card--entries)
+                (list :role-buffers
+                      (list (cons :agent-shell shell)
+                            (cons :magit (agent-shell-studio--default-magit agent-shell-studio-card--entries id))
+                            (cons :terminal
+                                  (agent-shell-studio-terminal-for-directory
+                                   (if-let* ((git (agent-shell-studio--default-magit agent-shell-studio-card--entries id)))
+                                       (agent-shell-studio--checkout git) dir))))))))))
+
+(defun agent-shell-studio--terminal-directory (context)
+  "Return CONTEXT's selected Magit checkout, or its workspace directory."
+  (if-let* ((git (alist-get :magit (plist-get context :role-buffers)))
+            ((buffer-live-p git)))
+      (agent-shell-studio--checkout git)
+    (plist-get context :directory)))
+
+(defvar agent-shell-studio--magit-fields-cache (make-hash-table :test #'equal)
+  "Git display fields keyed by checkout directory.
+Sidebar refreshes reuse these fields until a Magit hook or an explicit
+full refresh invalidates them.")
+
+(defun agent-shell-studio--magit-fields (dir magit-buf)
+  "Return cached Git fields for DIR, reading MAGIT-BUF on a cache miss.
+The fields are (BRANCH STATUS-TEXT STATUS-FACE AHEAD-BEHIND)."
+  (or (gethash dir agent-shell-studio--magit-fields-cache)
+      (puthash dir
+               (let ((status (agent-shell-studio-git--get-status magit-buf)))
+                 (list (agent-shell-studio-git--get-branch magit-buf)
+                       (car status)
+                       (cdr status)
+                       (agent-shell-studio-git--get-ahead-behind magit-buf)))
+               agent-shell-studio--magit-fields-cache)))
+
+(defvar agent-shell-studio--status-log (make-hash-table :test #'eq :weakness 'key)
+  "Last observed status for each Agent Shell buffer.
+A transition from Working to Ready can mark an unseen completion.")
+
+(defvar agent-shell-studio--unseen-done (make-hash-table :test #'eq :weakness 'key)
+  "Agent-shell buffers that finished working while not displayed.
+Cleared when the buffer is shown again or its sub-tab is selected;
+surfaces as the leading done segment in collapsed tabs' activity
+summaries.")
+
+(defun agent-shell-studio--shell-fields (buf)
+  "Shell sub-tab vector [BUF NAME STATUS MODE MODEL PERMS LABEL DONE DURATION].
+When a provider supplies session display data, append slots for parent,
+depth and the (ID . TITLE) pair.
+DONE tracks background completions: set when the status crosses
+Working -> Ready while the buffer is not shown in any window, cleared
+once the buffer is displayed again — an unseen-update marker.
+DURATION is the current or most recently completed turn in seconds."
+  (let* ((status (agent-shell-studio-agent--get-combined-status buf))
+         (raw (substring-no-properties status))
+         (prev (gethash buf agent-shell-studio--status-log)))
+    (puthash buf raw agent-shell-studio--status-log)
+    (cond
+     ((get-buffer-window buf t)
+      (remhash buf agent-shell-studio--unseen-done))
+     ((and (equal prev "Working") (equal raw "Ready"))
+      (puthash buf t agent-shell-studio--unseen-done)))
+    (let* ((label (agent-shell-studio-agent--get-label buf))
+           (fields (vector buf
+                           (buffer-name buf)
+                           status
+                           (agent-shell-studio-agent--get-session-mode buf)
+                           (agent-shell-studio-agent--get-model-id buf)
+                           (agent-shell-studio-agent--count-pending-permissions buf)
+                           label
+                           (and (gethash buf agent-shell-studio--unseen-done) t)
+                           (agent-shell-studio-agent--get-turn-duration buf status)))
+           (display (run-hook-with-args-until-success
+                     'agent-shell-studio-shell-session-display-functions buf label)))
+      (vconcat fields (vector nil 0 display)))))
+
+(defvar-local agent-shell-studio--restored-memberships nil
+  "Memberships from the last slot, used only when no provider supplies them.")
+
+(defun agent-shell-studio--buffer-dir (buf &optional workspace-id)
+  "Return BUF's directory, or its membership directory for WORKSPACE-ID."
+  (let ((actual (abbreviate-file-name (buffer-local-value 'default-directory buf))))
+    (if (and workspace-id (not (agent-shell-studio--virtual-workspace-p workspace-id))
+             (if-let* ((provided (run-hook-with-args-until-success
+                                  'agent-shell-studio-shell-workspaces-functions buf)))
+                 (member workspace-id (mapcar #'agent-shell-studio--family-id provided))
+               (and (member workspace-id
+                            (buffer-local-value 'agent-shell-studio--restored-memberships buf))
+                    (not (equal workspace-id (agent-shell-studio--family-id actual))))))
+        workspace-id
+      actual)))
+
+(defun agent-shell-studio--register-shell-workspace (buf workspace-id)
+  "Register shell BUF under virtual WORKSPACE-ID and return BUF."
+  (when (buffer-live-p buf)
+    (with-current-buffer buf
+      (setq-local agent-shell-studio--registered-workspace-id workspace-id)))
+  buf)
+
+(defun agent-shell-studio--register-temporary-shell (buf)
+  "Register Agent Shell BUF as temporary and return BUF.
+Suitable as `:filter-return' advice for the public
+`agent-shell-new-temp-shell' constructor."
+  (agent-shell-studio--register-shell-workspace
+   buf agent-shell-studio--temporary-workspace-id))
+
+(defun agent-shell-studio--install-temporary-shell-registration ()
+  "Install public-constructor registration exactly once."
+  (unless (advice-member-p #'agent-shell-studio--register-temporary-shell
+                           'agent-shell-new-temp-shell)
+    (advice-add 'agent-shell-new-temp-shell :filter-return
+                #'agent-shell-studio--register-temporary-shell)))
+
+(defun agent-shell-studio--agent-shell-temporary-marker-p (buf)
+  "Return non-nil if BUF has a private Agent Shell temporary marker.
+This lets Studio recognise shells created before it was enabled."
+  (agent-shell-studio-compat--temporary-p buf))
+
+(defun agent-shell-studio--temporary-shell-p (buf)
+  "Return non-nil when BUF belongs to the temporary virtual workspace.
+Adopt BUF if Agent Shell marks it as temporary but Studio has not
+registered it, for example after a restart."
+  (and (buffer-live-p buf)
+       (or (equal
+            (buffer-local-value
+             'agent-shell-studio--registered-workspace-id buf)
+            agent-shell-studio--temporary-workspace-id)
+           (when (agent-shell-studio--agent-shell-temporary-marker-p buf)
+             (agent-shell-studio--register-temporary-shell buf)
+             t))))
+
+(defun agent-shell-studio--downloads-directory-p (dir)
+  "Return non-nil when DIR denotes the configured Downloads directory."
+  (and dir
+       (string-equal
+        (file-name-as-directory (expand-file-name dir))
+        (file-name-as-directory (expand-file-name agent-shell-studio-downloads-directory)))))
+
+(defun agent-shell-studio--workspace-id-for-dir (dir)
+  "Return the workspace card ID for filesystem directory DIR."
+  (if (agent-shell-studio--downloads-directory-p dir)
+      agent-shell-studio--downloads-workspace-id
+    (agent-shell-studio--family-id dir)))
+
+(defun agent-shell-studio-shell-workspace-ids (buf)
+  "Return every workspace ID containing shell BUF, in provider order.
+Without a provider, preserve its normal filesystem or virtual membership."
+  (let ((provided (run-hook-with-args-until-success
+                   'agent-shell-studio-shell-workspaces-functions buf)))
+    (if provided
+        (progn
+          (unless (and (proper-list-p provided)
+                       (seq-every-p (lambda (id) (and (stringp id)
+                                                     (not (string-empty-p id))))
+                                    provided))
+            (error "Workspace provider must return a list of directory IDs"))
+          (delete-dups (mapcar #'agent-shell-studio--family-id provided)))
+      (cond ((agent-shell-studio--temporary-shell-p buf)
+             (list agent-shell-studio--temporary-workspace-id))
+            ((buffer-local-value 'agent-shell-studio--restored-memberships buf))
+            (t (list (agent-shell-studio--workspace-id-for-dir
+                      (agent-shell-studio--buffer-dir buf))))))))
+
+(defun agent-shell-studio--workspace-id-for-shell (buf)
+  "Return BUF's active eligible workspace ID, or its first membership."
+  (let* ((ids (agent-shell-studio-shell-workspace-ids buf))
+         (manager (agent-shell-studio--buffer))
+         (active (and manager (buffer-local-value 'agent-shell-studio-card--selected-id manager))))
+    (if (member active ids) active (car ids))))
+
+(defun agent-shell-studio--virtual-workspace-p (id)
+  "Return non-nil when ID identifies a virtual workspace."
+  (member id (list agent-shell-studio--temporary-workspace-id
+                   agent-shell-studio--downloads-workspace-id)))
+
+(defun agent-shell-studio--default-workspace-label (id)
+  "Return the original path or virtual label for workspace ID."
+  (cond
+   ((equal id agent-shell-studio--temporary-workspace-id) "Temporary")
+   ((equal id agent-shell-studio--downloads-workspace-id) "Downloads")
+   (t id)))
+
+(defun agent-shell-studio--workspace-label (id)
+  "Return ID's custom workspace name, or its original path label."
+  (or (gethash id agent-shell-studio--titles)
+      (agent-shell-studio--default-workspace-label id)))
+
+(defun agent-shell-studio--checkout-label (directory &optional width)
+  "Label DIRECTORY consistently in Agent and Git child tabs.
+Use the checkout name when its parent matches the main repository's
+parent; otherwise keep its full abbreviated path.  Unknown repositories
+retain their directory label.  Optional positive WIDTH clips the start
+of a long label so the checkout name remains visible."
+  (let* ((context (unless (agent-shell-studio--virtual-workspace-p directory)
+                    (agent-shell-studio-repository-context directory)))
+         (checkout (plist-get context :checkout))
+         (main (plist-get context :main))
+         (label (if (and checkout main
+                         (equal (file-name-directory (directory-file-name checkout))
+                                (file-name-directory (directory-file-name main))))
+                    (file-name-nondirectory (directory-file-name checkout))
+                  (agent-shell-studio--default-workspace-label (or checkout directory)))))
+    (if (and width (> (string-width label) width))
+        (concat "…" (truncate-string-to-width label (string-width label)
+                                               (- (string-width label) (1- width))))
+      label)))
+
+(defvar agent-shell-studio-state-layout)
+(defvar agent-shell-studio-state-layout-presets)
+(defvar agent-shell-studio-state-side-panels)
+
+(defun agent-shell-studio--canonical-dir (dir)
+  "Return DIR expanded, abbreviated, directory-terminated, or nil."
+  (when dir
+    (file-name-as-directory
+     (abbreviate-file-name (expand-file-name dir)))))
+
+(defun agent-shell-studio--workspace-id-for-context (workspace-id dir agent-buf)
+  "Return the exact workspace ID for a layout application context.
+WORKSPACE-ID wins when supplied.  Otherwise a live AGENT-BUF retains
+its virtual grouping, while DIR deliberately remains a raw filesystem
+ID so a Downloads Magit tab cannot be confused with its virtual shell
+tab."
+  (or workspace-id
+      (and (buffer-live-p agent-buf)
+           (agent-shell-studio--workspace-id-for-shell agent-buf))
+      (agent-shell-studio--family-id (agent-shell-studio--canonical-dir dir))))
+
+(defun agent-shell-studio--layout-preset (name)
+  "Return the named layout preset NAME, or nil when it is unavailable."
+  (and name
+       (boundp 'agent-shell-studio-state-layout-presets)
+       (assoc name agent-shell-studio-state-layout-presets)))
+
+(defun agent-shell-studio-layout-resolver (workspace-id dir agent-buf)
+  "Return the explicit layout spec for the supplied workspace context.
+Nil means inherit the global `agent-shell-studio-state-layout'.  Exact
+WORKSPACE-ID identity is preserved when available; otherwise DIR and
+AGENT-BUF provide the role-aware fallback described by
+`agent-shell-studio--workspace-id-for-context'."
+  (when-let* ((id (agent-shell-studio--workspace-id-for-context
+                   workspace-id dir agent-buf))
+              (name (gethash id agent-shell-studio--layout-overrides))
+              (preset (agent-shell-studio--layout-preset name)))
+    (cdr preset)))
+
+(defun agent-shell-studio--effective-layout (workspace-id dir agent-buf)
+  "Return the effective layout for WORKSPACE-ID, DIR and AGENT-BUF."
+  (or (agent-shell-studio-layout-resolver workspace-id dir agent-buf)
+      (and (boundp 'agent-shell-studio-state-layout) agent-shell-studio-state-layout)))
+
+(defun agent-shell-studio--selection-dir (id shell)
+  "Return the layout directory for workspace ID and its selected SHELL.
+Prefer the main checkout for Git workspaces.  A virtual workspace
+without a live shell has no directory."
+  (cond
+   ((and id (not (agent-shell-studio--virtual-workspace-p id))
+         (agent-shell-studio-repository-context id))
+    (agent-shell-studio--family-id id))
+   ((and shell (buffer-live-p shell)) (agent-shell-studio--buffer-dir shell id))
+   ((agent-shell-studio--virtual-workspace-p id) nil)
+   (t id)))
+
+(defvar agent-shell-studio--shell-order (make-hash-table :test #'eq :weakness 'key)
+  "BUF -> display rank.  New or restored shells receive positive ranks.
+Each sent prompt assigns a new negative rank to put its shell first.")
+
+(defvar agent-shell-studio--shell-order-next 0
+  "Counter for assigning display ranks in `agent-shell-studio--shell-order'.")
+
+(defvar agent-shell-studio--restored-shell-ranks (make-hash-table :test #'equal)
+  "Workspace IDs mapped to that workspace's saved buffer ranks.")
+
+(defun agent-shell-studio--shell-rank (buffer order)
+  "Return BUFFER's rank in ORDER for the current workspace."
+  (let ((global (gethash buffer order 0)))
+    (if (and (eq order agent-shell-studio--shell-order) (>= global 0))
+        (if-let* ((ranks (gethash agent-shell-studio--workspace-context
+                                  agent-shell-studio--restored-shell-ranks)))
+            (gethash buffer ranks global)
+          global)
+      global)))
+
+(defun agent-shell-studio--record-prompt ()
+  "Promote the shell that just sent a prompt on the next sidebar refresh."
+  (puthash (current-buffer) (- (cl-incf agent-shell-studio--shell-order-next))
+           agent-shell-studio--shell-order))
+
+(defun agent-shell-studio--shell-killed-p (fields)
+  "Return non-nil if the shell described by FIELDS is killed."
+  (string= (substring-no-properties (aref fields 2)) "Killed"))
+
+(defun agent-shell-studio--shell-fields-less-p (a b order)
+  "Compare shell fields A and B by ORDER, putting killed shells last."
+  (let ((killed-a (agent-shell-studio--shell-killed-p a))
+        (killed-b (agent-shell-studio--shell-killed-p b)))
+    (if (eq killed-a killed-b)
+        (< (agent-shell-studio--shell-rank (aref a 0) order)
+           (agent-shell-studio--shell-rank (aref b 0) order))
+      killed-b)))
+
+(defun agent-shell-studio--sort-shell-fields (shell-fields)
+  "Sort SHELL-FIELDS by latest sent prompt, then saved or first-seen order.
+Keep killed shells at the bottom."
+  (dolist (sf shell-fields)
+    (unless (gethash (aref sf 0) agent-shell-studio--shell-order)
+      (puthash (aref sf 0)
+               (setq agent-shell-studio--shell-order-next
+                     (1+ agent-shell-studio--shell-order-next))
+               agent-shell-studio--shell-order)))
+  (sort shell-fields
+        (lambda (a b)
+          (agent-shell-studio--shell-fields-less-p a b agent-shell-studio--shell-order))))
+
+(defun agent-shell-studio-order-shells (buffers)
+  "Drop temporary shells, then sort BUFFERS by panel sub-tab order."
+  (sort (seq-remove #'agent-shell-studio--temporary-shell-p buffers)
+        (lambda (a b)
+          (< (gethash a agent-shell-studio--shell-order
+                      most-positive-fixnum)
+             (gethash b agent-shell-studio--shell-order
+                      most-positive-fixnum)))))
+
+(defun agent-shell-studio--shell-parent (fields)
+  "Return the parent buffer appended to shell FIELDS, or nil."
+  (aref fields 9))
+
+(defun agent-shell-studio--shell-depth (fields)
+  "Return the nesting depth of shell FIELDS."
+  (aref fields 10))
+
+(defun agent-shell-studio--nest-shell-fields (shell-fields)
+  "Group sorted SHELL-FIELDS beneath their provider-supplied parents.
+Keep existing fields; populate the PARENT and DEPTH slots when an edge
+exists.  Sort branches by their latest sent prompt, using input order for
+ties.  Missing, dead and
+self parents are ignored; every member of a cycle becomes a root.
+The input list and vectors are not modified."
+  (if (null agent-shell-studio-shell-parent-functions) shell-fields
+    (let ((buffers (mapcar (lambda (sf) (aref sf 0)) shell-fields))
+          (parents (make-hash-table :test #'eq))
+          (done (make-hash-table :test #'eq))
+          (children (make-hash-table :test #'eq)))
+      (dolist (buffer buffers)
+        (when (buffer-live-p buffer)
+          (let ((parent (run-hook-with-args-until-success
+                         'agent-shell-studio-shell-parent-functions buffer buffers)))
+            (when (and (buffer-live-p parent) (memq parent buffers)
+                       (not (eq parent buffer)))
+              (puthash buffer parent parents)))))
+      ;; Walk each parent chain once.  Detach the cycle itself, keeping
+      ;; any ordinary descendants attached to their now-independent roots.
+      (dolist (buffer buffers)
+        (unless (gethash buffer done)
+          (let ((cursor buffer) path (seen (make-hash-table :test #'eq)))
+            (while (and cursor (not (gethash cursor done))
+                        (not (gethash cursor seen)))
+              (puthash cursor t seen)
+              (push cursor path)
+              (setq cursor (gethash cursor parents)))
+            (when (gethash cursor seen)
+              (dolist (member (memq cursor (reverse path)))
+                (remhash member parents)))
+            (dolist (member path) (puthash member t done)))))
+      (if (zerop (hash-table-count parents)) shell-fields
+        (let ((branch-order (make-hash-table :test #'eq)))
+          (dolist (sf shell-fields)
+            (let* ((buffer (aref sf 0))
+                   (parent (gethash buffer parents))
+                   (rank (gethash buffer agent-shell-studio--shell-order 0)))
+              (push sf (gethash parent children))
+              (unless (agent-shell-studio--shell-killed-p sf)
+                (while (and buffer (< rank (gethash buffer branch-order 0)))
+                  (puthash buffer rank branch-order)
+                  (setq buffer (gethash buffer parents))))))
+          (cl-labels ((ordered (parent)
+                        (cl-stable-sort (nreverse (gethash parent children))
+                                        (lambda (a b)
+                                          (agent-shell-studio--shell-fields-less-p a b branch-order)))))
+            (let ((pending (mapcar (lambda (sf) (cons sf 0)) (ordered nil)))
+                  result)
+              (while pending
+                (let* ((node (pop pending)) (sf (car node)) (depth (cdr node))
+                       (buffer (aref sf 0))
+                       (fields (copy-sequence sf)))
+                  (aset fields 9 (gethash buffer parents))
+                  (aset fields 10 depth)
+                  (push fields result)
+                  (dolist (child (reverse (ordered buffer)))
+                    (push (cons child (1+ depth)) pending))))
+              (nreverse result))))))))
+
+(defvar agent-shell-studio--project-order (make-hash-table :test #'equal)
+  "WORKSPACE-ID -> first-seen index, the manual top-level tab order.
+Seeded alphabetically when a project first appears, then changed
+only by the move/promote commands — the panel never reorders
+projects on its own.  Persisted by the ordered workspace records in
+agent-shell-studio-state slots and reseeded before component restoration.")
+
+(defvar agent-shell-studio--project-order-next 0
+  "Next first-seen index for `agent-shell-studio--project-order'.")
+
+(defun agent-shell-studio-project-lessp (a b)
+  "Order exact workspace IDs A before B per the manual arrangement.
+Unknown IDs sort last, alphabetically.  Deliberately do not normalise
+filesystem paths here: raw Downloads Magit and virtual Downloads shells
+are separate top-level tabs."
+  (let ((ia (gethash a agent-shell-studio--project-order
+                     most-positive-fixnum))
+        (ib (gethash b agent-shell-studio--project-order
+                     most-positive-fixnum)))
+    (if (= ia ib) (string< a b) (< ia ib))))
+
+(defun agent-shell-studio--entries ()
+  "Collect ordered workspace headers with their Agent and Git children.
+Each Git child is [BUFFER BRANCH STATUS FACE AHEAD-BEHIND CHECKOUT]."
+  (agent-shell-studio--regroup-live-workspaces)
+  (let ((table (make-hash-table :test #'equal)))
+    (cl-labels ((add (id buffer role)
+                  (let* ((cell (or (gethash id table) (list nil nil)))
+                         (checkout (agent-shell-studio--checkout buffer id)))
+                    (unless (gethash checkout agent-shell-studio--checkout-order)
+                      (puthash checkout (cl-incf agent-shell-studio--checkout-order-next)
+                               agent-shell-studio--checkout-order))
+                    (if (eq role :magit) (setcar cell (append (car cell) (list buffer)))
+                      (setcar (cdr cell) (append (cadr cell) (list buffer))))
+                    (puthash id cell table))))
+      ;; Reverse the MRU buffer list only for first discovery; stored ranks
+      ;; keep subsequent focus changes from affecting checkout order.
+      (dolist (buf (reverse (buffer-list)))
+        (when (agent-shell-studio--magit-child-p buf)
+          (add (agent-shell-studio--family-id (agent-shell-studio--buffer-dir buf)) buf :magit)))
+      (let ((shells (agent-shell-buffers)))
+        (dolist (buf (seq-filter #'buffer-live-p (if (listp shells) shells (list shells))))
+          (dolist (id (agent-shell-studio-shell-workspace-ids buf))
+            (add id buf :agent-shell)))))
+    (let (ids)
+      (maphash (lambda (id _) (push id ids)) table)
+      (dolist (id (sort (copy-sequence ids) #'string<))
+        (unless (gethash id agent-shell-studio--project-order)
+          (puthash id (cl-incf agent-shell-studio--project-order-next) agent-shell-studio--project-order)))
+      (mapcar
+       (lambda (id)
+         (let* ((agent-shell-studio--workspace-context id)
+                (cell (gethash id table))
+                (magits (agent-shell-studio--sort-magits (car cell) id))
+                (shells (agent-shell-studio--nest-shell-fields
+                         (agent-shell-studio--sort-shell-fields
+                          (cl-stable-sort
+                           (mapcar #'agent-shell-studio--shell-fields (cadr cell))
+                           (lambda (a b) (agent-shell-studio--checkout-lessp
+                                          (agent-shell-studio--checkout (aref a 0))
+                                          (agent-shell-studio--checkout (aref b 0)) id))))))
+                (shell-bufs (mapcar (lambda (sf) (aref sf 0)) shells))
+                (active (equal id agent-shell-studio-card--selected-id))
+                (selected-magit (or (and (memq (gethash id agent-shell-studio--last-magit) magits)
+                                         (gethash id agent-shell-studio--last-magit)) (car magits)))
+                (selected-shell (or (and active (memq agent-shell-studio--selected-shell shell-bufs)
+                                         agent-shell-studio--selected-shell)
+                                    (agent-shell-studio--remembered-shell id shell-bufs) (car shell-bufs)))
+                (git-fields (mapcar (lambda (buffer)
+                                      (vconcat (list buffer)
+                                               (agent-shell-studio--magit-fields (agent-shell-studio--checkout buffer) buffer)
+                                               (list (agent-shell-studio--checkout buffer)))) magits))
+                (selected-fields (seq-find (lambda (mf) (eq (aref mf 0) selected-magit)) git-fields))
+                (checkouts (delete-dups
+                            (mapcar #'agent-shell-studio--checkout (append magits shell-bufs)))))
+           (setq checkouts (sort checkouts (lambda (a b) (agent-shell-studio--checkout-lessp a b id))))
+           (when active (setq agent-shell-studio--selected-shell selected-shell))
+           (when selected-shell (puthash id selected-shell agent-shell-studio--last-shell))
+           (when selected-magit (puthash id selected-magit agent-shell-studio--last-magit))
+           (cons id (vector selected-magit
+                            (and selected-fields (aref selected-fields 1))
+                            (and selected-fields (aref selected-fields 2))
+                            (and selected-fields (aref selected-fields 3))
+                            (and selected-fields (aref selected-fields 4))
+                            shells (and active selected-shell) active git-fields
+                            selected-magit checkouts))))
+       (sort ids #'agent-shell-studio-project-lessp)))))
+
+(provide 'agent-shell-studio-model)
+;;; agent-shell-studio-model.el ends here

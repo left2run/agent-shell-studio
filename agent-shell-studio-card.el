@@ -1,0 +1,902 @@
+;;; agent-shell-studio-card.el --- Render and navigate sidebar cards -*- lexical-binding: t; -*-
+
+;; Copyright (C) 2026 Alexander Dergachev
+;; Copyright (C) 2026 Nicolas P. Rougier (truncation display table)
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Keywords: tools
+
+;;; Commentary:
+
+;; Draw and navigate the workspaces in the Agent Shell Studio sidebar.
+;; The truncation display-table technique is adapted from rougier/sidetabs.el.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'seq)
+
+(cl-defstruct agent-shell-studio-card-spec
+  "Rendering and navigation settings for one card buffer.
+
+Slots:
+  BUFFER-NAME       Buffer name string.
+  SIDE              `left' or `right' — which edge of the frame the
+                    panel docks on; drives the continuous-border side.
+  DEFAULT-WIDTH     Integer (chars) used when no window is showing the
+                    buffer.
+  ENTRIES-FN        Zero-arg function returning a list of entries.
+                    Each entry is `(ID . FIELD-VECTOR)' — ID is opaque
+                    (typically the buffer object).
+  CARD-ROWS-FN      `(ID FIELDS INNER-WIDTH)' -> list of row plists,
+                    each `(:left LSTR :right RSTR &optional
+                    :left-visual-len N :right-visual-len N
+                    :full-bleed BOOL)'.
+  EMPTY-MESSAGE     Shown when ENTRIES-FN returns an empty list.
+  HELP-KEYS         Alist `((KEY-STRING . DESCRIPTION) ...)'.
+  ON-SELECT-CHANGED Function called with the newly selected ID.
+  ON-GOTO           Function called with the ID to focus.
+  DIVIDER-FN        Optional replacement for
+                    `agent-shell-studio-card--render-card-divider'.  Called with
+                    `(KIND UPPER-ACTIVE LOWER-ACTIVE MANAGER-SIDE WIDTH)'
+                    and must insert the divider line itself.  Nil uses
+                    the default divider rendering."
+  buffer-name
+  side
+  default-width
+  entries-fn
+  card-rows-fn
+  empty-message
+  help-keys
+  on-select-changed
+  on-goto
+  divider-fn)
+
+;;; --- Buffer-local state -------------------------------------------
+
+(defvar-local agent-shell-studio-card--spec nil
+  "The `agent-shell-studio-card-spec' active in this buffer.")
+
+(defvar-local agent-shell-studio-card--entries nil
+  "Cached list of `(ID . FIELD-VECTOR)' from the last refresh.")
+
+(defvar-local agent-shell-studio-card--selected-id nil
+  "Id of the currently-selected card.")
+
+(defvar-local agent-shell-studio-card--show-help nil
+  "When non-nil, render the help bubble at the bottom.")
+
+(defvar-local agent-shell-studio-card--viewport-offset 0
+  "Zero-based index of the top visible row in the virtual card list.")
+
+(defvar-local agent-shell-studio-card--cards-cache nil
+  "Cached cards-section render: `(CONTENT-KEY . PLIST)'.
+PLIST is `(:lines LINES :card-positions ALIST)'.  CONTENT-KEY is
+recomputed on each render; cache hit means scrolling can re-slice
+without re-rendering all cards.")
+
+(defvar-local agent-shell-studio-card--last-rendered-key nil
+  "Top-level render key from the last buffer mutation.
+Equal means nothing visual changed and we skip even the slicing.")
+
+(defvar-local agent-shell-studio-card-display-selected-id-function nil
+  "Optional zero-argument function returning the card to highlight.
+When nil, highlight the committed selection in
+`agent-shell-studio-card--selected-id' instead.")
+
+;;; --- Mode ---------------------------------------------------------
+
+(defvar agent-shell-studio-card-mode-map
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map special-mode-map)
+    (define-key map (kbd "RET")    #'agent-shell-studio-card-goto)
+    (define-key map (kbd "g")      #'agent-shell-studio-card-refresh)
+    (define-key map (kbd "q")      #'quit-window)
+    (define-key map (kbd "n")      #'agent-shell-studio-card-next-entry)
+    (define-key map (kbd "p")      #'agent-shell-studio-card-prev-entry)
+    (define-key map (kbd "<down>") #'agent-shell-studio-card-next-entry)
+    (define-key map (kbd "<up>")   #'agent-shell-studio-card-prev-entry)
+    (define-key map (kbd "?")      #'agent-shell-studio-card-toggle-help)
+    (define-key map [mouse-1]      #'agent-shell-studio-card-mouse-goto)
+    ;; Custom scrolling — bypasses native Emacs scroll, drives our
+    ;; viewport offset and re-renders.  Cover single / double / triple
+    ;; wheel-click events so trackpad / momentum scrolling all dispatch
+    ;; through us, plus a [remap] of `mwheel-scroll' / `pixel-scroll-
+    ;; precision' so any binding that resolves to those gets redirected.
+    (define-key map [wheel-up]            #'agent-shell-studio-card-scroll-down)
+    (define-key map [wheel-down]          #'agent-shell-studio-card-scroll-up)
+    (define-key map [double-wheel-up]     #'agent-shell-studio-card-scroll-down)
+    (define-key map [double-wheel-down]   #'agent-shell-studio-card-scroll-up)
+    (define-key map [triple-wheel-up]     #'agent-shell-studio-card-scroll-down)
+    (define-key map [triple-wheel-down]   #'agent-shell-studio-card-scroll-up)
+    (define-key map [mouse-4]             #'agent-shell-studio-card-scroll-down)
+    (define-key map [mouse-5]             #'agent-shell-studio-card-scroll-up)
+    (define-key map [remap mwheel-scroll]            #'ignore)
+    (define-key map [remap pixel-scroll-precision]   #'ignore)
+    (define-key map [remap scroll-up-command]        #'agent-shell-studio-card-page-down)
+    (define-key map [remap scroll-down-command]      #'agent-shell-studio-card-page-up)
+    (define-key map (kbd "<next>")  #'agent-shell-studio-card-page-down)
+    (define-key map (kbd "<prior>") #'agent-shell-studio-card-page-up)
+    (define-key map (kbd "M-<")     #'agent-shell-studio-card-beginning-of-buffer)
+    (define-key map (kbd "M->")     #'agent-shell-studio-card-end-of-buffer)
+    map)
+  "Base keymap for navigating and scrolling sidebar cards.")
+
+(defvar agent-shell-studio-card-modeline-prefix nil
+  "Optional element at the start of the sidebar's `mode-line-format'.
+For example, use an image spacer to set the height of the mode line.")
+
+;; `mode-line-format' silently replaces a symbol whose value is a
+;; non-string list (like `(:eval ...)') with `?' unless the symbol is
+;; marked risky.  Mark it explicitly so consumers can set the value to
+;; arbitrary mode-line constructs without surprises.
+(put 'agent-shell-studio-card-modeline-prefix 'risky-local-variable t)
+
+(defvar agent-shell-studio-card-extra-help-keys nil
+  "Additional sidebar help rows.
+Each entry is a `(KEY-STRING . LABEL-STRING)' cell, e.g.
+\(\"S\" . \"Save state slot\").")
+
+(defvar agent-shell-studio-card--size-change-buffers nil
+  "Card buffers registered for redraw when their windows change size.")
+
+(defun agent-shell-studio-card--on-size-change (_frame)
+  "Redraw visible card buffers at their new size using cached entries."
+  (dolist (buf agent-shell-studio-card--size-change-buffers)
+    (when (and (buffer-live-p buf)
+               (get-buffer-window buf))
+      (with-current-buffer buf
+        (agent-shell-studio-card--render)))))
+
+
+(define-derived-mode agent-shell-studio-card-mode special-mode "CardManager"
+  "Base major mode for a scrollable list of sidebar cards.
+The derived mode sets `agent-shell-studio-card--spec' in the card buffer."
+  (setq header-line-format nil)
+  (setq truncate-lines t)
+  (setq buffer-read-only t)
+  ;; Replace the default `$' truncation glyph with a box-drawing corner
+  ;; so overlong rows blend into the card border instead of showing a
+  ;; bare dollar sign.  (Borrowed from rougier/sidetabs.el.)
+  (let ((dt (make-display-table)))
+    (set-display-table-slot dt 'truncation (make-glyph-code ?│))
+    (setq buffer-display-table dt))
+  (cl-pushnew (current-buffer) agent-shell-studio-card--size-change-buffers)
+
+  ;; Auto-hide the help bubble on any command other than the toggle.
+  (add-hook 'post-command-hook
+            (lambda ()
+              (when (and agent-shell-studio-card--show-help
+                         (not (eq this-command 'agent-shell-studio-card-toggle-help)))
+                (setq agent-shell-studio-card--show-help nil)))
+            nil t)
+
+  ;; Auto-hide help when focus leaves this buffer.
+  (let ((manager-buffer (current-buffer)))
+    (add-hook 'window-selection-change-functions
+              (lambda (_window)
+                (when (and (buffer-live-p manager-buffer)
+                           (not (eq (window-buffer (selected-window))
+                                    manager-buffer)))
+                  (with-current-buffer manager-buffer
+                    (when agent-shell-studio-card--show-help
+                      (setq agent-shell-studio-card--show-help nil)))))
+              nil t))
+
+  ;; Forget this buffer when it's killed (so the size-change hook stops
+  ;; touching it).
+  (add-hook 'kill-buffer-hook
+            (lambda ()
+              (setq agent-shell-studio-card--size-change-buffers
+                    (delq (current-buffer)
+                          agent-shell-studio-card--size-change-buffers)))
+            nil t))
+
+;;; --- Rendering primitives ----------------------------------------
+
+(defconst agent-shell-studio-card-status-pill-width
+  (+ 2 (apply #'max (mapcar #'string-width
+                           '("Clean" "Modified" "Rebasing" "Merging"
+                             "Cherry-pick" "Starting..." "No Session"
+                             "Ready" "Working" "Waiting" "Killed"
+                             "Unknown" "✓ Done" "Review (1)"))))
+  "Shared status pill width, including one space of padding on each side.
+Starting... is the longest fixed label.  Review counts may grow beyond
+this minimum so permission information is never clipped.")
+
+(defun agent-shell-studio-card--text-ink-bounds (text measured-width)
+  "Return default-font TEXT's visible pixel bounds, or nil.
+Only use glyph metrics when their advances match MEASURED-WIDTH;
+otherwise font fallback or shaping may make these bounds unreliable."
+  (let* ((font (face-attribute 'default :font))
+         (glyphs (and (fontp font 'font-object)
+                      (font-get-glyphs font 0 (length text) text))))
+    (when (and glyphs (> (length glyphs) 0)
+               (seq-every-p #'vectorp glyphs))
+      (let ((advance 0) left right)
+        (mapc (lambda (glyph)
+                (let ((start (+ advance (aref glyph 5)))
+                      (end (+ advance (aref glyph 6))))
+                  (setq left (if left (min left start) start)
+                        right (if right (max right end) end)
+                        advance (+ advance (aref glyph 4)))))
+              glyphs)
+        (when (= advance measured-width)
+          (cons left right))))))
+
+(defun agent-shell-studio-card--status-pill (label face)
+  "Centre LABEL in a shared-width status pill with FACE.
+Keep at least one padding space per side for unusually long labels.
+In GUI frames, centre the visible glyph bounds rather than just their
+advances.  Keep the underlying string length unchanged for the card
+renderer's column accounting."
+  (let* ((padding (max 2 (- agent-shell-studio-card-status-pill-width
+                            (string-width label))))
+         (left (/ padding 2))
+         (left-pad (propertize (make-string left ?\s) 'face face))
+         (right-pad (propertize (make-string (- padding left) ?\s) 'face face))
+         (content (propertize label 'face face)))
+    (when (and (display-graphic-p) (fboundp 'string-pixel-width))
+      (let* ((width (+ padding (string-width label)))
+             (text-pixels (string-pixel-width content))
+             (pixels (max 0 (- (* width (frame-char-width)) text-pixels)))
+             (bounds (agent-shell-studio-card--text-ink-bounds content text-pixels))
+             (correction (if bounds (- text-pixels (car bounds) (cdr bounds)) 0))
+             (left-pixels (max 0 (min pixels
+                                      (round (/ (+ pixels correction) 2.0))))))
+        (put-text-property 0 (length left-pad) 'display
+                           `(space :width (,left-pixels)) left-pad)
+        (put-text-property 0 (length right-pad) 'display
+                           `(space :width (,(- pixels left-pixels))) right-pad)))
+    (concat left-pad content right-pad)))
+
+(defun agent-shell-studio-card--render-card-line (left-edge right-edge inner-width
+                                       left-str right-str
+                                       &optional left-visual-len
+                                                 right-visual-len)
+  "Insert LEFT-STR and RIGHT-STR between LEFT-EDGE and RIGHT-EDGE.
+Truncate LEFT-STR if needed to fit INNER-WIDTH columns.
+LEFT-VISUAL-LEN and RIGHT-VISUAL-LEN override the respective character
+counts for strings whose glyphs occupy a different number of columns."
+  (let* ((left-plain-len (or left-visual-len
+                             (length (substring-no-properties left-str))))
+         (right-plain-len (or right-visual-len
+                              (length (substring-no-properties right-str))))
+         (total (+ left-plain-len right-plain-len 1)))
+    ;; When content overflows, truncate left-str to make room.
+    ;; `truncate-string-to-width' counts character widths and can't see
+    ;; display properties (image icons render wider than their single
+    ;; character) — compensate by the hidden difference between the
+    ;; declared visual length and the string width.
+    (when (> total inner-width)
+      (let* ((max-left (max 0 (- inner-width right-plain-len 2)))
+             (hidden (max 0 (- left-plain-len
+                               (string-width
+                                (substring-no-properties left-str))))))
+        (setq left-str (concat (truncate-string-to-width
+                                left-str (max 0 (- max-left hidden)))
+                               "…"))
+        (setq left-plain-len (1+ max-left))))
+    (let ((gap (max 1 (- inner-width left-plain-len right-plain-len))))
+      (insert left-edge
+              left-str
+              (make-string gap ?\s)
+              right-str
+              right-edge "\n"))))
+
+(defun agent-shell-studio-card--render-card-divider
+    (kind upper-active lower-active manager-side width)
+  "Insert a horizontal divider WIDTH columns wide.
+KIND: `top', `between', or `bottom'.  UPPER-ACTIVE / LOWER-ACTIVE:
+whether the adjacent card is selected.  MANAGER-SIDE: `left' or `right'."
+  (let* ((left-is-same (eq manager-side 'left))
+         (adjacent-active (or upper-active lower-active))
+         (card-face (if adjacent-active 'success
+                      `(:foreground "#4a4a4a")))
+         (cont-face 'success)
+         (same-end
+          (pcase kind
+            ('top    (if left-is-same "┌" "┐"))
+            ('between
+             (cond ((and lower-active (not upper-active))
+                    (if left-is-same "┌" "┐"))
+                   ((and upper-active (not lower-active))
+                    (if left-is-same "└" "┘"))
+                   (t (if left-is-same "├" "┤"))))
+            ('bottom (if left-is-same "└" "┘"))))
+         (opposite-end
+          (pcase kind
+            ('top
+             (cond (lower-active nil)
+                   (t "╷")))
+            ('between
+             (cond ((and upper-active (not lower-active))
+                    (if left-is-same "┐" "┌"))
+                   ((and lower-active (not upper-active))
+                    (if left-is-same "┘" "└"))
+                   (t "│")))
+            ('bottom
+             (cond (upper-active (if left-is-same "┐" "┌"))
+                   (t "│")))))
+         (mid-len (cond
+                   ((and same-end opposite-end) (- width 2))
+                   (same-end                     (- width 1))
+                   (t                            width)))
+         (mid (make-string (max 0 mid-len) ?─))
+         (card-text (if left-is-same
+                        (concat (or same-end "") mid)
+                      (concat mid (or same-end ""))))
+         (card-piece (propertize card-text 'face card-face))
+         (cont-piece (when opposite-end
+                       (propertize opposite-end 'face cont-face)))
+         (line (if left-is-same
+                   (concat card-piece (or cont-piece ""))
+                 (concat (or cont-piece "") card-piece))))
+    (insert line "\n")))
+
+(defun agent-shell-studio-card--make-tail-row (manager-side width &optional char)
+  "Return a blank row of WIDTH columns with a border opposite MANAGER-SIDE.
+Use CHAR as the border string, or a vertical line when CHAR is nil."
+  (let* ((left-is-same (eq manager-side 'left))
+         (cont-face 'success)
+         (gap (max 0 (- width 1)))
+         (vert (propertize (or char "│") 'face cont-face)))
+    (if left-is-same
+        (concat (make-string gap ?\s) vert)
+      (concat vert (make-string gap ?\s)))))
+
+(defun agent-shell-studio-card--render-help-bubble (width manager-side help-keys)
+  "Insert key descriptions from HELP-KEYS in a box within WIDTH columns.
+HELP-KEYS is an alist of key strings and descriptions.  MANAGER-SIDE
+determines which side of the box faces the frame edge."
+  (let* ((border-face '(:foreground "#4a4a4a"))
+         (cont-face 'success)
+         (opposite-on-right (eq manager-side 'left))
+         (opposite-on-left (eq manager-side 'right))
+         (bubble-width (- width 2))
+         (inner-width (- bubble-width 4))
+         (top (propertize (concat "╭" (make-string (- bubble-width 2) ?─) "╮")
+                          'face border-face))
+         (bot (propertize (concat "╰" (make-string (- bubble-width 2) ?─) "╯")
+                          'face border-face))
+         (le (propertize "│ " 'face border-face))
+         (re (propertize " │" 'face border-face))
+         (right-tail (when opposite-on-right
+                       (concat " " (propertize "│" 'face cont-face))))
+         (left-tail (when opposite-on-left
+                      (concat (propertize "│" 'face cont-face) " "))))
+    (insert (or left-tail "") top (or right-tail "") "\n")
+    (dolist (pair help-keys)
+      (let* ((key (propertize (car pair) 'face 'bold))
+             (desc (cdr pair))
+             (key-len (length (car pair)))
+             (desc-len (length desc))
+             (gap (max 1 (- inner-width key-len desc-len))))
+        (insert (or left-tail "")
+                le key (make-string gap ?\s) desc
+                (make-string (max 0 (- inner-width key-len gap desc-len)) ?\s)
+                re
+                (or right-tail "") "\n")))
+    (insert (or left-tail "") bot (or right-tail "") "\n")))
+
+;;; --- Lookup helpers ---------------------------------------------
+
+(defun agent-shell-studio-card--entry-by-id (id)
+  "Return the cached entry with ID, or nil if none matches."
+  (seq-find (lambda (e) (equal (car e) id)) agent-shell-studio-card--entries))
+
+(defun agent-shell-studio-card--selected-index ()
+  "Return the zero-based index of the selected card, or nil."
+  (when agent-shell-studio-card--selected-id
+    (seq-position agent-shell-studio-card--entries agent-shell-studio-card--selected-id
+                  (lambda (e id) (equal (car e) id)))))
+
+(defun agent-shell-studio-card--display-selected-id ()
+  "Return the visually selected card, without activating it."
+  (if agent-shell-studio-card-display-selected-id-function
+      (funcall agent-shell-studio-card-display-selected-id-function)
+    agent-shell-studio-card--selected-id))
+
+(defun agent-shell-studio-card--current-width ()
+  "Return the card window width in columns, or the default if hidden."
+  (let ((win (get-buffer-window (current-buffer)))
+        (spec agent-shell-studio-card--spec))
+    (if win
+        (max 30 (window-body-width win))
+      (or (and spec (agent-shell-studio-card-spec-default-width spec)) 45))))
+
+(defun agent-shell-studio-card--ensure-selected (entries)
+  "Select the first of ENTRIES if the current selection is absent.
+An empty list of entries clears the selection."
+  (unless (and agent-shell-studio-card--selected-id
+               (seq-find (lambda (e) (equal (car e) agent-shell-studio-card--selected-id))
+                         entries))
+    (setq agent-shell-studio-card--selected-id (car (car entries)))))
+
+;;; --- Card rendering (one card's content rows) -------------------
+
+(defun agent-shell-studio-card--render-card (entry width selected manager-side)
+  "Insert the rows for ENTRY at WIDTH columns on MANAGER-SIDE.
+If SELECTED is non-nil, highlight the card border.  Tag each row with
+the entry ID for mouse selection."
+  (let* ((spec agent-shell-studio-card--spec)
+         (id (car entry))
+         (fields (cdr entry))
+         (inner-width (- width 4))
+         (active-face 'success)
+         (inactive-face '(:foreground "#4a4a4a"))
+         (cont-face 'success)
+         (left-is-same (eq manager-side 'left))
+         (same-edge-face (if selected active-face inactive-face))
+         (same-edge (propertize (if left-is-same "│ " " │")
+                                'face same-edge-face))
+         (opposite-edge
+          (cond
+           (selected "  ")
+           (left-is-same
+            (concat " " (propertize "│" 'face cont-face)))
+           (t
+            (concat (propertize "│" 'face cont-face) " "))))
+         (left-edge (if left-is-same same-edge opposite-edge))
+         (right-edge (if left-is-same opposite-edge same-edge))
+         (start (point))
+         (rows (funcall (agent-shell-studio-card-spec-card-rows-fn spec)
+                        id fields inner-width)))
+    (dolist (row rows)
+      (if (plist-get row :full-bleed)
+          ;; Row draws the entire line itself (must be exactly WIDTH
+          ;; columns) — used for content that escapes the card frame,
+          ;; e.g. agent-shell-studio's indented sub-tabs.
+          (insert (plist-get row :left) "\n")
+        (agent-shell-studio-card--render-card-line
+         left-edge right-edge inner-width
+         (plist-get row :left)
+         (plist-get row :right)
+         (plist-get row :left-visual-len)
+         (plist-get row :right-visual-len))))
+    (put-text-property start (point) 'tabulated-list-id id)))
+
+;;; --- Cards-section rendering (full content, into a string) ------
+
+(defun agent-shell-studio-card--render-cards-to-data (spec entries selected-id manager-side width)
+  "Render ENTRIES using SPEC, highlighting the card with SELECTED-ID.
+Use WIDTH columns and orient the borders for MANAGER-SIDE.
+Return a plist with :lines, the propertised rows without newlines, and
+:card-positions, an alist of card IDs and zero-based first content rows."
+  (let ((card-positions nil)
+        result-lines)
+    (with-temp-buffer
+      ;; Make the spec available for rendering helpers that read from
+      ;; `agent-shell-studio-card--spec' (e.g. `agent-shell-studio-card--render-card').
+      (setq-local agent-shell-studio-card--spec spec)
+      ;; Row builders see the same visual selection as the card borders.
+      (setq-local agent-shell-studio-card--selected-id selected-id)
+      (let ((count (length entries))
+            (sel-idx (and selected-id
+                          (seq-position entries selected-id
+                                        (lambda (e id) (equal (car e) id)))))
+            (divider (or (agent-shell-studio-card-spec-divider-fn spec)
+                         #'agent-shell-studio-card--render-card-divider)))
+        (cond
+         ((> count 0)
+          (funcall divider
+                   'top nil (and sel-idx (= sel-idx 0)) manager-side width)
+          (let ((idx 0))
+            (dolist (entry entries)
+              (let ((is-selected (equal (car entry) selected-id)))
+                ;; Record this card's first content-row line index (0-based).
+                (push (cons (car entry) (1- (line-number-at-pos))) card-positions)
+                (agent-shell-studio-card--render-card entry width is-selected manager-side))
+              (when (< idx (1- count))
+                (let ((upper-active (= idx (or sel-idx -1)))
+                      (lower-active (= (1+ idx) (or sel-idx -1))))
+                  (funcall divider
+                           'between upper-active lower-active manager-side width)))
+              (setq idx (1+ idx))))
+          (funcall divider
+                   'bottom (and sel-idx (= sel-idx (1- count))) nil manager-side width))
+         (t
+          ;; Empty state.
+          (insert (propertize (concat "  "
+                                      (or (agent-shell-studio-card-spec-empty-message spec)
+                                          "No entries")
+                                      "\n")
+                              'face 'font-lock-comment-face)))))
+      (let* ((str (buffer-string))
+             ;; Drop the trailing \n so split-string doesn't give a phantom row.
+             (str (if (and (> (length str) 0)
+                           (eq ?\n (aref str (1- (length str)))))
+                      (substring str 0 (1- (length str)))
+                    str)))
+        (setq result-lines (split-string str "\n"))))
+    (list :lines result-lines
+          :card-positions (nreverse card-positions))))
+
+(defun agent-shell-studio-card--cards-data ()
+  "Return cards-section data, using cache when the content key matches."
+  (let* ((spec agent-shell-studio-card--spec)
+         (manager-side (agent-shell-studio-card-spec-side spec))
+         (width (agent-shell-studio-card--current-width))
+         (entries agent-shell-studio-card--entries)
+         (selected-id (agent-shell-studio-card--display-selected-id))
+         ;; Content-key drives the cache: entries + selection + width.
+         ;; Scrolling alone doesn't change this — cache stays valid.
+         (content-key (list (mapcar (lambda (e) (list (car e) (cdr e))) entries)
+                            selected-id
+                            width
+                            manager-side)))
+    (if (equal content-key (car agent-shell-studio-card--cards-cache))
+        (cdr agent-shell-studio-card--cards-cache)
+      (let ((data (agent-shell-studio-card--render-cards-to-data
+                   spec entries selected-id manager-side width)))
+        (setq agent-shell-studio-card--cards-cache (cons content-key data))
+        data))))
+
+;;; --- Viewport / scroll ------------------------------------------
+
+(defun agent-shell-studio-card--card-line-range (card-id positions cards-height)
+  "Return the inclusive row range (FIRST . LAST) for CARD-ID.
+POSITIONS maps IDs to zero-based content rows.  Include both dividers,
+using CARDS-HEIGHT to locate the last one.  Return nil for an unknown ID."
+  (when-let* ((tail (seq-drop-while (lambda (entry) (not (equal (car entry) card-id))) positions)))
+    (let ((first (max 0 (1- (cdar tail))))
+          (last (1- (or (cdr (cadr tail)) cards-height))))
+      (cons first (max first last)))))
+
+(defun agent-shell-studio-card--scroll-into-view (offset card-id positions cards-height visible-rows)
+  "Return the viewport offset needed to show CARD-ID.
+Start at OFFSET with VISIBLE-ROWS rows of space.  Use POSITIONS and
+CARDS-HEIGHT to locate the card and its dividers."
+  (let* ((range (agent-shell-studio-card--card-line-range card-id positions cards-height))
+         (first (and range (car range)))
+         (last (and range (cdr range))))
+    (cond
+     ((not range) offset)
+     ;; Card top is above viewport: align top.
+     ((< first offset) first)
+     ;; Card bottom is below viewport: align bottom.
+     ((>= last (+ offset visible-rows))
+      (max 0 (- last (1- visible-rows))))
+     (t offset))))
+
+(defun agent-shell-studio-card--clamp-offset (offset cards-height visible-rows)
+  "Clamp OFFSET for CARDS-HEIGHT lines of content and VISIBLE-ROWS rows.
+Return zero if all the cards fit; otherwise stop at the last full page."
+  (max 0 (min offset (max 0 (- cards-height visible-rows)))))
+
+;;; --- Render dispatch --------------------------------------------
+
+(defun agent-shell-studio-card--compute-render-key
+    (entries selected-id show-help width offset win-height)
+  "Build a redraw key from ENTRIES, SELECTED-ID and the viewport state.
+Include SHOW-HELP, WIDTH, OFFSET and WIN-HEIGHT so changes to any of
+them trigger a redraw."
+  (list (length entries)
+        (mapcar (lambda (e) (list (car e) (cdr e))) entries)
+        selected-id
+        show-help
+        width
+        offset
+        win-height))
+
+(cl-defun agent-shell-studio-card--render (&key user-nav force)
+  "Render the visible viewport.
+
+USER-NAV: this render is in response to user navigation.  After
+rendering, place point on the first content row of the selected card.
+If the selection isn't fully in-view, the viewport is auto-scrolled
+to bring it into view.
+
+FORCE: bypass the diff-skip check (always re-render).
+
+The buffer is sized to exactly `(window-body-height)' lines.  Native
+Emacs scrolling is therefore inert; all scrolling goes through our
+own commands which adjust `agent-shell-studio-card--viewport-offset'."
+  (when agent-shell-studio-card--spec
+    (let* ((spec agent-shell-studio-card--spec)
+           (manager-side (agent-shell-studio-card-spec-side spec))
+           (width (agent-shell-studio-card--current-width))
+           (entries agent-shell-studio-card--entries)
+           (win (get-buffer-window (current-buffer)))
+           (win-height (if win (window-body-height win) 40))
+           (help-active agent-shell-studio-card--show-help)
+           (help-keys (agent-shell-studio-card-spec-help-keys spec))
+           (help-lines (if help-active (+ 2 (length help-keys)) 0))
+           (visible-rows (max 0 (- win-height help-lines))))
+      (agent-shell-studio-card--ensure-selected entries)
+      (let* ((selected-id (agent-shell-studio-card--display-selected-id))
+             (data (agent-shell-studio-card--cards-data))
+             (cards-lines (plist-get data :lines))
+             (positions (plist-get data :card-positions))
+             (cards-height (length cards-lines))
+             (offset (agent-shell-studio-card--clamp-offset
+                      agent-shell-studio-card--viewport-offset cards-height visible-rows)))
+        ;; If user navigated, ensure the selected card is fully visible.
+        (when (and user-nav selected-id)
+          (setq offset (agent-shell-studio-card--scroll-into-view
+                        offset selected-id
+                        positions cards-height visible-rows))
+          (setq offset (agent-shell-studio-card--clamp-offset offset cards-height visible-rows)))
+        (setq agent-shell-studio-card--viewport-offset offset)
+        (let ((key (agent-shell-studio-card--compute-render-key
+                    entries selected-id
+                    help-active width offset win-height)))
+          (when (or force user-nav
+                    (not (equal key agent-shell-studio-card--last-rendered-key)))
+            (setq agent-shell-studio-card--last-rendered-key key)
+            (let ((inhibit-read-only t)
+                  (selected-content-line nil)
+                  (sel-pos (and selected-id
+                                (cdr (assoc selected-id positions)))))
+              (erase-buffer)
+              (dotimes (i visible-rows)
+                (let* ((virtual (+ offset i))
+                       (line-start (point))
+                       (str (cond
+                             ((< virtual cards-height)
+                              (nth virtual cards-lines))
+                             (t
+                              (agent-shell-studio-card--make-tail-row manager-side width)))))
+                  (insert str)
+                  ;; Re-extend `tabulated-list-id' across the trailing newline
+                  ;; so mouse clicks anywhere on the row hit the card.
+                  (let ((id (and (> (length str) 0)
+                                 (get-text-property 0 'tabulated-list-id str))))
+                    (insert "\n")
+                    (when id
+                      (put-text-property line-start (point)
+                                         'tabulated-list-id id)))
+                  (when (and user-nav sel-pos (= virtual sel-pos))
+                    (setq selected-content-line line-start))))
+              (when help-active
+                (agent-shell-studio-card--render-help-bubble width manager-side help-keys))
+              ;; Pin window-start AND window-point so Emacs's redisplay
+              ;; doesn't auto-scroll to keep the cursor visible (it ends
+              ;; up past the visible rows after `erase-buffer'+insert,
+              ;; which would scroll the top off-screen on resize).
+              (cond
+               ((and user-nav selected-content-line)
+                (goto-char selected-content-line)
+                (when win
+                  (set-window-point win selected-content-line)))
+               (t
+                (goto-char (point-min))
+                (when win
+                  (set-window-point win (point-min)))))
+              (when win
+                (set-window-start win (point-min))))))))))
+
+(defun agent-shell-studio-card--pre-redisplay-pin-start (window)
+  "Keep WINDOW at the start of its buffer if it displays sidebar cards.
+The buffer contains just the visible rows, so native scrolling would
+hide part of the rendered viewport."
+  (when (and (windowp window)
+             (window-live-p window))
+    (let ((buf (window-buffer window)))
+      (when (and buf
+                 (buffer-live-p buf)
+                 (memq buf agent-shell-studio-card--size-change-buffers)
+                 (with-current-buffer buf
+                   (and (boundp 'agent-shell-studio-card--spec) agent-shell-studio-card--spec))
+                 (/= (window-start window)
+                     (with-current-buffer buf (point-min))))
+        (set-window-start window (with-current-buffer buf (point-min)))))))
+
+
+;;; --- Auto-select on focused window -----------------------------
+
+(defun agent-shell-studio-card--auto-select-from-window (entries)
+  "Select the focused buffer if it is a card ID in ENTRIES.
+Leave the selection unchanged while browsing the sidebar itself."
+  (let* ((sel-buf (window-buffer (selected-window)))
+         (in-entries (and entries
+                          (seq-find (lambda (e) (eq (car e) sel-buf)) entries)))
+         (is-self (eq sel-buf (current-buffer))))
+    (when (and (not is-self)
+               (buffer-live-p sel-buf)
+               in-entries)
+      (setq agent-shell-studio-card--selected-id sel-buf))))
+
+(defun agent-shell-studio-card--apply-auto-select ()
+  "Run auto-select against the buffer's currently-cached entries.
+If selection changed, fire `on-select-changed' and re-render
+\(user-nav style — scroll selection into view).  Cheap: doesn't call
+the spec's `entries-fn', so safe for hot hooks like
+`window-buffer-change-functions'."
+  (when agent-shell-studio-card--spec
+    (let ((old-id agent-shell-studio-card--selected-id))
+      (agent-shell-studio-card--auto-select-from-window agent-shell-studio-card--entries)
+      (when (not (equal old-id agent-shell-studio-card--selected-id))
+        (when-let* ((fn (agent-shell-studio-card-spec-on-select-changed agent-shell-studio-card--spec)))
+          (funcall fn agent-shell-studio-card--selected-id))
+        (agent-shell-studio-card--render :user-nav t)))))
+
+(defun agent-shell-studio-card--on-window-buffer-change (window)
+  "Update card selection after a buffer change in WINDOW."
+  (when (window-live-p window)
+    (dolist (mgr-buf agent-shell-studio-card--size-change-buffers)
+      (when (and (buffer-live-p mgr-buf)
+                 (not (eq mgr-buf (window-buffer window))))
+        (with-current-buffer mgr-buf
+          (agent-shell-studio-card--apply-auto-select))))))
+
+(defun agent-shell-studio-card--on-window-state-change ()
+  "Recheck the focused buffer against cached cards after a window change."
+  (dolist (mgr-buf agent-shell-studio-card--size-change-buffers)
+    (when (buffer-live-p mgr-buf)
+      (with-current-buffer mgr-buf
+        (agent-shell-studio-card--apply-auto-select)))))
+
+
+;;; --- Refresh entrypoint -----------------------------------------
+
+(defun agent-shell-studio-card--refresh ()
+  "Recompute the entries and redraw changed cards.
+If the focused buffer selects a different card, notify the selection
+callback and scroll the new selection into view."
+  (when agent-shell-studio-card--spec
+    (let* ((spec agent-shell-studio-card--spec)
+           (new-entries (funcall (agent-shell-studio-card-spec-entries-fn spec)))
+           (old-id agent-shell-studio-card--selected-id))
+      (unless (equal new-entries agent-shell-studio-card--entries)
+        (setq agent-shell-studio-card--cards-cache nil))
+      (setq agent-shell-studio-card--entries new-entries)
+      (agent-shell-studio-card--auto-select-from-window new-entries)
+      (let ((auto-changed (not (equal old-id agent-shell-studio-card--selected-id))))
+        (when auto-changed
+          (when-let* ((fn (agent-shell-studio-card-spec-on-select-changed spec)))
+            (funcall fn agent-shell-studio-card--selected-id)))
+        ;; If auto-select actually changed the selection, treat the render
+        ;; as user-driven so the new card is scrolled into view.
+        (if auto-changed
+            (agent-shell-studio-card--render :user-nav t)
+          (agent-shell-studio-card--render))))))
+
+;;; --- Public commands --------------------------------------------
+
+(defun agent-shell-studio-card-next-entry ()
+  "Select the next card and scroll it into view."
+  (interactive)
+  (let* ((idx (or (agent-shell-studio-card--selected-index) -1))
+         (max (1- (length agent-shell-studio-card--entries)))
+         (new (min max (1+ idx))))
+    (when (and (>= new 0) (/= new idx))
+      (setq agent-shell-studio-card--selected-id (car (nth new agent-shell-studio-card--entries)))
+      (when-let* ((spec agent-shell-studio-card--spec)
+                  (fn (agent-shell-studio-card-spec-on-select-changed spec)))
+        (funcall fn agent-shell-studio-card--selected-id))
+      (agent-shell-studio-card--render :user-nav t))))
+
+(defun agent-shell-studio-card-prev-entry ()
+  "Select the previous card and scroll it into view."
+  (interactive)
+  (let* ((idx (or (agent-shell-studio-card--selected-index) 0))
+         (new (max 0 (1- idx))))
+    (when (and (> idx 0) (/= new idx))
+      (setq agent-shell-studio-card--selected-id (car (nth new agent-shell-studio-card--entries)))
+      (when-let* ((spec agent-shell-studio-card--spec)
+                  (fn (agent-shell-studio-card-spec-on-select-changed spec)))
+        (funcall fn agent-shell-studio-card--selected-id))
+      (agent-shell-studio-card--render :user-nav t))))
+
+(defun agent-shell-studio-card-toggle-help ()
+  "Toggle the help bubble."
+  (interactive)
+  (setq agent-shell-studio-card--show-help (not agent-shell-studio-card--show-help))
+  (agent-shell-studio-card--render :user-nav t))
+
+(defun agent-shell-studio-card-refresh ()
+  "Recompute entries and render if anything changed."
+  (interactive)
+  (agent-shell-studio-card--refresh))
+
+(defun agent-shell-studio-card-goto ()
+  "Switch focus to the selected card via the spec's `on-goto' hook."
+  (interactive)
+  (when-let* ((id agent-shell-studio-card--selected-id)
+              (spec agent-shell-studio-card--spec)
+              (fn (agent-shell-studio-card-spec-on-goto spec)))
+    (funcall fn id)))
+
+(defun agent-shell-studio-card-mouse-goto (event)
+  "Select and focus the card clicked by mouse EVENT."
+  (interactive "e")
+  (mouse-set-point event)
+  (when-let* ((id (get-text-property (point) 'tabulated-list-id)))
+    (setq agent-shell-studio-card--selected-id id)
+    (when-let* ((spec agent-shell-studio-card--spec)
+                (fn (agent-shell-studio-card-spec-on-select-changed spec)))
+      (funcall fn id))
+    (agent-shell-studio-card-goto)
+    (agent-shell-studio-card--render :user-nav t)))
+
+(defun agent-shell-studio-card-select-by-id (id)
+  "Select the card with ID unless it is absent or already selected."
+  (when (and agent-shell-studio-card--spec
+             (seq-find (lambda (e) (equal (car e) id)) agent-shell-studio-card--entries)
+             (not (equal id agent-shell-studio-card--selected-id)))
+    (setq agent-shell-studio-card--selected-id id)
+    (when-let* ((fn (agent-shell-studio-card-spec-on-select-changed agent-shell-studio-card--spec)))
+      (funcall fn id))
+    (agent-shell-studio-card--render :user-nav t)))
+
+;;; --- Scroll commands --------------------------------------------
+
+(defcustom agent-shell-studio-card-scroll-step 3
+  "Default number of rows to scroll the card list."
+  :type 'integer
+  :group 'agent-shell-studio-card)
+
+(defun agent-shell-studio-card--wheel-target-buffer ()
+  "Buffer of the agent-shell-studio-card window the triggering wheel event hit.
+Wheel events dispatch to the window under the pointer, which need not
+be the selected window — the scroll commands must act on that window's
+buffer, not `current-buffer'.  Nil for keyboard invocations."
+  (when (and (consp last-input-event)
+             (consp (cdr last-input-event)))
+    (let* ((win (posn-window (event-start last-input-event)))
+           (buf (and (windowp win) (window-live-p win)
+                     (window-buffer win))))
+      (when (and buf (buffer-local-value 'agent-shell-studio-card--spec buf))
+        buf))))
+
+(defun agent-shell-studio-card-scroll-up (&optional n)
+  "Scroll forward N rows in the card list.
+With no numeric prefix, use `agent-shell-studio-card-scroll-step'."
+  (interactive "P")
+  (with-current-buffer (or (agent-shell-studio-card--wheel-target-buffer)
+                           (current-buffer))
+    (let ((delta (cond ((null n) agent-shell-studio-card-scroll-step)
+                       ((consp n) agent-shell-studio-card-scroll-step)
+                       (t (prefix-numeric-value n)))))
+      (setq agent-shell-studio-card--viewport-offset
+            (+ agent-shell-studio-card--viewport-offset delta))
+      (agent-shell-studio-card--render))))
+
+(defun agent-shell-studio-card-scroll-down (&optional n)
+  "Scroll backward N rows in the card list.
+With no numeric prefix, use `agent-shell-studio-card-scroll-step'."
+  (interactive "P")
+  (with-current-buffer (or (agent-shell-studio-card--wheel-target-buffer)
+                           (current-buffer))
+    (let ((delta (cond ((null n) agent-shell-studio-card-scroll-step)
+                       ((consp n) agent-shell-studio-card-scroll-step)
+                       (t (prefix-numeric-value n)))))
+      (setq agent-shell-studio-card--viewport-offset
+            (max 0 (- agent-shell-studio-card--viewport-offset delta)))
+      (agent-shell-studio-card--render))))
+
+(defun agent-shell-studio-card-page-down ()
+  "Scroll forward one window."
+  (interactive)
+  (let ((win (get-buffer-window (current-buffer))))
+    (setq agent-shell-studio-card--viewport-offset
+          (+ agent-shell-studio-card--viewport-offset
+             (if win (max 1 (- (window-body-height win) 2)) 10)))
+    (agent-shell-studio-card--render)))
+
+(defun agent-shell-studio-card-page-up ()
+  "Scroll backward one window."
+  (interactive)
+  (let ((win (get-buffer-window (current-buffer))))
+    (setq agent-shell-studio-card--viewport-offset
+          (max 0 (- agent-shell-studio-card--viewport-offset
+                    (if win (max 1 (- (window-body-height win) 2)) 10))))
+    (agent-shell-studio-card--render)))
+
+(defun agent-shell-studio-card-beginning-of-buffer ()
+  "Scroll to the top of the card list."
+  (interactive)
+  (setq agent-shell-studio-card--viewport-offset 0)
+  (agent-shell-studio-card--render))
+
+(defun agent-shell-studio-card-end-of-buffer ()
+  "Scroll to the bottom of the card list."
+  (interactive)
+  (let* ((data (agent-shell-studio-card--cards-data))
+         (cards-height (length (plist-get data :lines))))
+    (setq agent-shell-studio-card--viewport-offset (max 0 (1- cards-height)))
+    (agent-shell-studio-card--render)))
+
+(provide 'agent-shell-studio-card)
+
+;;; agent-shell-studio-card.el ends here
