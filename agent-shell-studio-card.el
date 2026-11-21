@@ -796,16 +796,6 @@ callback and scroll the new selection into view."
     (agent-shell-studio-card-goto)
     (agent-shell-studio-card--render :user-nav t)))
 
-(defun agent-shell-studio-card-select-by-id (id)
-  "Select the card with ID unless it is absent or already selected."
-  (when (and agent-shell-studio-card--spec
-             (seq-find (lambda (e) (equal (car e) id)) agent-shell-studio-card--entries)
-             (not (equal id agent-shell-studio-card--selected-id)))
-    (setq agent-shell-studio-card--selected-id id)
-    (when-let* ((fn (agent-shell-studio-card-spec-on-select-changed agent-shell-studio-card--spec)))
-      (funcall fn id))
-    (agent-shell-studio-card--render :user-nav t)))
-
 ;;; --- Scroll commands --------------------------------------------
 
 (defcustom agent-shell-studio-card-scroll-step 3

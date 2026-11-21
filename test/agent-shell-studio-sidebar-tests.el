@@ -821,43 +821,28 @@
       (delete-directory ordinary t)
       (delete-directory downloads t))))
 
-(ert-deftest agent-shell-studio--positions/expanded-all ()
-  (let ((agent-shell-studio-collapse-others nil))
-    (should (equal (agent-shell-studio--positions (wmt--entries))
-                   '(("~/a/" . s1) ("~/a/" . s2) ("~/b/") ("~/c/" . s3))))))
-
-(ert-deftest agent-shell-studio--positions/collapse-others ()
-  (let ((agent-shell-studio-collapse-others t))
-    ;; Unselected c collapses to a header stop; selected a keeps its
-    ;; shell stops.
-    (should (equal (agent-shell-studio--positions (wmt--entries))
-                   '(("~/a/" . s1) ("~/a/" . s2) ("~/b/") ("~/c/"))))))
-
-(ert-deftest agent-shell-studio--positions/empty ()
-  (should (null (agent-shell-studio--positions nil))))
-
 (ert-deftest agent-shell-studio--step/forward-within-project ()
   (let* ((agent-shell-studio-collapse-others nil)
-         (pos (agent-shell-studio--positions (wmt--entries))))
+         (pos (wmt--positions (wmt--entries))))
     (should (equal (agent-shell-studio--step pos "~/a/" 's1 1)
                    '("~/a/" . s2)))))
 
 (ert-deftest agent-shell-studio--step/crosses-project-boundary ()
   (let* ((agent-shell-studio-collapse-others nil)
-         (pos (agent-shell-studio--positions (wmt--entries))))
+         (pos (wmt--positions (wmt--entries))))
     (should (equal (agent-shell-studio--step pos "~/a/" 's2 1) '("~/b/")))
     (should (equal (agent-shell-studio--step pos "~/b/" nil 1) '("~/c/" . s3)))
     (should (equal (agent-shell-studio--step pos "~/b/" nil -1) '("~/a/" . s2)))))
 
 (ert-deftest agent-shell-studio--step/clamps-at-ends ()
   (let* ((agent-shell-studio-collapse-others nil)
-         (pos (agent-shell-studio--positions (wmt--entries))))
+         (pos (wmt--positions (wmt--entries))))
     (should (equal (agent-shell-studio--step pos "~/a/" 's1 -1) '("~/a/" . s1)))
     (should (equal (agent-shell-studio--step pos "~/c/" 's3 1) '("~/c/" . s3)))))
 
 (ert-deftest agent-shell-studio--step/missing-selection-goes-first ()
   (let* ((agent-shell-studio-collapse-others nil)
-         (pos (agent-shell-studio--positions (wmt--entries))))
+         (pos (wmt--positions (wmt--entries))))
     (should (equal (agent-shell-studio--step pos "~/zz/" nil 1) '("~/a/" . s1)))))
 
 (ert-deftest agent-shell-studio--default-shell/first-or-nil ()
@@ -1469,22 +1454,6 @@
                          agent-shell-studio--downloads-workspace-id))
           (should (equal (agent-shell-studio--workspace-id-for-shell project)
                          "~/Code/project/")))
-      (wmt--kill-shell-buffers (list temp downloads project)))))
-
-(ert-deftest agent-shell-studio-order-shells/excludes-temporary-shells ()
-  (let* ((temp (wmt--make-shell-buffer " *wmt-temp*" "/tmp/wmt-temp" t))
-         (downloads (wmt--make-shell-buffer
-                     " *wmt-downloads*" (expand-file-name "~/Downloads")))
-         (project (wmt--make-shell-buffer " *wmt-project*" "~/Code/project"))
-         (agent-shell-studio--shell-order (make-hash-table :test #'eq)))
-    (unwind-protect
-        (progn
-          (puthash downloads 1 agent-shell-studio--shell-order)
-          (puthash project 2 agent-shell-studio--shell-order)
-          (puthash temp 3 agent-shell-studio--shell-order)
-          (should (equal (agent-shell-studio-order-shells
-                          (list project temp downloads))
-                         (list downloads project))))
       (wmt--kill-shell-buffers (list temp downloads project)))))
 
 (ert-deftest agent-shell-studio--entries/groups-virtual-workspaces ()

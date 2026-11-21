@@ -90,7 +90,7 @@
       (should (equal (mapcar (lambda (sf) (aref sf 0)) (agent-shell-studio--workspace-row-shells (cdar entries)))
                      (list a b c)))
       (setq agent-shell-studio-card--entries entries)
-      (should (equal (mapcar #'cdr (agent-shell-studio--positions entries))
+      (should (equal (mapcar #'cdr (wmt--positions entries))
                      (list a b c g h))))))
 
 (ert-deftest agent-shell-studio-family/only-agents-reach-the-membership-provider ()
@@ -912,7 +912,7 @@
              (parent (funcall collect-fields a))
              (original (funcall collect-fields b))
              (nested (cadr (agent-shell-studio--nest-shell-fields (list parent original)))))
-        (should (eq (agent-shell-studio--shell-parent nested) a))
+        (should (eq (agent-shell-studio--shell-row-parent nested) a))
         (should (= (agent-shell-studio--shell-row-depth nested) 1))
         (should (equal (substring-no-properties
                         (caar (agent-shell-studio--subtab-content-specs parent)))

@@ -13,6 +13,21 @@
            (progn (agent-shell-studio-global-mode 1) ,@body)
          (unless previously-enabled (agent-shell-studio-global-mode -1))))))
 
+(defun wmt--positions (entries)
+  "Flatten fixture ENTRIES into selectable workspace or child positions."
+  (let (positions)
+    (dolist (entry entries)
+      (let* ((id (car entry))
+             (fields (cdr entry))
+             (children (agent-shell-studio--children fields)))
+        (if (and children
+                 (or (not agent-shell-studio-collapse-others)
+                     (agent-shell-studio--workspace-row-selected-shell fields)
+                     (agent-shell-studio--workspace-row-selected-p fields)))
+            (dolist (buffer children) (push (cons id buffer) positions))
+          (push (cons id nil) positions))))
+    (nreverse positions)))
+
 (defun wmt--workspace-record (id directory &rest properties)
   "Return a sidebar callback record for ID at DIRECTORY.
 PROPERTIES override the default inherited layout and Magit component."

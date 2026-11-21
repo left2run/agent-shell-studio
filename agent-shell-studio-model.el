@@ -57,18 +57,6 @@ Names are captured and restored with the corresponding workspace record.")
   "Workspace ID -> base index reserved while restoring shell order.")
 ;;; --- Selection model (pure) ---------------------------------------
 
-(defun agent-shell-studio--positions (entries)
-  "Flatten ENTRIES into selectable family or child positions."
-  (let (positions)
-    (dolist (entry entries)
-      (let* ((id (car entry)) (fields (cdr entry))
-             (children (agent-shell-studio--children fields)))
-        (if (and children (or (not agent-shell-studio-collapse-others)
-                                    (agent-shell-studio--workspace-row-selected-shell fields) (agent-shell-studio--workspace-row-selected-p fields)))
-            (dolist (buffer children) (push (cons id buffer) positions))
-          (push (cons id nil) positions))))
-    (nreverse positions)))
-
 (defun agent-shell-studio--position-index (positions dir shell)
   "Index of (DIR . SHELL) in POSITIONS, or nil."
   (seq-position positions (cons dir shell) #'equal))
@@ -571,19 +559,6 @@ Keep killed shells at the bottom."
   (sort shell-fields
         (lambda (a b)
           (agent-shell-studio--shell-fields-less-p a b agent-shell-studio--shell-order))))
-
-(defun agent-shell-studio-order-shells (buffers)
-  "Drop temporary shells, then sort BUFFERS by panel sub-tab order."
-  (sort (seq-remove #'agent-shell-studio--temporary-shell-p buffers)
-        (lambda (a b)
-          (< (gethash a agent-shell-studio--shell-order
-                      most-positive-fixnum)
-             (gethash b agent-shell-studio--shell-order
-                      most-positive-fixnum)))))
-
-(defun agent-shell-studio--shell-parent (fields)
-  "Return the parent buffer appended to shell FIELDS, or nil."
-  (when (> (length fields) 9) (agent-shell-studio--shell-row-parent fields)))
 
 (defun agent-shell-studio--nest-shell-fields (shell-fields)
   "Group sorted SHELL-FIELDS beneath their provider-supplied parents.
