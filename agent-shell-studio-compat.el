@@ -68,10 +68,31 @@
   "Prompt for an existing shell when the frame does not identify a unique one."
   (agent-shell--read-shell-buffer :prompt "Send to shell: "))
 
-(defun agent-shell-studio-compat--send (command target shell-context)
-  "Run COMMAND with TARGET as its destination.
-Keep the source current during context gathering.  If SHELL-CONTEXT is
-non-nil, run in TARGET instead.  Upstream owns formatting and queueing."
+(declare-function projectile-project-p "ext:projectile" ())
+(declare-function projectile-project-root "ext:projectile" (&optional directory))
+
+(defun agent-shell-studio-compat--file-root ()
+  "Return the root used by the source buffer's project file picker."
+  (or (and (bound-and-true-p projectile-mode)
+           (fboundp 'projectile-project-p) (projectile-project-p)
+           (projectile-project-root))
+      (when-let* ((project (project-current nil))) (project-root project))
+      default-directory))
+
+(defun agent-shell-studio-compat--pick-file (target)
+  "Choose a file in the source project and insert it into TARGET."
+  (let ((root (agent-shell-studio-compat--file-root))
+        (path (completing-read "Send file: " (agent-shell--project-files))))
+    (when (string-empty-p path) (user-error "No file selected"))
+    (unless (buffer-live-p target) (user-error "Selected shell has closed"))
+    (agent-shell-insert
+     :text (agent-shell--get-files-context
+            :files (list (expand-file-name path root))
+            :agent-cwd (with-current-buffer target (agent-shell-cwd)))
+     :shell-buffer target)))
+
+(defun agent-shell-studio-compat--call-with-target (command target shell-context)
+  "Run upstream COMMAND with TARGET selected, inside TARGET if SHELL-CONTEXT."
   (let ((source (current-buffer))
         (resolver (symbol-function 'agent-shell--shell-buffer))
         (chooser (symbol-function 'agent-shell--read-shell-buffer))
@@ -97,7 +118,7 @@ non-nil, run in TARGET instead.  Upstream owns formatting and queueing."
                           (mapcar (lambda (file)
                                     (if (file-name-absolute-p file)
                                         file
-                                      (expand-file-name file (agent-shell-cwd))))
+                                      (expand-file-name file (agent-shell-studio-compat--file-root))))
                                   (plist-get args :files))))
                    (setq args
                          (plist-put args :agent-cwd
@@ -108,6 +129,15 @@ non-nil, run in TARGET instead.  Upstream owns formatting and queueing."
           (with-current-buffer target
             (call-interactively command))
         (call-interactively command)))))
+
+(defun agent-shell-studio-compat--send (command target shell-context)
+  "Run COMMAND with TARGET as its destination.
+Keep the source current during context gathering.  If SHELL-CONTEXT is
+non-nil, run in TARGET instead.  Upstream owns formatting and queueing."
+  (if (or (eq command 'agent-shell-send-other-file)
+          (and (eq command 'agent-shell-send-file) current-prefix-arg))
+      (agent-shell-studio-compat--pick-file target)
+    (agent-shell-studio-compat--call-with-target command target shell-context)))
 
 (provide 'agent-shell-studio-compat)
 ;;; agent-shell-studio-compat.el ends here
