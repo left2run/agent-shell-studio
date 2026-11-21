@@ -165,7 +165,7 @@ SESSION-ID, SESSION-STRATEGY, NEW-SESSION and NO-FOCUS mirror upstream."
 
 (ert-deftest agent-shell-studio-relocate/installed-constructor-capability ()
   (if (fboundp 'agent-shell-initialized-p)
-      (should (agent-shell-studio-relocate--check-capabilities))
+      (should (agent-shell-studio-compat--check-relocation))
     (cl-letf (((symbol-function 'agent-shell--current-shell)
                (lambda () (ert-fail "Unsupported relocation reached shell selection"))))
       (should-error (agent-shell-studio-relocate temporary-file-directory) :type 'user-error))))

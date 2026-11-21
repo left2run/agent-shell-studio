@@ -15,7 +15,6 @@
 
 (require 'agent-shell-studio-compat)
 (require 'cl-lib)
-(require 'help-fns)
 (require 'map)
 (require 'subr-x)
 
@@ -55,25 +54,6 @@ with the same session ID.  A successful recovery also runs this hook.")
   (when (agent-shell-studio-relocate--active-p)
     (user-error "Another relocation is in progress")))
 
-(defun agent-shell-studio-relocate--check-capabilities ()
-  "Reject Agent Shell versions unable to resume with an explicit directory."
-  ;; A byte-compiled cl-defun can have only an opaque &rest arglist.
-  ;; Its generated usage signature retains the actual accepted keywords.
-  (let* ((fn 'agent-shell--start)
-         (usage (and (fboundp fn)
-                     (car (help-split-fundoc (or (documentation fn t) "") fn))))
-         (keys (and usage (split-string (upcase usage) "[ ()\n\t]+" t))))
-    (unless (and (fboundp 'agent-shell-initialized-p)
-                 (cl-every #'fboundp '(agent-shell-status agent-shell-session-id
-                                       agent-shell-get-config agent-shell--input
-                                       agent-shell--shutdown agent-shell-subscribe-to
-                                       agent-shell-unsubscribe agent-shell-viewport--buffer))
-                 (cl-subsetp '("&KEY" "CONFIG" "CWD" "SESSION-ID" "SESSION-STRATEGY"
-                               "NEW-SESSION" "NO-FOCUS")
-                             keys :test #'equal))
-      (user-error "Relocation needs Agent Shell with initialized-p and a :cwd resume constructor (e.g. 0.98.2)")))
-  t)
-
 (defun agent-shell-studio-relocate--source ()
   "Return the current shell or viewport's shell, then the active layout shell."
   (or (agent-shell-studio-compat--current-shell)
@@ -94,21 +74,13 @@ with the same session ID.  A successful recovery also runs this hook.")
   (with-current-buffer shell
     (save-restriction
       (widen)
-      (when (or (map-elt (agent-shell-studio-compat--state) :pending-prompts)
-                (if (or (and (markerp comint-accum-marker) (marker-position comint-accum-marker))
-                        (get-buffer-process shell))
-                    (agent-shell--input)
-                  ;; A mode hook may fail before Shell Maker creates the display.
-                  ;; Only an empty allocation is safe to discard without a mark.
-                  (> (buffer-size) 0)))
+      (when (agent-shell-studio-compat--shell-draft-p)
         (signal 'agent-shell-studio-relocate--draft '("Send or clear shell drafts and queued prompts before relocating")))))
   (when (buffer-live-p viewport)
     (with-current-buffer viewport
       (save-restriction
         (widen)
-        (when (or (and (derived-mode-p 'agent-shell-viewport-edit-mode)
-                       (not (string-blank-p (buffer-string))))
-                  (not (string-blank-p (or (map-elt agent-shell-viewport--compose-snapshot :content) ""))))
+        (when (agent-shell-studio-compat--compose-draft-p)
           (signal 'agent-shell-studio-relocate--draft '("Send or clear the compose draft before relocating")))))))
 
 (defun agent-shell-studio-relocate--live-shell-p (buffer)
@@ -213,7 +185,7 @@ DETACHED permits cleanup after unloading, but not after mere disable."
     (when (and (agent-shell-studio-relocate--live-shell-p new)
                (or detached (eq job agent-shell-studio-relocate--job)))
       (cl-flet ((check () (agent-shell-studio-relocate--check-input
-                           new (agent-shell-viewport--buffer :shell-buffer new :existing-only t))))
+                           new (agent-shell-studio-compat--viewport new))))
         (check)
         (when (and (or detached (eq job agent-shell-studio-relocate--job))
                    (map-elt (agent-shell-studio-compat--state new) :client))
@@ -322,7 +294,7 @@ If STOP, retain the source without attempting a recovery."
   (let* ((old (plist-get job :old))
          (verify (lambda ()
                    (agent-shell-studio-relocate--check-handoff job new viewport)
-                   (when-let* ((late (agent-shell-viewport--buffer :shell-buffer old :existing-only t)))
+                   (when-let* ((late (agent-shell-studio-compat--viewport old)))
                      (agent-shell-studio-relocate--check-input old late)
                      (error "Original shell acquired another viewport")))))
     (funcall verify)
@@ -339,8 +311,8 @@ If STOP, retain the source without attempting a recovery."
   "Transfer JOB's original label, viewport and windows to its ready candidate."
   (let* ((old (plist-get job :old))
          (new (plist-get job :new))
-         (viewport (agent-shell-viewport--buffer :shell-buffer old :existing-only t))
-         (name (and viewport (concat (buffer-name new) agent-shell-viewport--suffix)))
+         (viewport (agent-shell-studio-compat--viewport old))
+         (name (and viewport (agent-shell-studio-compat--viewport-name new)))
          (old-name (and viewport (buffer-name viewport)))
          (old-dir (and viewport (buffer-local-value 'default-directory viewport)))
          (label (with-current-buffer old (bound-and-true-p agent-shell-studio-agent--label)))
@@ -355,7 +327,7 @@ If STOP, retain the source without attempting a recovery."
             (agent-shell-studio-relocate--set-window-buffer win new))
           ;; Viewports resolve their shell by name.  Move it before upstream's
           ;; kill hook runs, or killing the old shell will kill its viewport.
-          (unless (eq viewport (agent-shell-viewport--buffer :shell-buffer old :existing-only t))
+          (unless (eq viewport (agent-shell-studio-compat--viewport old))
             (error "Original viewport changed during handoff"))
           (when viewport
             (with-current-buffer viewport
@@ -403,7 +375,7 @@ If STOP, retain the source without attempting a recovery."
      ((active-minibuffer-window) (agent-shell-studio-relocate--schedule job))
      ((null new)
       (agent-shell-studio-relocate--check-input
-       old (agent-shell-viewport--buffer :shell-buffer old :existing-only t))
+       old (agent-shell-studio-compat--viewport old))
       (when (eq job agent-shell-studio-relocate--job)
         (when (plist-get job :cancel) (error "Cancelled"))
         (when (bound-and-true-p agent-shell-studio-state--restore-job)
@@ -445,9 +417,9 @@ Wait for the old worker to exit before starting another.  On startup
 failure, try once in the original directory.  If a draft appears or the
 old worker does not exit before timeout, stop and retain the transcript."
   (interactive
-   (progn (agent-shell-studio-relocate--check-capabilities)
+   (progn (agent-shell-studio-compat--check-relocation)
           (list (read-directory-name "Relocate agent session to: " nil nil t))))
-  (agent-shell-studio-relocate--check-capabilities)
+  (agent-shell-studio-compat--check-relocation)
   (agent-shell-studio-relocate--check-available)
   (let* ((directory (agent-shell-studio-relocate--local-directory directory))
          (old (agent-shell-studio-relocate--source))
@@ -458,7 +430,7 @@ old worker does not exit before timeout, stop and retain the transcript."
          (config (agent-shell-get-config old))
          (claim (cons (map-elt config :identifier) sid))
          (worker (agent-shell-studio-relocate--live-worker old))
-         (viewport (agent-shell-viewport--buffer :shell-buffer old :existing-only t)))
+         (viewport (agent-shell-studio-compat--viewport old)))
     (when (file-equal-p source directory) (user-error "Session is already in that directory"))
     (unless (and worker
                  (agent-shell-initialized-p :shell-buffer old)
@@ -489,7 +461,7 @@ old worker does not exit before timeout, stop and retain the transcript."
                    (eq (agent-shell-status :shell-buffer old) 'ready)
                    (not (agent-shell-studio-agent--prompt-request-active-p (agent-shell-studio-compat--state old))))
         (user-error "Source session changed before relocation"))
-      (agent-shell-studio-relocate--check-input old (agent-shell-viewport--buffer :shell-buffer old :existing-only t))
+      (agent-shell-studio-relocate--check-input old (agent-shell-studio-compat--viewport old))
       (agent-shell-studio-compat--check-session-writer (car claim) sid worker)
       (agent-shell-studio-relocate--check-available)
       (setq agent-shell-studio-relocate--job job)

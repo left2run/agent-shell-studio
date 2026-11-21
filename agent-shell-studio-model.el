@@ -297,7 +297,7 @@ summaries.")
   "Whether BUF or its existing Agent Shell viewport is on screen."
   (and (buffer-live-p buf)
        (or (get-buffer-window buf t)
-           (when-let* ((view (agent-shell-viewport--buffer :shell-buffer buf :existing-only t)))
+           (when-let* ((view (agent-shell-studio-compat--viewport buf)))
              (get-buffer-window view t)))))
 
 (defun agent-shell-studio--shell-fields (buf)

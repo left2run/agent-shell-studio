@@ -156,20 +156,7 @@ Return nil when DURATION is nil."
     (propertize (agent-shell-studio-agent--format-duration duration)
                 'face 'shadow)))
 
-(defun agent-shell-studio-agent--get-context-usage (buffer)
-  "Return propertised context-usage string for BUFFER, or nil."
-  (with-current-buffer buffer
-    (when (bound-and-true-p agent-shell-show-context-usage-indicator)
-      (let* ((usage (map-elt (agent-shell-studio-compat--state) :usage))
-             (context-used (and usage (map-elt usage :context-used)))
-             (context-size (and usage (map-elt usage :context-size))))
-        (when (and context-used context-size (> context-size 0))
-          (let ((percentage (/ (* 100.0 context-used) context-size)))
-            (propertize (format "%s/%s (%d%%)"
-                                (agent-shell--format-number-compact context-used)
-                                (agent-shell--format-number-compact context-size)
-                                percentage)
-                        'face (agent-shell--context-usage-face percentage))))))))
+(defalias 'agent-shell-studio-agent--get-context-usage #'agent-shell-studio-compat--context-usage)
 
 (defun agent-shell-studio-agent--get-status (buffer)
   "Return the raw Agent Shell status for BUFFER as a lowercase string."
@@ -232,9 +219,7 @@ Return nil when DURATION is nil."
 
 (defun agent-shell-studio-agent--get-session-mode (buffer)
   "Return current session mode name for BUFFER, or \"-\"."
-  (let* ((session (map-elt (agent-shell-studio-compat--state buffer) :session))
-         (id (map-elt session :mode-id)))
-    (or (and id (agent-shell--resolve-session-mode-name id (map-elt session :modes))) "-")))
+  (or (agent-shell-get-mode-name (agent-shell-studio-compat--state buffer)) "-"))
 
 (defun agent-shell-studio-agent--get-model-id (buffer)
   "Return current model display name for BUFFER, or \"-\"."

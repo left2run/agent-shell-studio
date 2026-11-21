@@ -99,7 +99,7 @@
   (dolist (fn '(agent-shell--start agent-shell--new-shell agent-shell--read-shell-buffer
                 agent-shell--shell-buffer agent-shell--get-files-context agent-shell--project-files
                 agent-shell-insert agent-shell--current-shell agent-shell-viewport--buffer
-                agent-shell--emit-event agent-shell--shutdown agent-shell--resolve-session-mode-name))
+                agent-shell--emit-event agent-shell--shutdown agent-shell-get-mode-name))
     (unless (fboundp fn) (error "Unavailable Agent Shell API: %s" fn)))
   ;; Do not start a process or prompt for a provider just to test launch keywords.
   (dolist (spec '((agent-shell--start "CONFIG" "SESSION-ID" "SESSION-STRATEGY" "NEW-SESSION" "NO-FOCUS")
@@ -141,6 +141,8 @@
     (agent-shell--shutdown))
   (message "Agent Shell: launch, targeted file insertion, viewport lookup, event dispatch and shutdown OK")
   (let ((relocation (and (fboundp 'agent-shell-initialized-p)
+                         (boundp 'agent-shell-viewport--suffix)
+                         (boundp 'agent-shell-viewport--compose-snapshot)
                          (fboundp 'agent-shell--input) (zerop (car (func-arity #'agent-shell--input)))
                          (studio-build-keywords-p 'agent-shell--start '("CWD")))))
     (message "Agent Shell relocation prerequisites: %s" (if relocation "available" "unavailable"))

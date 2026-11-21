@@ -229,6 +229,20 @@
       (should-not (string-match-p "10/100" (buffer-string)))
       (should (eq 'cached (gethash first-dir agent-shell-studio--magit-fields-cache))))))
 
+(ert-deftest agent-shell-studio-ui/provider-mode-option-supplies-the-display-name ()
+  (with-temp-buffer
+    (setq-local agent-shell--state
+                '((:config-options . (((:id . "mode") (:category . "mode") (:current-value . "ask")
+                                       (:options . (((:value . "ask") (:name . "Ask first")))))))))
+    (should (equal "Ask first" (agent-shell-studio-agent--get-session-mode (current-buffer))))))
+
+(ert-deftest agent-shell-studio-ui/missing-optional-usage-formatter-does-not-break-refresh ()
+  (with-temp-buffer
+    (let ((agent-shell-show-context-usage-indicator t))
+      (setq-local agent-shell--state '((:usage (:context-used . 10) (:context-size . 100))))
+      (cl-letf (((symbol-function 'agent-shell--format-number-compact) nil))
+        (should-not (agent-shell-studio-agent--get-context-usage (current-buffer)))))))
+
 (deftheme agent-shell-studio-ui-test)
 (defface agent-shell-studio-ui-test-status '((t (:foreground "red")))
   "Controlled status colour for the disposable sidebar.")

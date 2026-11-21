@@ -11,6 +11,7 @@
 ;;; Code:
 
 (require 'agent-shell)
+(require 'help-fns)
 (require 'map)
 (require 'seq)
 
@@ -72,6 +73,66 @@ An exiting process keeps its claim even if its buffer or relocation is gone."
     (when (buffer-live-p buffer)
       (with-current-buffer buffer (setq-local agent-shell-cwd-function resolve)))
     buffer))
+
+(defun agent-shell-studio-compat--check-relocation ()
+  "Reject Agent Shell versions unable to resume with an explicit directory."
+  ;; A byte-compiled cl-defun can have only an opaque &rest arglist.
+  ;; Its generated usage signature retains the actual accepted keywords.
+  (let* ((fn 'agent-shell--start)
+         (usage (and (fboundp fn)
+                     (car (help-split-fundoc (or (documentation fn t) "") fn))))
+         (keys (and usage (split-string (upcase usage) "[ ()\n\t]+" t))))
+    (unless (and (fboundp 'agent-shell-initialized-p)
+                 (boundp 'agent-shell-viewport--suffix)
+                 (boundp 'agent-shell-viewport--compose-snapshot)
+                 (seq-every-p #'fboundp '(agent-shell-status agent-shell-session-id
+                                       agent-shell-get-config agent-shell--input
+                                       agent-shell--shutdown agent-shell-subscribe-to
+                                       agent-shell-unsubscribe agent-shell-viewport--buffer))
+                 (cl-subsetp '("&KEY" "CONFIG" "CWD" "SESSION-ID" "SESSION-STRATEGY"
+                               "NEW-SESSION" "NO-FOCUS")
+                             keys :test #'equal))
+      (user-error "Relocation needs Agent Shell with initialized-p and a :cwd resume constructor (e.g. 0.98.2)")))
+  t)
+
+(defun agent-shell-studio-compat--viewport (shell)
+  "Return SHELL's existing viewport, without creating one."
+  (agent-shell-viewport--buffer :shell-buffer shell :existing-only t))
+
+(defun agent-shell-studio-compat--viewport-name (shell)
+  "Return the upstream name for SHELL's associated viewport."
+  (concat (buffer-name shell) agent-shell-viewport--suffix))
+
+(defun agent-shell-studio-compat--compose-draft-p ()
+  "Whether the current viewport has a visible or saved compose draft."
+  (or (and (derived-mode-p 'agent-shell-viewport-edit-mode) (not (string-blank-p (buffer-string))))
+      (not (string-blank-p (or (map-elt agent-shell-viewport--compose-snapshot :content) "")))))
+
+(defun agent-shell-studio-compat--shell-draft-p ()
+  "Whether unsent input could be lost by closing the current shell."
+  (or (map-elt (agent-shell-studio-compat--state) :pending-prompts)
+      (if (or (and (markerp comint-accum-marker) (marker-position comint-accum-marker))
+              (get-buffer-process (current-buffer)))
+          (agent-shell--input)
+        ;; A constructor may fail before Shell Maker creates its display.
+        (> (buffer-size) 0))))
+
+(defun agent-shell-studio-compat--context-usage (buffer)
+  "Return propertised context-usage string for BUFFER, or nil."
+  (with-current-buffer buffer
+    (when (and (bound-and-true-p agent-shell-show-context-usage-indicator)
+               (fboundp 'agent-shell--format-number-compact)
+               (fboundp 'agent-shell--context-usage-face))
+      (let* ((usage (map-elt (agent-shell-studio-compat--state) :usage))
+             (context-used (and usage (map-elt usage :context-used)))
+             (context-size (and usage (map-elt usage :context-size))))
+        (when (and context-used context-size (> context-size 0))
+          (let ((percentage (/ (* 100.0 context-used) context-size)))
+            (propertize (format "%s/%s (%d%%)"
+                                (agent-shell--format-number-compact context-used)
+                                (agent-shell--format-number-compact context-size)
+                                percentage)
+                        'face (agent-shell--context-usage-face percentage))))))))
 
 (defun agent-shell-studio-compat--current-shell ()
   "Return the current shell or viewport's shell without prompting or creating."
