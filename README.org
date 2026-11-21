@@ -1,5 +1,202 @@
 #+title: Agent Shell Studio
 
+Agent Shell Studio organises AI coding sessions, Git worktrees and
+terminals into Emacs workspaces you can save and restore.
+
+A repository and its linked Git worktrees share a workspace card.
+Non-Git directories work too. You can switch Git tabs while keeping
+your conversation open and switch agents without moving your terminal
+away from the selected checkout.
+
+* Try it
+
+You need Emacs 29.1 or later, [[https://github.com/xenodium/agent-shell][Agent Shell]], and
+[[https://magit.vc/][Magit]]. Have at least one Agent Shell or Magit status buffer open to see a
+card. No agent service is needed to browse an existing Git workspace. The
+package does not install agents, set credentials, or bind global keys.
+
+With dependencies installed, build the archive with =make package=, then
+use =M-x package-install-file= to install the tar file from =.build/archive/= in the Emacs
+profile where you want to try it. For a source checkout instead:
+
+#+begin_src emacs-lisp
+(add-to-list 'load-path "~/Code/agent-shell-studio")
+(require 'agent-shell-studio)
+#+end_src
+
+Run =M-x agent-shell-studio=. Browse with the arrow keys or =C-n= / =C-p=.
+=RET= on a workspace enters it and applies its layout; =RET= on a child
+focuses that buffer. Escape returns to the workspace headers. =?= shows the
+sidebar commands. =/= jumps by name, =g= refreshes Git status, and =TAB=
+toggles collapsing the other cards. Agent tabs follow recent prompts; you
+can reorder workspaces with =M-n= / =M-p= and Git tabs with =C-M-S-n= /
+=C-M-S-p=. =N= names a chat and =n= names the workspace.
+
+Loading Studio does not start its global mode. Opening the sidebar or
+invoking an integration starts tracking. Hiding the sidebar stops visual
+polling, not Agent Shell event tracking. Use =M-x agent-shell-studio-global-mode=
+to disable tracking; your shell, editor, and Magit buffers stay open.
+
+* Configure
+
+See =M-x customize-group RET agent-shell-studio=. The following example
+puts the sidebar on the left and adds optional global shortcuts:
+
+#+begin_src emacs-lisp
+(setq agent-shell-studio-side 'left
+      agent-shell-studio-width 55
+      agent-shell-studio-jump-split-by-type t
+      agent-shell-studio-downloads-directory "~/Downloads/")
+(keymap-global-set "M-U" #'agent-shell-studio)
+(keymap-global-set "M-J" #'agent-shell-studio-jump)
+(keymap-global-set "M-A" #'agent-shell-studio-toggle-agent-shell)
+(keymap-global-set "M-E" #'agent-shell-studio-toggle-editor)
+(keymap-global-set "M-M" #'agent-shell-studio-toggle-magit)
+(keymap-global-set "M-T" #'agent-shell-studio-toggle-terminal)
+#+end_src
+
+Browse with ordinary completion, or enable split-by-type and install Helm
+for a grouped candidate list including Needs Attention and Working.
+Nerd Icons and graphical images are optional. Use =v= in the sidebar to
+cycle styles; =C-u v= chooses one. =L= changes one workspace's layout.
+Hiding a pane is independent of whether its buffer currently exists.
+
+* Slots and virtual workspaces
+
+In the sidebar, =S= saves a named slot, =R= restores one, and =D= deletes
+one after confirmation. Slots default to =agent-shell-studio/slots/= under
+=user-emacs-directory=. Restoration runs one component at a time on the
+frame that invoked it. =M-x agent-shell-studio-state-restore-cancel= stops
+the remaining work without killing already restored buffers. A missing
+checkout, unavailable backend, or unsupported agent is reported without
+discarding the other workspaces.
+
+You cannot overwrite or delete the slot currently being restored. Wait
+for relocation or recovery to finish before saving: during that handoff,
+two buffers may temporarily represent one conversation. Turning off
+=agent-shell-studio-state-restore-applies-layout= restores remembered
+Agent and Magit selections without rearranging your windows.
+
+An agent can be listed on more than one card. Studio stores one agent record
+per live buffer and references it from each card. Restore starts it once.
+Two separately started buffers are not collapsed just because their labels
+or working directories match. Temporary shells are never saved, including
+ones also shown by a provider. Downloads sessions are persistent; use
+=M-x agent-shell-studio-new-downloads-shell= to honour a customised directory.
+
+A slot records each terminal's launch directory, not its running process
+or scrollback.
+
+* Terminal backends
+
+Ghostel is the default; install it separately to create Ghostel terminals.
+Set =agent-shell-studio-terminal-backend= to nil for no terminal pane.
+Selecting a checkout looks up its existing terminal; it never creates one.
+Use =M-x agent-shell-studio-toggle-terminal= or =agent-shell-studio-ensure-terminal=
+to create one. Lookup uses the /launch/ directory, not the buffer's current
+directory or a shared basename. If Studio cannot identify an existing
+terminal's launch directory, use =M-x agent-shell-studio-attach-terminal=
+to specify it.
+
+A backend supplies predicates and a constructor that returns a live buffer
+without taking focus. The optional discovery function returns a /stable/
+launch directory, or nil if unknown. Studio records ownership itself for
+buffers its constructor creates. For example, this is a minimal backend for
+the built-in Eshell:
+
+#+begin_src emacs-lisp
+(require 'agent-shell-studio-terminal)
+(defun my-studio-eshell-create (directory)
+  (require 'eshell)
+  (require 'esh-mode)
+  (let ((buffer (generate-new-buffer "*studio eshell*")))
+    (with-current-buffer buffer
+      (setq default-directory directory)
+      (eshell-mode))
+    buffer))
+(agent-shell-studio-register-terminal-backend
+ 'eshell
+ :available-p (lambda () (locate-library "eshell"))
+ :buffer-p (lambda (buffer)
+             (with-current-buffer buffer (derived-mode-p 'eshell-mode)))
+ :create #'my-studio-eshell-create)
+(setq agent-shell-studio-terminal-backend 'eshell)
+#+end_src
+
+Use =(agent-shell-studio-terminal-for-directory directory)= for a lookup
+with no window changes. Switching backends does not kill existing terminals.
+Restoration uses the backend configured on the restoring machine.
+
+* Send to an agent
+
+From an editor buffer, send a region or file to the agent shown in the
+current frame's layout. If the layout does not identify a single agent,
+Studio asks which shell to use. For example, to put both commands on keys:
+
+#+begin_src emacs-lisp
+(keymap-global-set "C-c a r" #'agent-shell-studio-state-send-region-to-layout-agent-shell)
+(keymap-global-set "C-c a f" #'agent-shell-studio-state-send-file-to-layout-agent-shell)
+#+end_src
+
+Type =M-x agent-shell-studio-state-send-= and press =TAB= for other choices,
+including screenshots, clipboard images, and shell command output.
+=M-x agent-shell-studio-relocate= resumes an idle session in another local
+directory. Relocation, traffic export, and the Codex planning toggle require
+features that Agent Shell 0.84.1 does not provide.
+
+For a remote shell, the command-output action requires Agent Shell
+0.98.2 or newer. Studio refuses the action on older releases rather than
+silently executing your command on the local machine.
+
+On 0.84.1, enable =(agent-shell-studio-global-mode 1)= before starting
+shells if you intend to restore a slot over them. That release emits an
+initialisation-complete event but cannot reliably report it afterwards.
+If Studio missed the event it can time out rather than treating a partially
+initialised shell as ready. The newer supported API can query readiness.
+
+* Extend Studio
+
+A custom command can get the selected agent buffer with
+=(plist-get (agent-shell-studio-current-selection) :agent-buffer)=.
+To find a particular pane, inspect the =agent-shell-studio-layout-role=
+window parameter. Its values are =:agent-shell=, =:editor=, =:magit=,
+and =:terminal=.
+
+To change how the sidebar groups or labels sessions, register a provider
+on one of these hooks with =add-hook=. Each hook uses the first non-nil result.
+Return nil to decline, and use cached data: these functions run during
+redisplay.
+
+| Hook                                                 | Arguments                 | Result                          |
+|------------------------------------------------------+---------------------------+---------------------------------|
+| =agent-shell-studio-shell-workspaces-functions=      | Buffer                    | Ordered workspace directory IDs |
+| =agent-shell-studio-shell-parent-functions=          | Buffer, candidate buffers | A parent among the candidates   |
+| =agent-shell-studio-shell-session-display-functions= | Buffer, user label        | =(id-string . title)=           |
+
+To customise what a slot saves, set =agent-shell-studio-state-capture-workspaces-function=.
+Return one record per workspace with =:id=, =:directory=, =:layout=,
+=:agent-buffers=, =:magit-buffers=, and =:terminal-directories=.
+Use =:selected-agent= or =:selected-magit= to choose a buffer.
+An explicit =nil= saves an empty selection.
+
+* Development
+
+=make test= runs ERT, =make lint= checks Lisp documentation, packaging and
+byte compilation, and =make package= builds and smoke-installs an archive.
+Tests and packaging use disposable Emacs state. No user init, saved slot,
+or agent account is part of the test suite.
+
+#+begin_src sh
+make test                         # locked Agent Shell 0.84.1, without Helm
+make test-helm                    # exercise the optional Helm UI
+STUDIO_AGENT_VERSION=0.98.2 make test
+STUDIO_ELPA="$HOME/.emacs.d/elpa" make test  # copy local dependencies instead
+#+end_src
+
+The lock file pins dependency releases and checksums. The first locked run
+needs a network connection; subsequent runs can use =STUDIO_OFFLINE=1=.
+Use =EMACS=/path/to/emacs= to test a different binary.
+
 * Licence and credits
 
 Agent Shell Studio is an independent extension by Alexander Dergachev,
