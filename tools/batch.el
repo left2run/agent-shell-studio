@@ -264,8 +264,10 @@
         (error "Installed package or generated autoloads missing"))
       (unless (and (autoloadp (symbol-function name)) (commandp name))
         (error "Missing interactive entry autoload for %s" name))
-      (when (bound-and-true-p agent-shell-studio-global-mode)
-        (error "Studio enabled itself on install"))
+      (require 'agent-shell-studio-picker)
+      (when (or (featurep 'agent-shell-studio) (featurep 'helm)
+                (bound-and-true-p agent-shell-studio-global-mode))
+        (error "Loading the installed picker activated the controller, Helm or tracking"))
       (save-window-excursion
         (let ((original (window-buffer)) (window-min-width 1))
           (funcall name)

@@ -232,6 +232,11 @@ An explicit =nil= saves an empty selection.
 
 * Development
 
+The main library owns commands and tracking. The model collects live data
+into named display rows; the renderer turns those rows into cards, and the
+picker presents the same data through native completion or optional Helm.
+Keep calls to private Agent Shell APIs in =agent-shell-studio-compat.el=.
+
 Building and testing the checkout require Make, Python 3.9+ and Emacs.
 Git must be available to run the Git checks. Fetching uncached locked
 sources needs =curl=; historical ELPA archives served as =.tar.lz= also
