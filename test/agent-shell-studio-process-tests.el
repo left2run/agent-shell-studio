@@ -187,6 +187,26 @@
         (map-put! state :tool-calls '((1 . ((:status . "completed") (:permission-request-id . 3)))))
         (should-not (equal (agent-shell-studio-agent--get-combined-status buf) "Waiting"))))))
 
+(ert-deftest agent-shell-studio-process/permission-without-status-needs-attention ()
+  (agent-shell-studio-process-tests--with-worker
+    (write-region "" nil (expand-file-name "request-permission" wmt-root) nil 'silent)
+    (let ((buf (agent-shell-studio-process-tests--start wmt-root config)))
+      (with-current-buffer buf
+        (goto-char (point-max))
+        (insert "read a file")
+        (call-interactively #'shell-maker-submit)
+        (agent-shell-studio-process-tests--wait
+         (lambda () (map-nested-elt (agent-shell-studio-compat--state buf)
+                                    '(:tool-calls "read" :permission-request-id)))))
+      (should (equal "waiting" (agent-shell-studio-agent--get-status buf)))
+      (should (equal "1" (agent-shell-studio-agent--count-pending-permissions buf)))
+      (agent-shell-studio-select)
+      (with-current-buffer (agent-shell-studio--buffer)
+        (agent-shell-studio-refresh)
+        (let ((row (seq-find (lambda (entry) (eq buf (map-elt entry :child))) (agent-shell-studio--jump-rows))))
+          (should (agent-shell-studio--jump-attention-row-p row))
+          (should-not (agent-shell-studio--jump-working-row-p row)))))))
+
 (defun agent-shell-studio-process-tests--restore (slot)
   "Restore SLOT to completion and return its reported failures."
   (agent-shell-studio-state-restore slot)

@@ -34,6 +34,13 @@ def main():
         elif method == "session/new":
             result = {"sessionId": str(os.getpid())}
         elif method == "session/prompt":
+            if os.path.isfile("request-permission"):
+                print(json.dumps({"jsonrpc": "2.0", "id": 42, "method": "session/request_permission",
+                                  "params": {"sessionId": params["sessionId"],
+                                             "toolCall": {"toolCallId": "read", "title": "Read", "kind": "read"},
+                                             "options": [{"optionId": "once", "name": "Allow",
+                                                          "kind": "allow_once"}]}}), flush=True)
+                continue
             result = {"stopReason": "end_turn"}
         with open(trace, "a", encoding="utf-8") as log:
             print(json.dumps({"method": method, "pid": os.getpid(), "directory": os.getcwd(),

@@ -192,14 +192,8 @@ Return nil when DURATION is nil."
                  (or (not acp-proc)
                      (and (processp acp-proc) (not acp-process-alive))))
             "killed")
-           ((and process-alive (agent-shell-studio-compat--pending-form-p state))
-            "waiting")
-           ((and process-alive
-                 (seq-find (lambda (tc)
-                             (and (member (map-elt (cdr tc) :status)
-                                          '("pending" "in_progress"))
-                                  (map-elt (cdr tc) :permission-request-id)))
-                           (map-elt state :tool-calls)))
+           ((and process-alive (or (agent-shell-studio-compat--pending-form-p state)
+                                   (> (agent-shell-studio-agent--pending-permission-count state) 0)))
             "waiting")
            ;; Background tools can outlive a turn.  The prompt stays active
            ;; even if a concurrent ACP error clears Shell Maker's busy flag.
@@ -249,22 +243,22 @@ Return nil when DURATION is nil."
         (agent-shell-get-model-name state))
       "-"))
 
+(defun agent-shell-studio-agent--pending-permission-count (state)
+  "Count unanswered permissions in STATE, excluding replayed tool history."
+  (let ((turn (agent-shell-studio-agent--prompt-request-active-p state)))
+    (seq-count (lambda (entry)
+                 (let* ((call (cdr entry)) (status (map-elt call :status)))
+                   (and (map-elt call :permission-request-id)
+                        (or (member status '("pending" "in_progress"))
+                            (and (null status) turn)))))
+               (map-elt state :tool-calls))))
+
 (defun agent-shell-studio-agent--count-pending-permissions (buffer)
   "Return the pending permission count for BUFFER as text, or \"-\" if none."
-  (let ((calls (map-elt (agent-shell-studio-compat--state buffer) :tool-calls)))
-    (if calls
-        (let ((count 0))
-          (map-do
-           (lambda (_id data)
-             (when (and (map-elt data :permission-request-id)
-                        (equal (map-elt data :status) "pending"))
-               (setq count (1+ count))))
-           calls)
-          (if (> count 0)
-              (propertize (number-to-string count)
-                          'face 'warning
-                          'font-lock-face 'warning)
-            "-"))
+  (let ((count (agent-shell-studio-agent--pending-permission-count
+                (agent-shell-studio-compat--state buffer))))
+    (if (> count 0)
+        (propertize (number-to-string count) 'face 'warning 'font-lock-face 'warning)
       "-")))
 
 (defvar-local agent-shell-studio-agent--label nil
