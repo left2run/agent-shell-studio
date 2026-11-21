@@ -93,6 +93,57 @@
       (should (equal (mapcar #'cdr (agent-shell-studio--positions entries))
                      (list a b c g h))))))
 
+(ert-deftest agent-shell-studio-family/only-agents-reach-the-membership-provider ()
+  (wmft--with-family
+    (let ((agent-shell-studio-shell-workspaces-functions
+           (list (lambda (buf)
+                   (unless (provided-mode-derived-p (buffer-local-value 'major-mode buf)
+                                                    'agent-shell-mode)
+                     (ert-fail (list 'not-an-agent buf)))
+                   (when (eq buf b) (list main wt2))))))
+      (let ((children (agent-shell-studio--magits (cdr (assoc main (agent-shell-studio--entries))))))
+        (should (equal (mapcar (lambda (child) (aref child 5)) children) (list main wt)))))))
+
+(ert-deftest agent-shell-studio-family/own-membership-preserves-linked-launch-directory ()
+  (wmft--with-family
+    (let* ((other (concat root "other/"))
+           (actual (concat wt "src/"))
+           (agent-shell-studio-shell-workspaces-functions
+            (list (lambda (buf) (when (eq buf b) (list main other))))))
+      (make-directory other)
+      (make-directory actual)
+      (with-current-buffer b (setq default-directory actual))
+      (should (equal (agent-shell-studio-shell-workspace-ids b) (list main other)))
+      (should (equal (agent-shell-studio--buffer-dir b main) actual))
+      (should (equal (agent-shell-studio--checkout b main) wt))
+      (should (equal (agent-shell-studio--checkout b other) other))
+      (should (equal (agent-shell-studio--checkout h main) wt)))))
+
+(ert-deftest agent-shell-studio-family/remote-home-membership-keeps-its-spelling ()
+  (let ((remote "/ssh:studio.invalid:~/project/")
+        (agent-shell-studio-shell-workspaces-functions nil))
+    (with-temp-buffer
+      (setq major-mode 'agent-shell-mode default-directory remote)
+      (cl-letf (((symbol-function 'tramp-maybe-open-connection)
+                 (lambda (&rest _) (ert-fail "Remote discovery attempted a connection"))))
+        (should (equal (agent-shell-studio-shell-workspace-ids (current-buffer)) (list remote)))
+        (should (equal (agent-shell-studio--checkout (current-buffer) remote) remote))
+        (should (equal (agent-shell-studio--canonical-dir remote) remote))))))
+
+(ert-deftest agent-shell-studio-family/warm-collection-bounds-directory-lookups ()
+  (wmft--with-family
+    (agent-shell-studio--entries)
+    (let ((resolve (symbol-function 'agent-shell-studio-repository--canonical-directory))
+          (main-lookups 0))
+      (cl-letf (((symbol-function 'agent-shell-studio-repository--git)
+                 (lambda (&rest _) (ert-fail "Idle collection spawned Git")))
+                ((symbol-function 'agent-shell-studio-repository--canonical-directory)
+                 (lambda (dir)
+                   (when (equal dir main) (cl-incf main-lookups))
+                   (funcall resolve dir))))
+        (should (= 1 (length (agent-shell-studio--entries))))
+        (should (<= main-lookups 1))))))
+
 (ert-deftest workspace-family/agent-switch-preserves-other-windows ()
   "Changing a chat must not rebuild the layout or reset other pane points."
   (wmft--with-family
@@ -432,7 +483,7 @@
       (puthash sub "Agent" agent-shell-studio--layout-overrides)
       (setq agent-shell-studio-card--selected-id sub)
       (should (zerop (call-process "git" nil nil nil "-C" repo "init" "--quiet")))
-      (agent-shell-studio-repository-clear-cache)
+      (agent-shell-studio-repository-notice-checkout repo)
       (agent-shell-studio--entries)
       (should (equal agent-shell-studio-card--selected-id repo))
       (should (= (gethash repo agent-shell-studio--project-order) 1))

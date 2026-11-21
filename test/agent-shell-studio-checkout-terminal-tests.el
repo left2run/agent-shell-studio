@@ -167,4 +167,39 @@
                                 (member main (plist-get entry :terminal-directories)))
                               owned))))))
 
+(ert-deftest agent-shell-studio-terminal/case-alias-capture-and-exclusion ()
+  (wmtt--with-terminals
+    (let* ((alias (concat root "MAIN/"))
+           (records (list (list :id main :directory main :magit-buffers (list g))
+                          (list :id "virtual:downloads" :directory alias :agent-buffers (list a)))))
+      (skip-unless (file-equal-p main alias))
+      (let ((owned (agent-shell-studio--assign-terminal-owners records)))
+        (should-not (seq-some (lambda (dir) (file-equal-p main dir))
+                              (plist-get (car owned) :terminal-directories)))
+        (should (equal (plist-get (cadr owned) :terminal-directories) (list main))))
+      (with-current-buffer a (setq default-directory alias))
+      (agent-shell-studio--register-temporary-shell a)
+      (should-not
+       (seq-some (lambda (record) (seq-some (lambda (dir) (file-equal-p main dir))
+                                             (plist-get record :terminal-directories)))
+                 (agent-shell-studio--assign-terminal-owners records))))))
+
+(ert-deftest agent-shell-studio-terminal/fallback-model-uses-surviving-checkout ()
+  (wmtt--with-terminals
+    (puthash main h agent-shell-studio--last-magit)
+    (should (eq linked-terminal
+                (alist-get :terminal (plist-get (agent-shell-studio--selection-context main b)
+                                                :role-buffers))))
+    (kill-buffer h)
+    (setq agent-shell-studio-card--entries (agent-shell-studio--entries))
+    (let ((roles (plist-get (agent-shell-studio--selection-context main b) :role-buffers)))
+      (should (eq (alist-get :agent-shell roles) b))
+      (should (eq (alist-get :magit roles) g))
+      (should (eq (alist-get :terminal roles) terminal)))
+    (kill-buffer g)
+    (setq agent-shell-studio-card--entries (agent-shell-studio--entries))
+    (should-not (gethash main agent-shell-studio--last-magit))
+    (should-not (alist-get :magit (plist-get (agent-shell-studio--selection-context main b)
+                                             :role-buffers)))))
+
 (provide 'agent-shell-studio-checkout-terminal-tests)

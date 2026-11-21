@@ -129,6 +129,54 @@
       (should (equal (agent-shell-studio-repository-context main)
                      `(:id ,main :checkout ,main :main ,main))))))
 
+(ert-deftest agent-shell-studio-repository-context/linked-without-resolvable-main ()
+  "Bare and separate metadata group by common directory, never by sibling order."
+  (dolist (bare '(t nil))
+    (agent-shell-studio-repository-tests--with-temp-dir (root)
+      (let ((main (concat root "source/"))
+            (common (concat root "metadata/"))
+            (one (concat root "one/"))
+            (two (concat root "two/")))
+        (make-directory main)
+        (unless bare
+          (agent-shell-studio-repository-tests--git
+           main "init" "--quiet" "--separate-git-dir" (directory-file-name common)))
+        (agent-shell-studio-repository-tests--init main)
+        (when bare
+          (agent-shell-studio-repository-tests--git root "clone" "--quiet" "--bare" main common))
+        (dolist (checkout (list one two))
+          (agent-shell-studio-repository-tests--git
+           (if bare common main) "worktree" "add" "--quiet" "--detach" checkout))
+        (dolist (order (list (list one two) (list two one)))
+          (agent-shell-studio-repository-clear-cache)
+          (dolist (checkout (if bare order (append order (list main))))
+            (let ((context (agent-shell-studio-repository-context checkout)))
+              (should (equal (plist-get context :checkout) checkout))
+              (should (equal (plist-get context :id) common))
+              (should-not (equal (plist-get context :main) common)))))
+        (should-not (agent-shell-studio-repository-context common))))))
+
+(ert-deftest agent-shell-studio-repository-context/old-git-porcelain ()
+  "Keep a normal linked checkout grouped if Git rejects NUL porcelain."
+  (agent-shell-studio-repository-tests--with-temp-dir (root)
+    (let ((main (concat root "main checkout/")) (linked (concat root "linked/"))
+          (git (symbol-function 'agent-shell-studio-repository--git)))
+      (agent-shell-studio-repository-tests--init main)
+      (agent-shell-studio-repository-tests--git main "worktree" "add" "--detach" linked)
+      (cl-letf (((symbol-function 'agent-shell-studio-repository--git)
+                 (lambda (dir &rest args)
+                   (unless (and (member "worktree" args) (member "-z" args))
+                     (apply git dir args)))))
+        (should (equal (agent-shell-studio-repository-context linked)
+                       `(:id ,main :checkout ,linked :main ,main)))))))
+
+(ert-deftest agent-shell-studio-repository-context/remote-home-stays-opaque ()
+  (cl-letf (((symbol-function 'tramp-maybe-open-connection)
+             (lambda (&rest _) (ert-fail "Remote home expanded during discovery"))))
+    (let ((default-directory "/ssh:studio.invalid:~/src/"))
+      (should-not (agent-shell-studio-repository-context default-directory))
+      (should-not (agent-shell-studio-repository-context "subdir/")))))
+
 (ert-deftest agent-shell-studio-repository-context/symlink ()
   "Return canonical paths when entered through symlink aliases."
   (agent-shell-studio-repository-tests--with-temp-dir (directory)

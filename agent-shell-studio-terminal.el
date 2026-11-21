@@ -70,15 +70,31 @@ Replacing callbacks does not change existing terminal ownership."
     (agent-shell-studio-ghostel--register))
   (alist-get agent-shell-studio-terminal-backend agent-shell-studio-terminal--backends))
 
+(defvar agent-shell-studio-terminal--directory-names
+  (make-hash-table :test #'equal :weakness 'value)
+  "Live canonical spellings of local directories keyed by filesystem identity.")
+
+(defun agent-shell-studio-terminal--local-directory (path)
+  "Return a usable, shared spelling for absolute local PATH."
+  (let* ((name (file-name-as-directory (file-truename path)))
+         (attrs (file-attributes name))
+         (inode (and attrs (file-attribute-inode-number attrs)))
+         (device (and attrs (file-attribute-device-number attrs))))
+    (if (not (and inode device (eq t (file-attribute-type attrs)))) name
+      (let* ((id (cons device inode))
+             (known (gethash id agent-shell-studio-terminal--directory-names)))
+        ;; The remembered name may have been renamed or its inode recycled.
+        (if (and known (or (equal name known) (file-equal-p name known))) known
+          (puthash id name agent-shell-studio-terminal--directory-names))))))
+
 (defun agent-shell-studio-terminal-canonical-directory (dir)
-  "Return directory DIR with a trailing slash, resolving local symlinks.
+  "Return DIR with a trailing slash, unifying existing local directory aliases.
 Keep a remote path opaque, including a remote home shorthand."
   (unless (and (stringp dir) (not (string-empty-p dir)))
     (user-error "Expected a nonempty terminal directory"))
-  (file-name-as-directory
-   (if (file-remote-p dir) dir
-     (let ((path (expand-file-name dir)))
-       (if (file-remote-p path) path (file-truename path))))))
+  (let ((path (if (file-remote-p dir) dir (expand-file-name dir))))
+    (if (file-remote-p path) (file-name-as-directory path)
+      (agent-shell-studio-terminal--local-directory path))))
 
 (defun agent-shell-studio-terminal--matches-p (backend buffer)
   "Return non-nil if BACKEND recognises live BUFFER and may own it."

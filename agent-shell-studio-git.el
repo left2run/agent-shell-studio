@@ -19,20 +19,24 @@
       (cons "Rebasing" 'font-lock-keyword-face))
      ((magit-merge-in-progress-p)
       (cons "Merging" 'font-lock-keyword-face))
-     ((magit-sequencer-in-progress-p)
+     ((magit-revert-in-progress-p)
+      (cons "Reverting" 'font-lock-keyword-face))
+     ((magit-cherry-pick-in-progress-p)
       (cons "Cherry-pick" 'font-lock-keyword-face))
-     ((magit-anything-modified-p)
-      (cons "Modified" 'warning))
      (t
-      (cons "Clean" 'success)))))
+      ;; One porcelain read covers the index, working tree and untracked
+      ;; files.  A failed status is not evidence of a clean checkout.
+      (with-temp-buffer
+        (cond ((not (eq 0 (magit-git-insert "--no-optional-locks" "status"
+                                            "--porcelain" "--untracked-files=normal")))
+               (cons "Unavailable" 'warning))
+              ((zerop (buffer-size)) (cons "Clean" 'success))
+              (t (cons "Modified" 'warning))))))))
 
 (defun agent-shell-studio-git--get-branch (buffer)
-  "Return the upstream or current branch name for Magit BUFFER.
-Return \"detached HEAD\" when neither is available."
+  "Return the checked-out branch name for Magit BUFFER, or \"detached HEAD\"."
   (with-current-buffer buffer
-    (or (magit-get-upstream-branch)
-        (magit-get-current-branch)
-        "detached HEAD")))
+    (or (magit-get-current-branch) "detached HEAD")))
 
 (defun agent-shell-studio-git--get-ahead-behind (buffer)
   "Return the ahead and behind counts for Magit BUFFER as a string.

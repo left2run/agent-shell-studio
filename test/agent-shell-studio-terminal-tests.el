@@ -192,6 +192,31 @@
           (should-error (agent-shell-studio-ensure-terminal "/tmp/shared/") :type 'user-error)))
       (should (buffer-live-p one)))))
 
+(ert-deftest agent-shell-studio-terminal/local-case-follows-the-volume ()
+  (agent-shell-studio-terminal-test--with 'fake
+    (agent-shell-studio-terminal-test--register 'fake)
+    (let* ((root (make-temp-file "studio-case-" t))
+           (one (expand-file-name "Checkout" root))
+           (two (expand-file-name "CHECKOUT" root)))
+      (unwind-protect
+          (progn
+            (make-directory one)
+            (unless (file-directory-p two) (make-directory two))
+            (let ((first (agent-shell-studio-ensure-terminal one)))
+              (if (file-equal-p one two)
+                  (progn
+                    (should (eq first (agent-shell-studio-ensure-terminal two)))
+                    (should (eq first (agent-shell-studio-attach-terminal first two))))
+                (should-not (eq first (agent-shell-studio-ensure-terminal two)))
+                (should-error (agent-shell-studio-attach-terminal first two) :type 'user-error))))
+        (delete-directory root t)))
+    (cl-letf (((symbol-function 'tramp-maybe-open-connection)
+               (lambda (&rest _) (ert-fail "Remote case comparison opened a connection"))))
+      (let* ((dir "/ssh:studio.invalid:~/Dir") (other "/ssh:studio.invalid:~/dir")
+             (buf (agent-shell-studio-ensure-terminal dir)))
+        (should-not (agent-shell-studio-terminal-for-directory other))
+        (should-error (agent-shell-studio-attach-terminal buf other) :type 'user-error)))))
+
 (ert-deftest agent-shell-studio-terminal/refuses-invalid-registration-and-creation ()
   (agent-shell-studio-terminal-test--with 'fake
     (dolist (args '((nil :available-p always :buffer-p ignore :create ignore)

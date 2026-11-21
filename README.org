@@ -30,7 +30,20 @@ focuses that buffer. Escape returns to the workspace headers. =?= shows the
 sidebar commands. =/= jumps by name, =g= refreshes Git status, and =TAB=
 toggles collapsing the other cards. Agent tabs follow recent prompts; you
 can reorder workspaces with =M-n= / =M-p= and Git tabs with =C-M-S-n= /
-=C-M-S-p=. =N= names a chat and =n= names the workspace.
+=C-M-S-p=. =N= names a conversation and =n= names the workspace.
+
+Studio caches both successful local repository lookups and misses. A new
+Magit status buffer lets Studio retry a previously missed checkout. If you
+run =git init= or change worktrees outside Emacs, press =g= to clear the
+cache and reread Git status. Normal redraws reuse cached status; a Magit
+refresh invalidates the affected checkout. Neither fetches from a Git remote.
+
+For local linked worktrees, discovery
+uses the common Git directory when there is no identifiable main checkout;
+on Git without NUL-delimited worktree listings it tries the older format.
+Remote (TRAMP) checkouts show =Remote= rather than running Git over the
+connection while drawing the sidebar. Explicitly opening or restoring a
+remote checkout can still contact its host.
 
 Loading Studio does not start its global mode. Opening the sidebar or
 invoking an integration starts tracking. Hiding the sidebar stops visual
