@@ -122,7 +122,7 @@
           (should (equal (sort (copy-sequence (aref fields 10)) #'string<) (list one two)))
           (should (eq (alist-get :magit (plist-get context :role-buffers)) b))
           (should (equal (plist-get context :directory) two))
-          (should (member (agent-shell-studio--workspace-label metadata) (list one two)))
+          (should (equal (agent-shell-studio--workspace-label metadata) "store"))
           (should (equal (plist-get (seq-find (lambda (r) (equal (plist-get r :id) metadata))
                                               (agent-shell-studio-capture-workspaces))
                                     :directory) two))
@@ -133,7 +133,7 @@
                 context (agent-shell-studio--selection-context metadata))
           (should (eq (alist-get :magit (plist-get context :role-buffers)) a))
           (should (equal (plist-get context :directory) one))
-          (should (equal (agent-shell-studio--workspace-label metadata) one)))))))
+          (should (equal (agent-shell-studio--workspace-label metadata) "store")))))))
 
 (ert-deftest agent-shell-studio-git/new-magit-retries-a-cached-miss-once ()
   (wmt--with-git-repository

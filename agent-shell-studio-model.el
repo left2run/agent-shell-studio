@@ -434,7 +434,10 @@ Without a provider, preserve its normal filesystem or virtual membership."
    ((equal id agent-shell-studio--temporary-workspace-id) "Temporary")
    ((equal id agent-shell-studio--downloads-workspace-id) "Downloads")
    ((agent-shell-studio-repository-representative id)
-    (agent-shell-studio--selection-dir id (gethash id agent-shell-studio--last-shell)))
+    (let* ((path (directory-file-name id)) (name (file-name-nondirectory path)))
+      (if (equal name ".git")
+          (file-name-nondirectory (directory-file-name (file-name-directory path)))
+        (string-remove-suffix ".git" name))))
    (t id)))
 
 (defun agent-shell-studio--workspace-label (id)
