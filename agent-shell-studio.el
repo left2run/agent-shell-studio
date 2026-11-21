@@ -1093,9 +1093,13 @@ The selected style is included when saving workspace state."
                                 agent-shell-studio-card--entries))
                   ((not (aref (cdr entry) 7))))
         (agent-shell-studio--resync))
+      (agent-shell-studio--reconcile-dead-checkouts)
       (agent-shell-studio--position-at-navigation))))
 
 ;;; --- Selection / navigation ----------------------------------------
+
+(defvar-local agent-shell-studio--selection-frame nil
+  "Frame that last chose the shared sidebar's active workspace.")
 
 (defun agent-shell-studio--resync ()
   "Recompute entries (picking up the new sub-selection) and re-render.
@@ -1108,11 +1112,12 @@ the current navigation target into view."
       (setq agent-shell-studio-card--entries new)
       (agent-shell-studio--show-navigation))))
 
-(defun agent-shell-studio--apply-layout (workspace-id shell)
+(defun agent-shell-studio--apply-layout (workspace-id shell &optional context)
   "Apply the layout for WORKSPACE-ID with SHELL as the Agent selection.
-Retain the views of unchanged panes and restore focus when possible."
+Use already-resolved CONTEXT if supplied.  Retain the views of
+unchanged panes and restore focus when possible."
   (when workspace-id
-    (let* ((context (agent-shell-studio--selection-context workspace-id shell))
+    (let* ((context (or context (agent-shell-studio--selection-context workspace-id shell)))
            (layout (agent-shell-studio--effective-layout workspace-id
                      (plist-get context :directory) (plist-get context :agent-buffer)))
            (orig-window (selected-window))
@@ -1137,6 +1142,42 @@ Retain the views of unchanged panes and restore focus when possible."
                  (select-window (agent-shell-studio-state--layout-window-for-role orig-role)))
                 ((window-live-p orig-window) (select-window orig-window))))))))
 
+(defun agent-shell-studio--replace-pane-buffer (window buffer)
+  "Show BUFFER in WINDOW without changing its dedication or focus."
+  (unless (eq buffer (window-buffer window))
+    (let ((dedicated (window-dedicated-p window)))
+      (unwind-protect
+          (progn (set-window-dedicated-p window nil) (set-window-buffer window buffer))
+        (set-window-dedicated-p window dedicated)))))
+
+(defun agent-shell-studio--reconcile-pane (role buffer)
+  "Update an existing ROLE pane to BUFFER, or collapse it if unavailable."
+  (when-let* ((window (agent-shell-studio-state--layout-window-for-role role)))
+    (cond ((buffer-live-p buffer) (agent-shell-studio--replace-pane-buffer window buffer))
+          ((eq window (window-main-window))
+           (set-window-parameter window 'agent-shell-studio-layout-role nil)
+           (set-window-dedicated-p window nil)
+           (set-window-buffer window (get-buffer-create " *Workspace Empty*")))
+          (t (delete-window window)))))
+
+(defun agent-shell-studio--reconcile-dead-checkouts ()
+  "After collection, repair visible panes whose frame's selected Magit died."
+  (dolist (frame (frame-list))
+    (let* ((selection (frame-parameter frame 'agent-shell-studio-selection))
+           (previous (plist-get selection :magit-buffer)))
+      (when (and previous (not (buffer-live-p previous)))
+        (let* ((id (plist-get selection :workspace-id))
+               (git (agent-shell-studio--default-magit agent-shell-studio-card--entries id))
+               (directory (if git (agent-shell-studio--checkout git) (plist-get selection :directory)))
+               (agent-shell-studio--selecting t))
+          (with-selected-frame frame
+            (agent-shell-studio--reconcile-pane :magit git)
+            (when (agent-shell-studio-state--layout-window-for-role :terminal)
+              (agent-shell-studio--reconcile-pane
+               :terminal (and directory (agent-shell-studio-terminal-for-directory directory)))))
+          (set-frame-parameter frame 'agent-shell-studio-selection
+                               (plist-put selection :magit-buffer git)))))))
+
 (defun agent-shell-studio--sync-terminal (id agent)
   "Update the terminal pane for workspace ID and selected AGENT.
 Use the selected Magit checkout's existing terminal without creating
@@ -1149,11 +1190,7 @@ one or changing the user's hidden-role preference."
                       (agent-shell-studio--role-buffer :terminal context))))
     (cond
      ((and window (buffer-live-p buffer))
-      (unless (eq (window-buffer window) buffer)
-        (let ((dedicated (window-dedicated-p window)))
-          (unwind-protect
-              (progn (set-window-dedicated-p window nil) (set-window-buffer window buffer))
-            (set-window-dedicated-p window dedicated)))))
+      (agent-shell-studio--replace-pane-buffer window buffer))
      ((or window (buffer-live-p buffer)) (agent-shell-studio--apply-layout id agent)))))
 
 (defconst agent-shell-studio--default-layout-choice "Use default (inherit)"
@@ -1166,7 +1203,7 @@ one or changing the user's hidden-role preference."
          (workspace-id
           (with-current-buffer manager
             (agent-shell-studio--require-active-workspace)
-            agent-shell-studio-card--selected-id))
+            (plist-get (agent-shell-studio-current-selection) :workspace-id)))
          (current (and workspace-id
                        (gethash workspace-id
                                 agent-shell-studio--layout-overrides)))
@@ -1196,9 +1233,10 @@ All Agent Shell subtabs under the workspace share this setting."
       (agent-shell-studio--require-active-workspace)
       (unless agent-shell-studio-card--entries
         (agent-shell-studio-card--refresh))
-      (let ((workspace-id (or agent-shell-studio-card--selected-id
-                              (user-error "No workspace selected")))
-            (shell agent-shell-studio--selected-shell))
+      (let* ((context (agent-shell-studio-current-selection))
+             (workspace-id (or (plist-get context :workspace-id)
+                               (user-error "No workspace selected")))
+             (shell (plist-get context :agent-buffer)))
         (if (eq layout :default)
             (remhash workspace-id agent-shell-studio--layout-overrides)
           (puthash workspace-id layout
@@ -1206,7 +1244,7 @@ All Agent Shell subtabs under the workspace share this setting."
         ;; The selected ID did not change, so `agent-shell-studio--select'
         ;; would intentionally skip layout application.  Apply the new
         ;; effective layout directly.
-        (agent-shell-studio--apply-layout workspace-id shell)
+        (agent-shell-studio--apply-layout workspace-id shell context)
         (message "Workspace %s layout → %s"
                  (agent-shell-studio--workspace-label workspace-id)
                  (if (eq layout :default)
@@ -1218,17 +1256,24 @@ All Agent Shell subtabs under the workspace share this setting."
 Family switches apply a full layout; child switches replace only their
 existing tagged role window.  SKIP-LAYOUT updates selection state only."
   (let* ((dir (agent-shell-studio--family-id dir))
-         (family-changed (not (equal agent-shell-studio-card--selected-id dir)))
+         (frame-selection (frame-parameter nil 'agent-shell-studio-selection))
+         (frame-id (plist-get frame-selection :workspace-id))
+         (frame-agent (plist-get frame-selection :agent-buffer))
+         (family-changed (not (equal (if (assoc frame-id agent-shell-studio-card--entries)
+                                         frame-id agent-shell-studio-card--selected-id) dir)))
          (git-p (agent-shell-studio--magit-child-p shell))
          (agent (if git-p
-                    (or (and (not family-changed) agent-shell-studio--selected-shell)
+                    (or (and (equal frame-id dir) (buffer-live-p frame-agent) frame-agent)
+                        (and (not family-changed) (equal dir agent-shell-studio-card--selected-id)
+                             agent-shell-studio--selected-shell)
                         (agent-shell-studio--default-shell agent-shell-studio-card--entries dir))
                   (or shell (agent-shell-studio--default-shell agent-shell-studio-card--entries dir))))
          (role (if git-p :magit :agent-shell))
          (agent-shell-studio--selecting t))
     (when agent (puthash dir agent agent-shell-studio--last-shell))
     (when git-p (puthash dir shell agent-shell-studio--last-magit))
-    (setq agent-shell-studio-card--selected-id dir agent-shell-studio--selected-shell agent
+    (setq agent-shell-studio--selection-frame (selected-frame)
+          agent-shell-studio-card--selected-id dir agent-shell-studio--selected-shell agent
           agent-shell-studio--navigation-id dir
           agent-shell-studio--navigation-role role
           agent-shell-studio--navigation-child (or shell agent
@@ -1237,14 +1282,15 @@ existing tagged role window.  SKIP-LAYOUT updates selection state only."
       (if family-changed (agent-shell-studio--apply-layout dir agent)
         ;; A refresh may already have remembered a fallback while the
         ;; actual pane still shows scratch after its previous buffer died.
-        (when shell
-          (when-let* ((window (agent-shell-studio-state--layout-window-for-role role))
-                      ((not (eq (window-buffer window) shell))))
-            (let ((dedicated (window-dedicated-p window)))
-              (unwind-protect
-                  (progn (set-window-dedicated-p window nil) (set-window-buffer window shell))
-                (set-window-dedicated-p window dedicated)))))
+        (when-let* (shell (window (agent-shell-studio-state--layout-window-for-role role)))
+          (agent-shell-studio--replace-pane-buffer window shell))
         (when git-p (agent-shell-studio--sync-terminal dir agent))))
+    (cond ((equal dir frame-id)
+           (setf (plist-get frame-selection :agent-buffer) agent)
+           (when git-p (setf (plist-get frame-selection :magit-buffer) shell)))
+          ((and skip-layout frame-id)
+           ;; A selection-only restore need not describe the previous layout.
+           (set-frame-parameter nil 'agent-shell-studio-selection nil)))
     ;; Git-only selection must not acknowledge an undisplayed Agent.
     (when (and agent (or (and shell (not git-p))
                          (and (buffer-live-p agent) (get-buffer-window agent t))))
@@ -1283,9 +1329,11 @@ Recover missing family or child cursors without activating a layout."
         (let (first last)
           (cl-loop for line in (plist-get data :lines)
                    for index from 0
-                   when (eq (or (get-text-property 0 'agent-shell-studio-shell line)
+                   when (and (equal (get-text-property 0 'tabulated-list-id line)
+                                    (car target))
+                             (eq (or (get-text-property 0 'agent-shell-studio-shell line)
                                      (get-text-property 0 'agent-shell-studio-magit line))
-                            (cdr target))
+                                 (cdr target)))
                    do (setq first (or first index) last index))
           (when first (cons first last)))
       ;; The family header has two content rows.
@@ -1398,12 +1446,28 @@ the command again to focus the selected Agent or Magit pane if visible."
   "Spec `on-select-changed' hook — card-level selection fell back to DIR."
   (agent-shell-studio--select dir nil))
 
-(defun agent-shell-studio--goto (dir)
-  "Focus the selected child of DIR if its role pane is visible."
-  (let ((target (or agent-shell-studio--navigation-child agent-shell-studio--selected-shell
-                    (agent-shell-studio--default-magit agent-shell-studio-card--entries dir))))
-    (when-let* ((window (and target (get-buffer-window target (selected-frame)))))
-      (select-window window))))
+(cl-defun agent-shell-studio--goto (dir &key visit)
+  "Focus DIR's selected child if visible on this frame.
+With VISIT, ensure the target is displayed.  A hidden or omitted role
+can be visited without changing the workspace's visibility preferences."
+  (let* ((target (or agent-shell-studio--navigation-child agent-shell-studio--selected-shell
+                     (agent-shell-studio--default-magit agent-shell-studio-card--entries dir)))
+         (role (if (agent-shell-studio--magit-child-p target) :magit :agent-shell))
+         (window (and (buffer-live-p target) (get-buffer-window target (selected-frame)))))
+    (when (and visit (buffer-live-p target) (not window))
+      (when (and (not (memq role (agent-shell-studio-state-hidden-roles dir)))
+                 (agent-shell-studio-state--layout-has-leaf-p
+                  (agent-shell-studio--effective-layout
+                   dir (agent-shell-studio--selection-dir dir agent-shell-studio--selected-shell)
+                   agent-shell-studio--selected-shell)
+                  role))
+        (agent-shell-studio--apply-layout dir agent-shell-studio--selected-shell)
+        (setq window (get-buffer-window target (selected-frame))))
+      (unless window
+        (setq window (display-buffer target '(display-buffer-pop-up-window
+                                              (reusable-frames . nil))))
+        (unless window (user-error "Cannot display %s on this frame" (buffer-name target)))))
+    (when (window-live-p window) (select-window window))))
 
 (defun agent-shell-studio-mouse-select (event)
   "Select the sub-tab or workspace header at mouse EVENT and focus its pane."
@@ -1421,22 +1485,39 @@ the command again to focus the selected Agent or Magit pane if visible."
   (unless agent-shell-studio--selecting
     (when-let* ((mgr (agent-shell-studio--buffer)))
       (let* ((buf (window-buffer (selected-window)))
+             (frame-selection (frame-parameter nil 'agent-shell-studio-selection))
+             (frame-id (plist-get frame-selection :workspace-id))
              (mode (buffer-local-value 'major-mode buf))
              (id (cond ((provided-mode-derived-p mode 'agent-shell-mode)
-                        (agent-shell-studio--workspace-id-for-shell buf))
+                        (if (and frame-id (member frame-id (agent-shell-studio-shell-workspace-ids buf)))
+                            frame-id
+                          (agent-shell-studio--workspace-id-for-shell buf)))
                        ((provided-mode-derived-p mode 'magit-status-mode)
                         (agent-shell-studio--family-id (agent-shell-studio--buffer-dir buf))))))
-        (when (and id (not (minibuffer-window-active-p (minibuffer-window))))
+        (unless (minibuffer-window-active-p (minibuffer-window))
           (with-current-buffer mgr
-            (when (assoc id agent-shell-studio-card--entries)
-              (let ((same-family (equal id agent-shell-studio-card--selected-id))
-                    (previous-git (gethash id agent-shell-studio--last-magit)))
+            (cond
+             ((assoc id agent-shell-studio-card--entries)
+              (let ((same-family (equal id (or frame-id agent-shell-studio-card--selected-id)))
+                    (previous-git (if (equal id frame-id) (plist-get frame-selection :magit-buffer)
+                                    (gethash id agent-shell-studio--last-magit))))
                 (agent-shell-studio--select id buf same-family)
                 (when (and same-family (agent-shell-studio--magit-child-p buf)
                            (not (eq previous-git buf)))
                   (let ((agent-shell-studio--selecting t))
                     (agent-shell-studio--sync-terminal id agent-shell-studio--selected-shell)))
-                (unless same-family (agent-shell-studio--goto id))))))))))
+                (unless same-family (agent-shell-studio--goto id))))
+             ;; A shared editor (or the sidebar itself) has no child ID.
+             ;; On a frame switch synchronise only the catalogue.
+             ((and (not id) agent-shell-studio--selection-frame
+                   (not (eq agent-shell-studio--selection-frame (selected-frame)))
+                   (assoc frame-id agent-shell-studio-card--entries))
+              (let ((agent (plist-get frame-selection :agent-buffer))
+                    (git (plist-get frame-selection :magit-buffer)))
+                (when (buffer-live-p agent) (puthash frame-id agent agent-shell-studio--last-shell))
+                (when (buffer-live-p git) (puthash frame-id git agent-shell-studio--last-magit))
+                ;; This is not a visit to an undisplayed Agent.
+                (agent-shell-studio--select frame-id nil t))))))))))
 
 (defun agent-shell-studio-toggle-collapse ()
   "Toggle whether unselected workspaces show their sub-tabs."
@@ -1770,6 +1851,20 @@ extends across the window without adding searchable padding."
             (setq alternate (not alternate))))
           (forward-line 1))))))
 
+(defun agent-shell-studio--jump-activate (panel target)
+  "Activate TARGET only if it still belongs to a workspace in PANEL."
+  (unless (buffer-live-p panel) (user-error "The workspace sidebar was closed"))
+  (with-current-buffer panel
+    (agent-shell-studio-card--refresh)
+    (let* ((id (car target)) (child (cdr target))
+           (entry (assoc id agent-shell-studio-card--entries)))
+      (unless (and entry (or (not child)
+                             (and (buffer-live-p child)
+                                  (memq child (agent-shell-studio--children (cdr entry))))))
+        (user-error "The selected workspace or tab is no longer available"))
+      (agent-shell-studio--select id child)
+      (agent-shell-studio--goto id :visit t))))
+
 (defun agent-shell-studio--jump-helm ()
   "Open the Helm jump picker from the current sidebar buffer.
 Use one source in sidebar order unless `agent-shell-studio-jump-split-by-type'
@@ -1780,10 +1875,7 @@ requests separate sections."
                      (list (cons "Workspaces" rows))))
          (widths (agent-shell-studio--jump-widths rows))
          (panel (current-buffer))
-         (action (lambda (target)
-                   (with-current-buffer panel
-                     (agent-shell-studio--select (car target) (cdr target))
-                     (agent-shell-studio--goto (car target))))))
+         (action (lambda (target) (agent-shell-studio--jump-activate panel target))))
     (helm :sources
           (mapcar
            (lambda (section)
@@ -1809,27 +1901,53 @@ otherwise use `completing-read'.  In either picker,
   (unless (agent-shell-studio--buffer)
     (agent-shell-studio-toggle))
   (with-current-buffer (agent-shell-studio--buffer)
-    (unless agent-shell-studio-card--entries
-      (agent-shell-studio-card--refresh))
+    (agent-shell-studio-card--refresh)
     (if (and agent-shell-studio-jump-use-helm (require 'helm nil t))
         (agent-shell-studio--jump-helm)
-      (let* ((candidates (or (agent-shell-studio--jump-candidates)
+      (let* ((panel (current-buffer))
+             (candidates (or (agent-shell-studio--jump-candidates)
                              (user-error "No workspace tabs")))
              (choice (completing-read "Workspace: " candidates nil t))
              (target (cdr (assoc choice candidates))))
-        (when target
-          (agent-shell-studio--select (car target) (cdr target))
-          (agent-shell-studio--goto (car target)))))))
+        (when target (agent-shell-studio--jump-activate panel target))))))
+
+(defun agent-shell-studio--frame-layout-context (selection &optional catalog)
+  "Resolve frame SELECTION against the sidebar CATALOG, or the applied layout."
+  (let* ((id (plist-get selection :workspace-id))
+         (agent (plist-get selection :agent-buffer))
+         (agent (and (buffer-live-p agent) agent))
+         (git (plist-get selection :magit-buffer))
+         (context
+          (if catalog (agent-shell-studio--selection-context id agent)
+            (append (list :workspace-id id :directory (plist-get selection :directory)
+                          :agent-buffer agent)
+                    (when-let* ((roles (plist-get selection :role-buffers)))
+                      (list :role-buffers (copy-tree roles))))))
+         (roles (plist-get context :role-buffers)))
+    ;; The shared catalogue may remember another frame's live Git checkout.
+    (when (and (or roles (not catalog)) (buffer-live-p git) (not (eq git (alist-get :magit roles))))
+      (setf (alist-get :magit roles) git
+            (alist-get :terminal roles)
+            (agent-shell-studio-terminal-for-directory (agent-shell-studio--checkout git)))
+      (setq context (plist-put context :role-buffers roles)))
+    context))
 
 ;;;###autoload
 (defun agent-shell-studio-current-selection ()
-  "Return the selected family context, including explicit Agent and Magit roles."
-  (agent-shell-studio--ensure-enabled)
+  "Return this frame's selected family context without enabling Studio."
   (when-let* ((buf (agent-shell-studio--buffer)))
     (with-current-buffer buf
-      (when agent-shell-studio-card--selected-id
-        (agent-shell-studio--selection-context agent-shell-studio-card--selected-id
-                                              agent-shell-studio--selected-shell)))))
+      (let* ((selection (frame-parameter nil 'agent-shell-studio-selection))
+             (id (plist-get selection :workspace-id)))
+        (cond
+         ((assoc id agent-shell-studio-card--entries)
+          (agent-shell-studio--frame-layout-context selection t))
+         ((and agent-shell-studio-card--selected-id
+               (or (eq agent-shell-studio--selection-frame (selected-frame))
+                   (and (not (frame-live-p agent-shell-studio--selection-frame))
+                        (or (get-buffer-window buf (selected-frame)) (not (get-buffer-window buf t))))))
+          (agent-shell-studio--selection-context agent-shell-studio-card--selected-id
+                                                agent-shell-studio--selected-shell)))))))
 
 ;;; --- Individual layout panes ---------------------------------------
 
@@ -1838,20 +1956,62 @@ otherwise use `completing-read'.  In either picker,
 Used only while the sidebar has no selection, so a shared editor or a
 terminal changing directory does not lose the initial project context.")
 
-(declare-function agent-shell-studio-state-hidden-roles "agent-shell-studio-state" (workspace-id))
-(declare-function agent-shell-studio-state-set-role-hidden "agent-shell-studio-state"
+(defun agent-shell-studio--replace-frame-shell (old new &optional remap)
+  "Replace references to OLD with NEW in frame selections and fallbacks.
+For a context selecting OLD, REMAP may translate its workspace ID; nil
+or the same ID retains the current workspace.  Never change windows or
+visibility preferences."
+  (when (and (bufferp old) (buffer-live-p new))
+    (dolist (frame (frame-list))
+      (dolist (param '(agent-shell-studio-selection agent-shell-studio-fallback))
+        (let* ((context (frame-parameter frame param))
+               (selected (eq (plist-get context :agent-buffer) old))
+               (override (eq (alist-get :agent-shell (plist-get context :role-buffers)) old)))
+          (when (or selected override)
+            ;; Explicit role alists can be shared by several frame contexts.
+            (let* ((updated (copy-tree context))
+                   (roles (plist-get updated :role-buffers))
+                   (id (plist-get updated :workspace-id))
+                   (mapped (and selected remap (funcall remap id))))
+              (when selected (setf (plist-get updated :agent-buffer) new))
+              (when override (setf (alist-get :agent-shell roles) new))
+              (when (and mapped (not (equal mapped id)))
+                (setf (plist-get updated :workspace-id) mapped
+                      (plist-get updated :directory) (agent-shell-studio--selection-dir mapped new)
+                      (plist-get updated :magit-buffer) nil)
+                ;; Resolve the destination's checkout roles on next use.
+                ;; Explicit nil overrides still mean not to show that role.
+                (dolist (role '(:magit :terminal))
+                  (when (alist-get role roles) (setq roles (assq-delete-all role roles)))))
+              (when (plist-member updated :role-buffers)
+                (setf (plist-get updated :role-buffers) roles))
+              (set-frame-parameter frame param updated)
+              (when (and (eq param 'agent-shell-studio-fallback)
+                         (eq context agent-shell-studio--fallback-context))
+                (setq agent-shell-studio--fallback-context updated)))))))))
+
+(declare-function agent-shell-studio-state-hidden-roles "agent-shell-studio-layout" (workspace-id))
+(declare-function agent-shell-studio-state-set-role-hidden "agent-shell-studio-layout"
                   (workspace-id role hidden))
-(declare-function agent-shell-studio-state--editor-buffer "agent-shell-studio-state" ())
+(declare-function agent-shell-studio-state--editor-buffer "agent-shell-studio-layout" ())
 (declare-function agent-shell-studio-state--existing-magit "agent-shell-studio-state" (dir))
-(declare-function agent-shell-studio-state--layout-window-for-role "agent-shell-studio-state" (role))
+(declare-function agent-shell-studio-state--layout-window-for-role "agent-shell-studio-layout" (role))
 (declare-function agent-shell-studio-state--layout-has-leaf-p "agent-shell-studio-state" (spec leaf))
 
 (defun agent-shell-studio--toggle-context ()
-  "Return the selected workspace, falling back to the current project.
-Prefer the sidebar selection so a shared editor or a terminal whose cwd
-has changed still toggles panes in the active workspace."
+  "Return this frame's workspace, falling back to the current project."
   (or (agent-shell-studio-current-selection)
-      agent-shell-studio--fallback-context
+      (let ((layout (frame-parameter nil 'agent-shell-studio-selection))
+            (fallback (frame-parameter nil 'agent-shell-studio-fallback)))
+        (cond ((and fallback agent-shell-studio--fallback-context
+                    (equal (plist-get fallback :workspace-id) (plist-get layout :workspace-id)))
+               fallback)
+              ((and layout
+                    (or (buffer-live-p (plist-get layout :agent-buffer))
+                        (buffer-live-p (plist-get layout :magit-buffer))
+                        (seq-some (lambda (entry) (buffer-live-p (cdr entry)))
+                                  (plist-get layout :role-buffers))))
+               (agent-shell-studio--frame-layout-context layout))))
       (let* ((shell (and (derived-mode-p 'agent-shell-mode)
                          (current-buffer)))
              (dir (agent-shell-studio--canonical-dir
@@ -1970,7 +2130,6 @@ hidden panes at their configured position and focus the shown pane."
       (let ((roles (copy-tree (plist-get context :role-buffers))))
         (setf (alist-get role roles) buffer)
         (setq context (plist-put context :role-buffers roles))))
-    (agent-shell-studio--remember-toggle-context context)
     (agent-shell-studio-state-set-role-hidden id role visible)
     (condition-case err
         (progn
@@ -1981,7 +2140,8 @@ hidden panes at their configured position and focus the shown pane."
                  (and workspace-selected agent-shell-studio-state-side-panels)))
             (agent-shell-studio-state--apply-context context :layout layout))
           (unless workspace-selected
-            (setq agent-shell-studio--fallback-context context))
+            (setq agent-shell-studio--fallback-context context)
+            (set-frame-parameter nil 'agent-shell-studio-fallback context))
           ;; The layout may have opened the sidebar for the first time.
           (agent-shell-studio--remember-toggle-context context)
           (when-let* ((focus
@@ -2020,7 +2180,6 @@ hidden panes at their configured position and focus the shown pane."
   (agent-shell-studio--ensure-enabled)
   (agent-shell-studio--toggle-role :magit))
 
-;;;###autoload
 ;;;###autoload
 (defun agent-shell-studio-toggle-terminal ()
   "Show or hide the active workspace's terminal pane."
@@ -2141,6 +2300,7 @@ Virtual workspaces use their corresponding Agent Shell constructor."
     (maphash (lambda (id buf) (when (eq buf old) (puthash id new selections))) selections))
   (when (eq (plist-get agent-shell-studio--fallback-context :agent-buffer) old)
     (setf (plist-get agent-shell-studio--fallback-context :agent-buffer) new))
+  (agent-shell-studio--replace-frame-shell old new)
   (when-let* ((manager (agent-shell-studio--buffer)))
     (with-current-buffer manager
       (when (eq agent-shell-studio--selected-shell old)
@@ -2498,7 +2658,7 @@ Open the sidebar if necessary and start browsing workspace headers."
                       buffer
                       `((side . ,side)
                         (slot . 0)
-                        (window-width . ,agent-shell-studio-width)
+                        (window-width . ,(min agent-shell-studio-width (max 30 (/ (frame-width) 3))))
                         (preserve-size . (t . nil))
                         (window-parameters
                          . ((no-other-window . t)
@@ -2633,6 +2793,9 @@ Open the sidebar if necessary and start browsing workspace headers."
                     (when (window-parameter window 'agent-shell-studio-layout-role)
                       (set-window-parameter window 'agent-shell-studio-layout-role nil)))
                   'no-minibuf t)
+    (dolist (frame (frame-list))
+      (set-frame-parameter frame 'agent-shell-studio-selection nil)
+      (set-frame-parameter frame 'agent-shell-studio-fallback nil))
     (setq agent-shell-studio--fallback-context nil)))
 
 (defun agent-shell-studio--ensure-enabled ()

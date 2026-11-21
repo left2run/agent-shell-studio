@@ -277,5 +277,20 @@
           (agent-shell-studio-card-page-down)
           (should (= bottom agent-shell-studio-card--viewport-offset)))))))
 
+(ert-deftest agent-shell-studio-actions-layout-cycles-on-the-active-shell ()
+  (wmt--with-pane-layout
+    (let* ((agent-shell-studio-state-layout-presets '(("Edit" . :editor) ("Chat" . :agent-shell)))
+           (agent-shell-studio-state--layout-preset-index 0)
+           (agent-shell-studio-state-selection-function (lambda () wmt-context)))
+      (cl-letf (((symbol-function 'agent-shell-studio--ensure-enabled) #'ignore))
+        (dolist (fn '(agent-shell-studio-state-layout-prev agent-shell-studio-state-layout-next
+                      agent-shell-studio-state-layout-next))
+          (call-interactively fn)
+          (let* ((role agent-shell-studio-state-layout)
+                 (window (agent-shell-studio-state--layout-window-for-role role)))
+            (should (window-live-p window))
+            (should (eq (window-buffer window) (alist-get role wmt-role-buffers)))))
+        (should (eq agent-shell-studio-state-layout :agent-shell))))))
+
 (provide 'agent-shell-studio-actions-tests)
 ;;; agent-shell-studio-actions-tests.el ends here

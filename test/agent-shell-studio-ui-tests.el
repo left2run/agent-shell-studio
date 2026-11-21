@@ -40,6 +40,84 @@
        (wmt--kill-shell-buffers (list panel first second))
        (delete-directory root t))))
 
+(ert-deftest agent-shell-studio-ui/hidden-jump-recollects ()
+  "Both pickers see a newly opened workspace instead of a cached dead child."
+  (agent-shell-studio-ui-test--with-panel
+    (setq live (list first))
+    (agent-shell-studio-refresh)
+    (should-not (get-buffer-window panel t))
+    (should-not agent-shell-studio--refresh-timer)
+    (kill-buffer first)
+    (setq live (list second))
+    (let ((stale agent-shell-studio-card--entries))
+      (dolist (use-helm (if (featurep 'helm) '(nil t) '(nil)))
+        (setq agent-shell-studio-card--entries stale)
+        (let ((agent-shell-studio-jump-use-helm use-helm)
+              (agent-shell-studio-jump-split-by-type nil))
+          (cl-letf (((symbol-function 'completing-read)
+                     (lambda (_prompt table &rest _)
+                       (let ((matches (all-completions "" table)))
+                         (should (= 2 (length matches)))
+                         (should (seq-every-p (lambda (s) (string-match-p "Alpha" s)) matches)))
+                       nil))
+                    ((symbol-function 'helm)
+                     (lambda (&rest args)
+                       (should (equal (mapcar #'cdr (alist-get 'candidates
+                                                               (car (plist-get args :sources))))
+                                      (list (list second-dir) (cons second-dir second)))))))
+            (agent-shell-studio-jump)))))
+    (should-not agent-shell-studio--refresh-timer)))
+
+(ert-deftest agent-shell-studio-ui/jump-validates-at-activation ()
+  "A deleted card or child, or a live child moved to another card, is rejected."
+  (agent-shell-studio-ui-test--with-panel
+    (let ((agent-shell-studio-jump-split-by-type nil))
+      (dolist (use-helm (if (featurep 'helm) '(nil t) '(nil)))
+        (dolist (change '(kill move remove-card))
+          (let* ((target (wmt--make-shell-buffer "Race Agent @ Zulu" first-dir))
+                 (agent-shell-studio-jump-use-helm use-helm)
+                 (mutate (lambda ()
+                           (pcase change
+                             ('kill (kill-buffer target))
+                             ('move (with-current-buffer target (setq default-directory second-dir)))
+                             ('remove-card (setq live (list second)))))))
+            (unwind-protect
+                (progn
+                  (setq live (list target second))
+                  (agent-shell-studio-refresh)
+                  (cl-letf (((symbol-function 'completing-read)
+                             (lambda (_prompt table &rest _)
+                               (prog1 (seq-find (lambda (s)
+                                                  (if (eq change 'remove-card)
+                                                      (and (string-prefix-p "Zulu" s)
+                                                           (not (string-match-p "Race" s)))
+                                                    (string-match-p "Race" s)))
+                                                (all-completions "" table))
+                                 (funcall mutate))))
+                            ((symbol-function 'helm)
+                             (lambda (&rest args)
+                               (let* ((source (car (plist-get args :sources)))
+                                      (action (alist-get 'action source)))
+                                 (funcall mutate)
+                                 (funcall action (cons first-dir (unless (eq change 'remove-card) target))))))
+                            ((symbol-function 'agent-shell-studio--select)
+                             (lambda (&rest _) (ert-fail "Activated a disappeared target"))))
+                    (should-error (agent-shell-studio-jump) :type 'user-error)))
+              (when (buffer-live-p target) (kill-buffer target)))))))))
+
+(ert-deftest agent-shell-studio-ui/shared-agent-point-belongs-to-browsed-card ()
+  "With both cards expanded the same child has two independent row ranges."
+  (agent-shell-studio-ui-test--with-panel
+    (let ((agent-shell-studio-shell-workspaces-functions
+           (list (lambda (buf) (and (eq buf first) (list first-dir second-dir))))))
+      (agent-shell-studio-refresh)
+      (setq agent-shell-studio--navigation-level 'shells)
+      (agent-shell-studio--select second-dir first t)
+      (should (eq (get-text-property (point) 'agent-shell-studio-shell) first))
+      (should (equal (get-text-property (point) 'tabulated-list-id) second-dir))
+      (let ((range (agent-shell-studio--navigation-range (agent-shell-studio-card--cards-data))))
+        (should (= 4 (1+ (- (cdr range) (car range)))))))))
+
 (ert-deftest agent-shell-studio-ui/viewport-is-seen ()
   "A visible upstream viewport acknowledges only its own conversation."
   (agent-shell-studio-ui-test--with-panel
@@ -182,6 +260,14 @@
           (should (or (derived-mode-p 'help-mode)
                       (<= (count-lines (point-min) (point-max))
                           (window-body-height (selected-window))))))))))
+
+(ert-deftest agent-shell-studio-ui/sidebar-width-leaves-space-for-workspace ()
+  (agent-shell-studio-ui-test--with-panel
+    (delete-other-windows)
+    (let* ((limit (max 30 (/ (frame-width) 3)))
+           (agent-shell-studio-width (+ limit 12)))
+      (agent-shell-studio-toggle)
+      (should (<= (window-total-width (get-buffer-window panel)) (1+ limit))))))
 
 (provide 'agent-shell-studio-ui-tests)
 ;;; agent-shell-studio-ui-tests.el ends here

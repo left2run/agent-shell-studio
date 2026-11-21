@@ -267,9 +267,9 @@ can differ from its launch directory and does not establish a workspace."
      (and (fboundp 'agent-shell-buffers) (agent-shell-buffers)))))
 
 (defun agent-shell-studio-state--ensure-side-panel (buffer-name toggle-fn)
-  "Open BUFFER-NAME's side panel via TOGGLE-FN if not already visible."
+  "Open BUFFER-NAME via TOGGLE-FN unless visible on the invoking frame."
   (when (and (fboundp toggle-fn)
-             (not (get-buffer-window buffer-name t)))
+             (not (get-buffer-window buffer-name (selected-frame))))
     (funcall toggle-fn)))
 
 (defun agent-shell-studio-state--layout-window-for-role (role)
@@ -577,6 +577,36 @@ nodes controls the percentage allocated to the first child."
             (agent-shell-studio-state--layout-render sibling b buffers)))))))
    (t (error "Invalid layout spec node: %S" spec))))
 
+(defun agent-shell-studio-state--render-frame (layout buffers)
+  "Render LAYOUT with BUFFERS atomically on the invoking frame."
+  (let* ((window-persistent-parameters
+          (cons '(agent-shell-studio-layout-role . t) window-persistent-parameters))
+         (configuration (current-window-configuration))
+         ;; Window configurations omit point in the current buffer.
+         (origin (current-buffer))
+         (origin-point (point)))
+    (condition-case err
+        (progn
+          (dolist (panel agent-shell-studio-state-side-panels)
+            (agent-shell-studio-state--ensure-side-panel (car panel) (cdr panel)))
+          (let ((main (seq-find (lambda (w) (not (window-parameter w 'window-side)))
+                                (window-list nil 'no-minibuf))))
+            (unless main (error "No main window for workspace layout"))
+            (select-window main)
+            (delete-other-windows)
+            (if (agent-shell-studio-state--layout-leaves layout buffers)
+                (agent-shell-studio-state--layout-render main layout buffers)
+              (set-window-parameter main 'agent-shell-studio-layout-role nil)
+              (set-window-dedicated-p main nil)
+              (set-window-buffer main (get-buffer-create " *Workspace Empty*")))
+            (select-window main)))
+      ((error quit)
+       (set-window-configuration configuration)
+       (when (buffer-live-p origin)
+         (set-buffer origin)
+         (goto-char origin-point))
+       (signal (car err) (cdr err))))))
+
 ;;;###autoload
 (defun agent-shell-studio-state-apply-layout (&optional dir agent-buf layout workspace-id role-buffers)
   "Arrange windows for DIR's workspace using its effective layout.
@@ -642,45 +672,32 @@ prompt with completion."
                effective-layout))
       ;; Capture before filtering: hiding the editor must not forget its file.
       (agent-shell-studio-state--remember-editor-buffer)
-      (let ((buffers
-             (seq-filter
-              (lambda (entry)
-                (and (not (memq (car entry) hidden))
-                     (buffer-live-p (cdr entry))))
-              (list (cons :agent-shell agent-buf)
-                    (cons :editor
-                          (if (assq :editor role-buffers)
-                              (alist-get :editor role-buffers)
-                            (when (and (not (memq :editor hidden))
-                                     (agent-shell-studio-state--layout-has-leaf-p
-                                      effective-layout :editor))
-                            (agent-shell-studio-state--editor-buffer))))
-                    (cons :magit (if (assq :magit role-buffers)
-                                     (alist-get :magit role-buffers)
-                                   (agent-shell-studio-state--existing-magit dir)))
-                    (cons :terminal (if (assq :terminal role-buffers)
-                                       (alist-get :terminal role-buffers)
-                                     (agent-shell-studio-terminal-for-directory dir)))))))
-        ;; Side panels first — `no-delete-other-windows' on them keeps
-        ;; them safe from the upcoming `delete-other-windows'.
-        (dolist (panel agent-shell-studio-state-side-panels)
-          (agent-shell-studio-state--ensure-side-panel (car panel) (cdr panel)))
-        ;; Reshape the main area.
-        (let ((main-window
-               (seq-find (lambda (w) (not (window-parameter w 'window-side)))
-                         (window-list nil 'no-minibuf))))
-          (when main-window
-            (select-window main-window)
-            (delete-other-windows)
-            (if (agent-shell-studio-state--layout-leaves effective-layout buffers)
-                (agent-shell-studio-state--layout-render main-window
-                                              effective-layout
-                                              buffers)
-              (set-window-parameter main-window 'agent-shell-studio-layout-role nil)
-              (set-window-dedicated-p main-window nil)
-              (set-window-buffer main-window
-                                 (get-buffer-create " *Workspace Empty*")))
-            (select-window main-window)))))))
+      (let* ((git (if (assq :magit role-buffers)
+                      (alist-get :magit role-buffers)
+                    (agent-shell-studio-state--existing-magit dir)))
+             (buffers
+              (seq-filter
+               (lambda (entry)
+                 (and (not (memq (car entry) hidden))
+                      (buffer-live-p (cdr entry))))
+               (list (cons :agent-shell agent-buf)
+                     (cons :editor
+                           (if (assq :editor role-buffers)
+                               (alist-get :editor role-buffers)
+                             (when (and (not (memq :editor hidden))
+                                        (agent-shell-studio-state--layout-has-leaf-p
+                                         effective-layout :editor))
+                               (agent-shell-studio-state--editor-buffer))))
+                     (cons :magit git)
+                     (cons :terminal (if (assq :terminal role-buffers)
+                                         (alist-get :terminal role-buffers)
+                                       (agent-shell-studio-terminal-for-directory dir)))))))
+        (prog1 (agent-shell-studio-state--render-frame effective-layout buffers)
+          ;; Keep the identities even when their panes are intentionally hidden.
+          (set-frame-parameter nil 'agent-shell-studio-selection
+                               (list :workspace-id visibility-id :directory dir
+                                     :agent-buffer agent-buf :magit-buffer git
+                                     :role-buffers role-buffers)))))))
 
 ;;; --- Slot prompts ---------------------------------------------------
 

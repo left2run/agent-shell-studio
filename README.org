@@ -52,6 +52,12 @@ invoking an integration starts tracking. Hiding the sidebar stops visual
 polling, not Agent Shell event tracking. Use =M-x agent-shell-studio-global-mode=
 to disable tracking; your shell, editor, and Magit buffers stay open.
 
+While enabled, Studio appends a global rule to =display-buffer-alist=.
+When the selected frame has an editor pane, eligible file buffers
+(including indirect file buffers and Magit file snapshots) can be shown
+there. Earlier display rules retain priority. The rule does not claim
+Agent Shell, Magit UI or terminal buffers, and disabling Studio removes it.
+
 * Configure
 
 See =M-x customize-group RET agent-shell-studio=. The following example
