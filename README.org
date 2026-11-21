@@ -94,6 +94,9 @@ applicable. Ordinary completion puts the workspace headers first.
 
 Nerd Icons and graphical images are optional. Use =v= in the sidebar to
 cycle styles; =C-u v= chooses one. =L= changes one workspace's layout.
+On a narrow terminal, choose =Compact= to stack the agent and editor at
+full available width without closing Magit or the terminal. Choose =Rows=
+if you want all four panes stacked. Resizing never changes your preset.
 Hiding a pane is independent of whether its buffer currently exists.
 
 * Slots and virtual workspaces

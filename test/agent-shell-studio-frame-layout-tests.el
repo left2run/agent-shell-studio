@@ -108,6 +108,24 @@
           (dolist (role roles)
             (should (get-buffer-window (cdr role) frame))))))))
 
+(ert-deftest agent-shell-studio-frame-layout/compact-preset-keeps-agent-and-editor-full-width ()
+  (wmft--with-family
+    (agent-shell-studio-test--with-second-frame frame
+      (with-selected-frame frame
+        (let* ((preset (assoc "Compact" agent-shell-studio-state-layout-presets))
+               (roles (list (cons :agent-shell a) (cons :magit g)
+                            (cons :terminal terminal) (cons :editor editor))))
+          (should preset)
+          (agent-shell-studio-toggle)
+          (agent-shell-studio-state-apply-layout main a (cdr preset) main roles)
+          (let ((agent (get-buffer-window a frame)) (edit (get-buffer-window editor frame)))
+            (should (and agent edit))
+            (should (= (window-total-width agent) (window-total-width edit)))
+            (should (>= (window-total-width agent) 45)))
+          (dolist (buf (list g terminal))
+            (should (buffer-live-p buf))
+            (should-not (get-buffer-window buf frame))))))))
+
 (ert-deftest agent-shell-studio-frame-layout/side-panel-on-each-frame ()
   "An existing sidebar on A does not satisfy B's layout or get closed by it."
   (wmft--with-family

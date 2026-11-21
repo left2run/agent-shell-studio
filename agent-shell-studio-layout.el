@@ -129,7 +129,8 @@ Examples:
                                     (left-right 50 :agent-shell :editor)
                                     (top-bottom 30 :magit :terminal)))
     ("Quadrants"     . (left-right (top-bottom :agent-shell :editor)
-                                    (top-bottom :magit :terminal))))
+                                    (top-bottom :magit :terminal)))
+    ("Compact"       . (top-bottom :agent-shell :editor)))
   "Named layout presets for `agent-shell-studio-state-layout-set'.
 Each entry is (NAME . SPEC).  Extend or reorder to taste; the
 number keys 1–9 and n/p cycling follow the list order.")
