@@ -152,9 +152,9 @@
   (require 'agent-shell)
   (require 'magit)
   (studio-build-check-agent-contracts)
-  (dolist (fn '(magit-status-setup-buffer magit-toplevel magit-anything-modified-p
+  (dolist (fn '(magit-status-setup-buffer magit-toplevel magit-git-insert
                 magit-rebase-in-progress-p magit-merge-in-progress-p
-                magit-sequencer-in-progress-p magit-get-current-branch
+                magit-revert-in-progress-p magit-cherry-pick-in-progress-p magit-get-current-branch
                 magit-get-upstream-branch magit-rev-diff-count))
     (unless (fboundp fn) (error "Unavailable Magit API: %s" fn)))
   (dolist (fn '(agent-shell-initialized-p agent-shell-config-option

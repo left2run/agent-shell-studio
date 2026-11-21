@@ -269,6 +269,24 @@ class HarnessTest(unittest.TestCase):
                 self.assertNotEqual(code, 0, output)
                 self.assertIn(name, output)
 
+    def test_doctor_checks_current_magit_status_contracts(self):
+        elpa = self.root / "borrowed"
+        stage(elpa, os.getenv("STUDIO_AGENT_VERSION") or PROFILES[0],
+              os.getenv("STUDIO_MAGIT_VERSION") or MAGIT[-1], set(), offline=True)
+        source, = elpa.glob("magit-[0-9]*/magit.el")
+        original = source.read_text()
+        for name, required in (("magit-anything-modified-p", False),
+                               ("magit-sequencer-in-progress-p", False),
+                               ("magit-revert-in-progress-p", True),
+                               ("magit-cherry-pick-in-progress-p", True),
+                               ("magit-git-insert", True)):
+            with self.subTest(name=name):
+                source.write_text(original + f"\n(fmakunbound '{name})\n")
+                code, output = self.run_build("doctor", STUDIO_ELPA=str(elpa))
+                self.assertEqual(code == 0, not required, output)
+                if required:
+                    self.assertIn(name, output)
+
     def test_doctor_requires_relocation_contract_only_on_the_capable_pin(self):
         profile = os.getenv("STUDIO_AGENT_VERSION") or PROFILES[0]
         elpa = self.root / "borrowed"
