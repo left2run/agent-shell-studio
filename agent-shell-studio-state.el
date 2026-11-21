@@ -1075,7 +1075,7 @@ An Agent Shell already starting is allowed to finish."
   (agent-shell-studio-state--restore-refresh))
 
 (defun agent-shell-studio-state--restore-agent-done (job task buffer)
-  "Finish TASK with BUFFER, distinguishing a fresh start from a resumed session."
+  "Finish JOB's TASK with BUFFER, distinguishing fresh and resumed sessions."
   (let* ((entry (plist-get task :entry))
          (requested (plist-get entry :session-id))
          (actual (map-nested-elt (agent-shell-studio-compat--state buffer) '(:session :id))))
