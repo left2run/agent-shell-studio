@@ -1256,7 +1256,10 @@ An Agent Shell already starting is allowed to finish."
         (or (cl-position agent-shell-studio-state-layout agent-shell-studio-state-layout-presets
                          :key #'cdr :test #'equal) 0))
   (let ((job agent-shell-studio-state--restore-job))
-    (when (and (plist-get job :apply-layout) (fboundp 'agent-shell-studio-preview-status-style))
+    ;; The style preview redraws cached entries; closed shells may still be in them.
+    (agent-shell-studio-state--restore-refresh)
+    (when (and (eq job agent-shell-studio-state--restore-job) (plist-get job :apply-layout)
+               (fboundp 'agent-shell-studio-preview-status-style))
       (agent-shell-studio-preview-status-style agent-shell-studio-state-status-style))
     (when (eq job agent-shell-studio-state--restore-job)
       (dolist (workspace workspaces)

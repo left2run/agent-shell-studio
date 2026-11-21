@@ -242,6 +242,23 @@
       (should (seq-find (lambda (b) (equal sid (agent-shell-session-id :shell-buffer b)))
                         (agent-shell-buffers))))))
 
+(ert-deftest agent-shell-studio-process/restore-from-sidebar-after-last-transcript-closes ()
+  (agent-shell-studio-process-tests--with-worker
+    (let* ((agent-shell-studio-state-restore-applies-layout t)
+           (owner (agent-shell-studio-process-tests--start wmt-root config))
+           (worker (agent-shell-studio-state--live-client (agent-shell-studio-compat--state owner)))
+           (sid (agent-shell-session-id :shell-buffer owner)))
+      (agent-shell-studio-select)
+      (with-selected-window (get-buffer-window agent-shell-studio-buffer-name)
+        (agent-shell-studio--select wmt-root owner t)
+        (agent-shell-studio-state-save "closed")
+        (kill-buffer owner)
+        (agent-shell-studio-process-tests--wait (lambda () (not (process-live-p worker))))
+        (should-not (agent-shell-studio-process-tests--restore "closed")))
+      (should (seq-find (lambda (b) (equal sid (agent-shell-session-id :shell-buffer b)))
+                        (agent-shell-buffers)))
+      (should (equal "" (agent-shell-studio--agent-name owner))))))
+
 (ert-deftest agent-shell-studio-process/failed-favorite-retries-with-fresh-handshake ()
   (agent-shell-studio-process-tests--with-worker
     (let* ((agent-shell-studio-state-restore-session-timeout 1.5)

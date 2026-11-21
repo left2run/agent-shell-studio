@@ -1538,7 +1538,7 @@ can be visited without changing the workspace's visibility preferences."
 (defun agent-shell-studio--agent-name (buf)
   "Return the agent kind from BUF's name, or an empty string.
 Agent Shell uses the naming pattern \"KIND Agent @ PROJECT\"."
-  (let ((name (agent-shell-studio-card--single-line (buffer-name buf))))
+  (let ((name (agent-shell-studio-card--single-line (or (and (buffer-live-p buf) (buffer-name buf)) ""))))
     (if (string-match "\\`\\(.*\\) Agent @ " name)
         (match-string 1 name)
       "")))
