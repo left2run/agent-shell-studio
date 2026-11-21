@@ -791,21 +791,25 @@ A nil session ID never identifies an existing buffer."
                      (equal session-id (agent-shell-studio-state--agent-shell-session-id state))))))
        (and (fboundp 'agent-shell-buffers) (agent-shell-buffers))))))
 
-(defun agent-shell-studio-state--check-resume-writer (session-id config-id)
-  "Don't start a second writer while SESSION-ID's unusable worker exits.
-The provider CONFIG-ID scopes session IDs; the launch directory does not."
+(defun agent-shell-studio-state--check-resume-writer (session-id config-id &optional reusing)
+  "Reject another live owner of SESSION-ID for CONFIG-ID in any directory.
+REUSING may be the healthy buffer this restore will use without starting one."
   (when session-id
     (agent-shell-studio-compat--check-session-writer config-id session-id)
     (dolist (buffer (agent-shell-buffers))
       (when-let* (((buffer-live-p buffer))
                   (state (agent-shell-studio-compat--state buffer))
                   ((eq config-id (map-nested-elt state '(:agent-config :identifier))))
-                  ((equal session-id (agent-shell-studio-state--agent-shell-session-id state)))
-                  ((or (process-live-p (agent-shell-studio-state--stop-process buffer))
-                       (and (not (agent-shell-studio-state--usable-display-p buffer))
-                            (agent-shell-studio-state--live-client state)))))
-        (user-error "Worker for %s session %s is still running; stop it and retry"
-                    config-id session-id)))))
+                  ((equal session-id (agent-shell-studio-state--agent-shell-session-id state))))
+        (cond
+         ((and (not (eq buffer reusing)) (agent-shell-studio-state--reusable-agent-p buffer state))
+          (user-error "%s session %s is already open in %s" config-id session-id
+                      (buffer-local-value 'default-directory buffer)))
+         ((or (process-live-p (agent-shell-studio-state--stop-process buffer))
+              (and (not (agent-shell-studio-state--usable-display-p buffer))
+                   (agent-shell-studio-state--live-client state)))
+          (user-error "Worker for %s session %s is still running; stop it and retry"
+                      config-id session-id)))))))
 
 (defun agent-shell-studio-state--existing-magit (dir)
   "Return a live Magit status buffer for DIR or its repository root.
@@ -884,7 +888,7 @@ is preferable to starting a second client."
     (funcall guard)
     (cond
      (existing
-      (agent-shell-studio-state--check-resume-writer sid cfg-id)
+      (agent-shell-studio-state--check-resume-writer sid cfg-id existing)
       (funcall guard)
       (when label
         (with-current-buffer existing

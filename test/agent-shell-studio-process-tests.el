@@ -195,6 +195,30 @@
     (agent-shell-studio-process-tests--wait (lambda () (not agent-shell-studio-state--restore-job)))
     (plist-get job :failures)))
 
+(ert-deftest agent-shell-studio-process/restore-cannot-duplicate-a-session-across-checkouts ()
+  (agent-shell-studio-process-tests--with-worker
+    (let* ((owner (agent-shell-studio-process-tests--start wmt-root config))
+           (sid (agent-shell-session-id :shell-buffer owner))
+           (other (expand-file-name "other/" wmt-root))
+           (entries (mapcar (lambda (id) (list :config-id 'studio-local-test :session-id id
+                                               :directory other))
+                            (list sid "independent-session"))))
+      (make-directory other)
+      (agent-shell-studio-state-save "owner")
+      (agent-shell-studio-state--write
+       "other" (wmt--workspace-state
+                (list (wmt--workspace-record other other :magit-directories nil :agent-shells entries))))
+      (let ((failures (agent-shell-studio-process-tests--restore "other")))
+        (should (= 1 (length failures)))
+        (should (string-match-p (regexp-quote wmt-root) (plist-get (car failures) :reason))))
+      (should (equal (seq-filter (lambda (buf) (equal (agent-shell-session-id :shell-buffer buf) sid))
+                                 (agent-shell-buffers))
+                     (list owner)))
+      (should (seq-find (lambda (buf) (equal (agent-shell-session-id :shell-buffer buf)
+                                            "independent-session"))
+                        (agent-shell-buffers)))
+      (should-not (agent-shell-studio-process-tests--restore "owner")))))
+
 (ert-deftest agent-shell-studio-process/failed-favorite-retries-with-fresh-handshake ()
   (agent-shell-studio-process-tests--with-worker
     (let* ((agent-shell-studio-state-restore-session-timeout 1.5)
@@ -258,6 +282,7 @@
       (with-current-buffer buf (agent-shell-studio-relocate dir))
       (should-error (agent-shell-studio-state-restore "busy") :type 'user-error)
       (agent-shell-studio-process-tests--wait (lambda () (not agent-shell-studio-relocate--job)))
+      (should (agent-shell-studio-process-tests--restore "busy"))
       (let ((active (seq-filter
                      (lambda (shell)
                        (and (equal id (agent-shell-session-id :shell-buffer shell))
