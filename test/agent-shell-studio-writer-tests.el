@@ -38,6 +38,7 @@
                (lambda () (agent-shell-studio-state--agent-shell-ready-p new)))
               (agent-shell-studio-relocate--step job)
               (should (equal sid (agent-shell-session-id :shell-buffer new)))
+              (agent-shell-studio-process-tests--confirm-turn new trace)
               (should-not (buffer-live-p source)))
           (should (buffer-live-p source))
           (should-not (plist-get job :new))
@@ -47,7 +48,8 @@
                                             (equal sid (agent-shell-session-id :shell-buffer shell))))
                                      (agent-shell-buffers)))))
         (should-not agent-shell-studio-relocate--job)
-        (should (agent-shell-studio-state--agent-shell-ready-p other))))))
+        (should (agent-shell-studio-state--agent-shell-ready-p other))
+        (agent-shell-studio-process-tests--confirm-turn other trace)))))
 
 (ert-deftest agent-shell-studio-writer/resolve-implicit-resume-after-a-slot-has-claimed-the-id ()
   (agent-shell-studio-process-tests--with-worker
@@ -80,8 +82,11 @@
        (lambda () (agent-shell-studio-state--agent-shell-ready-p owner)))
       ;; The losing implicit start follows Agent Shell's fresh-session fallback.
       (should-not (member (agent-shell-session-id :shell-buffer owner) ids))
+      (agent-shell-studio-process-tests--confirm-turn owner trace)
       (dolist (id ids)
-        (should (agent-shell-studio-state--existing-agent-shell target id 'studio-local-test)))
+        (let ((shell (agent-shell-studio-state--existing-agent-shell target id 'studio-local-test)))
+          (should shell)
+          (agent-shell-studio-process-tests--confirm-turn shell trace)))
       (with-temp-buffer
         (insert-file-contents trace)
         (goto-char (point-min))

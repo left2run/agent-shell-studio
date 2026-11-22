@@ -27,6 +27,31 @@
      (lambda () (agent-shell-studio-state--agent-shell-ready-p buf)))
     buf))
 
+(defun agent-shell-studio-process-tests--confirm-turn (buffer trace)
+  "Check that BUFFER finishes a turn on its own process and session in TRACE."
+  (with-current-buffer buffer
+    (let* ((pid (process-id (agent-shell-studio-state--live-client (agent-shell-studio-compat--state))))
+           (sid (agent-shell-session-id :shell-buffer buffer))
+           (offset (file-attribute-size (file-attributes trace)))
+           reason
+           (token (agent-shell-subscribe-to
+                   :shell-buffer buffer :event 'turn-complete
+                   :on-event (lambda (event) (setq reason (map-nested-elt event '(:data :stop-reason)))))))
+      (unwind-protect
+          (progn
+            (shell-maker-submit :input "Confirm session ownership")
+            (agent-shell-studio-process-tests--wait (lambda () reason))
+            (should (equal reason "end_turn"))
+            (with-temp-buffer
+              (insert-file-contents trace nil offset)
+              (goto-char (point-min))
+              (should (cl-loop until (eobp) for row = (json-parse-buffer :object-type 'plist)
+                               do (forward-line 1)
+                               thereis (and (equal (plist-get row :method) "session/prompt")
+                                            (equal (plist-get row :pid) pid)
+                                            (equal (plist-get row :session) sid))))))
+        (agent-shell-unsubscribe :subscription token)))))
+
 (defmacro agent-shell-studio-process-tests--with-worker (&rest body)
   "Run BODY with a private local ACP config and disposable checkout."
   (declare (indent 0) (debug t))

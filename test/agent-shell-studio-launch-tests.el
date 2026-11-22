@@ -24,7 +24,9 @@
              (lambda () (agent-shell-studio-state--agent-shell-ready-p (car added))))
             (should (agent-shell-studio-state--agent-shell-ready-p first))
             (should (equal "fixture-latest" (agent-shell-session-id :shell-buffer first)))
-            (should-not (equal "fixture-latest" (agent-shell-session-id :shell-buffer (car added))))))))))
+            (should-not (equal "fixture-latest" (agent-shell-session-id :shell-buffer (car added))))
+            (dolist (shell (list first (car added)))
+              (agent-shell-studio-process-tests--confirm-turn shell trace))))))))
 
 (ert-deftest agent-shell-studio-launch/new-shell-in-selected-linked-checkout ()
   (agent-shell-studio-process-tests--with-worker
