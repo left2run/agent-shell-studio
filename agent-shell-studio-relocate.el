@@ -358,7 +358,6 @@ If STOP, retain the source without attempting a recovery."
          (new (plist-get job :new))
          (viewport (agent-shell-studio-compat--viewport old))
          (name (and viewport (agent-shell-studio-compat--viewport-name new)))
-         (old-name (and viewport (buffer-name viewport)))
          (old-dir (and viewport (buffer-local-value 'default-directory viewport)))
          (label (with-current-buffer old (bound-and-true-p agent-shell-studio-agent--label)))
          agent-shell-studio-relocate--handoff moved)
@@ -386,7 +385,15 @@ If STOP, retain the source without attempting a recovery."
       ;; original shell before its failed replacement is disposed of.
       (when (buffer-live-p old)
         (when (and viewport (buffer-live-p viewport) (equal name (buffer-name viewport)))
-          (with-current-buffer viewport (rename-buffer old-name t) (setq default-directory old-dir)))
+          (let ((late (agent-shell-studio-compat--viewport old)))
+            (with-current-buffer viewport
+              (rename-buffer (agent-shell-studio-compat--viewport-name old) t)
+              (setq default-directory old-dir))
+            ;; A cleanup subscriber's new compose owns the canonical name.
+            ;; Keep both buffers, but do not leave a detached viewport on screen.
+            (when late
+              (dolist (win (get-buffer-window-list viewport nil t))
+                (agent-shell-studio-relocate--set-window-buffer win late)))))
         (dolist (win moved)
           (when (and (window-live-p win) (eq (window-buffer win) new))
             (agent-shell-studio-relocate--set-window-buffer win old)))))
