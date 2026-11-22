@@ -1318,9 +1318,12 @@ Virtual workspaces use their corresponding Agent Shell constructor."
       (agent-shell-studio-compat--new-shell
        (if-let* ((child (cdr target)) ((buffer-live-p child)))
            (agent-shell-studio--buffer-dir child id)
-         (agent-shell-studio--terminal-directory
-          (if (equal id frame-id) frame-context
-            (agent-shell-studio--selection-context id agent-shell-studio--selected-shell))))
+         (let* ((context (if (equal id frame-id) frame-context (agent-shell-studio--selection-context id)))
+                (git (alist-get :magit (plist-get context :role-buffers)))
+                (agent (plist-get context :agent-buffer)))
+           (cond ((buffer-live-p git) (agent-shell-studio--checkout git))
+                 ((buffer-live-p agent) (agent-shell-studio--buffer-dir agent id))
+                 (t (plist-get context :directory)))))
        nil nil))))
   (agent-shell-studio--schedule-refresh 0.5))
 

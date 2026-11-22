@@ -8,6 +8,23 @@
 (require 'agent-shell-studio-repository-tests)
 (require 'agent-shell-studio-frame-layout-tests)
 
+(defun agent-shell-studio-launch-tests--confirm-cwd (shell directory trace)
+  "Check SHELL's real process directory and ACP launch directory in TRACE."
+  (agent-shell-studio-process-tests--wait
+   (lambda () (agent-shell-studio-state--agent-shell-ready-p shell)))
+  (let ((pid (process-id (agent-shell-studio-state--live-client (agent-shell-studio-compat--state shell)))))
+    (with-temp-buffer
+      (insert-file-contents trace)
+      (goto-char (point-min))
+      (let ((record (cl-loop until (eobp) for row = (json-parse-buffer :object-type 'plist)
+                             do (forward-line 1)
+                             when (and (= pid (plist-get row :pid))
+                                       (equal "session/new" (plist-get row :method)))
+                             return row)))
+        (should record)
+        (should (file-equal-p directory (plist-get record :directory)))
+        (should (file-equal-p directory (plist-get record :cwd)))))))
+
 (ert-deftest agent-shell-studio-launch/new-shell-does-not-resume-the-live-latest-session ()
   (agent-shell-studio-process-tests--with-worker
     (let ((agent-shell-session-strategy 'latest))
@@ -50,21 +67,22 @@
           (call-interactively (key-binding (kbd "c"))))
         (let ((new (car (delq old (copy-sequence (agent-shell-buffers))))))
           (should new)
-          (agent-shell-studio-process-tests--wait
-           (lambda () (agent-shell-studio-state--agent-shell-ready-p new)))
-          (let ((pid (process-id (agent-shell-studio-state--live-client
-                                  (agent-shell-studio-compat--state new)))))
-            (with-temp-buffer
-              (insert-file-contents trace)
-              (goto-char (point-min))
-              (let ((record (cl-loop until (eobp) for row = (json-parse-buffer :object-type 'plist)
-                                     do (forward-line 1)
-                                     when (and (= pid (plist-get row :pid))
-                                               (equal "session/new" (plist-get row :method)))
-                                     return row)))
-                (should record)
-                (should (file-equal-p two (plist-get record :directory)))
-                (should (file-equal-p two (plist-get record :cwd)))))))))))
+          (agent-shell-studio-launch-tests--confirm-cwd new two trace))))))
+
+(ert-deftest agent-shell-studio-launch/header-without-magit-uses-agents-linked-checkout ()
+  (agent-shell-studio-process-tests--with-worker
+    (let ((linked (expand-file-name "linked/" wmt-root)))
+      (agent-shell-studio-repository-tests--git wmt-root "commit" "--allow-empty" "-m" "seed")
+      (agent-shell-studio-repository-tests--git wmt-root "worktree" "add" "--detach" linked)
+      (let ((old (agent-shell-studio-process-tests--start linked config)))
+        (agent-shell-studio-process-tests--sidebar-key wmt-root old "^")
+        (with-selected-window (get-buffer-window agent-shell-studio-buffer-name)
+          (should-not (cdr (agent-shell-studio--navigation-target)))
+          (should-not (alist-get :magit (plist-get (agent-shell-studio-current-selection) :role-buffers)))
+          (call-interactively (key-binding (kbd "c"))))
+        (let ((new (car (remq old (agent-shell-buffers)))))
+          (should new)
+          (agent-shell-studio-launch-tests--confirm-cwd new linked trace))))))
 
 (ert-deftest agent-shell-studio-launch/child-then-header-use-different-checkouts ()
   (wmft--with-family
