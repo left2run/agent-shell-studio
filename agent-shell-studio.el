@@ -616,15 +616,22 @@ All Agent Shell subtabs under the workspace share this setting."
       (let* ((context (agent-shell-studio-current-selection))
              (workspace-id (or (plist-get context :workspace-id)
                                (user-error "No workspace selected")))
-             (shell (plist-get context :agent-buffer)))
-        (if (eq layout :default)
-            (remhash workspace-id agent-shell-studio--layout-overrides)
-          (puthash workspace-id layout
-                   agent-shell-studio--layout-overrides))
-        ;; The selected ID did not change, so `agent-shell-studio--select'
-        ;; would intentionally skip layout application.  Apply the new
-        ;; effective layout directly.
-        (agent-shell-studio--apply-layout workspace-id shell context)
+             (shell (plist-get context :agent-buffer))
+             (previous (gethash workspace-id agent-shell-studio--layout-overrides))
+             applied)
+        ;; The renderer resolves the effective layout from this override.
+        ;; Keep the preference only if the corresponding windows were applied.
+        (unwind-protect
+            (progn
+              (if (eq layout :default)
+                  (remhash workspace-id agent-shell-studio--layout-overrides)
+                (puthash workspace-id layout agent-shell-studio--layout-overrides))
+              (agent-shell-studio--apply-layout workspace-id shell context)
+              (setq applied t))
+          (unless applied
+            (if previous
+                (puthash workspace-id previous agent-shell-studio--layout-overrides)
+              (remhash workspace-id agent-shell-studio--layout-overrides))))
         (message "Workspace %s layout → %s"
                  (agent-shell-studio--workspace-label workspace-id)
                  (if (eq layout :default)
