@@ -139,12 +139,12 @@ Each entry is a `(KEY-STRING . LABEL-STRING)' cell, e.g.
 (defvar agent-shell-studio-card--size-change-buffers nil
   "Card buffers registered for redraw when their windows change size.")
 
-(defun agent-shell-studio-card--on-size-change (_frame)
-  "Redraw visible card buffers at their new size using cached entries."
+(defun agent-shell-studio-card--on-size-change (frame)
+  "Redraw card buffers displayed on FRAME using their cached entries."
   (dolist (buf agent-shell-studio-card--size-change-buffers)
-    (when (and (buffer-live-p buf)
-               (get-buffer-window buf))
-      (with-current-buffer buf
+    (when-let* (((buffer-live-p buf))
+                (window (get-buffer-window buf frame)))
+      (with-selected-window window
         (agent-shell-studio-card--render)))))
 
 
@@ -395,11 +395,15 @@ determines which side of the box faces the frame edge."
     agent-shell-studio-card--selected-id))
 
 (defun agent-shell-studio-card--current-width ()
-  "Return the card window width in columns, or the default if hidden."
-  (let ((win (get-buffer-window (current-buffer)))
+  "Return the narrowest visible card window's body width, or the hidden default."
+  ;; The buffer is shared even across terminals; 'visible searches only one.
+  (let ((widths (seq-keep (lambda (window)
+                            (when (eq t (frame-visible-p (window-frame window)))
+                              (window-body-width window)))
+                          (get-buffer-window-list (current-buffer) 'no-minibuf t)))
         (spec agent-shell-studio-card--spec))
-    (if win
-        (window-body-width win)
+    (if widths
+        (apply #'min widths)
       (or (and spec (agent-shell-studio-card-spec-default-width spec)) 45))))
 
 (defun agent-shell-studio-card--ensure-selected (entries)
