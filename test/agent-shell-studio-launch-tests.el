@@ -1,0 +1,111 @@
+;;; agent-shell-studio-launch-tests.el --- Sidebar launch regressions -*- lexical-binding: t; -*-
+
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Code:
+
+(require 'agent-shell-studio-process-tests)
+(require 'agent-shell-studio-repository-tests)
+(require 'agent-shell-studio-frame-layout-tests)
+
+(ert-deftest agent-shell-studio-launch/new-shell-does-not-resume-the-live-latest-session ()
+  (agent-shell-studio-process-tests--with-worker
+    (let ((agent-shell-session-strategy 'latest))
+      (write-region "" nil (expand-file-name "offer-latest" wmt-root) nil 'silent)
+      (let ((first (agent-shell-studio-compat--start :config config :new-session t :no-focus t)))
+        (agent-shell-studio-process-tests--wait
+         (lambda () (agent-shell-studio-state--agent-shell-ready-p first)))
+        (should (equal "fixture-latest" (agent-shell-session-id :shell-buffer first)))
+        (let ((before (agent-shell-buffers)))
+          (agent-shell-studio-process-tests--sidebar-key wmt-root first "c")
+          (let ((added (cl-set-difference (agent-shell-buffers) before)))
+            (should (= 1 (length added)))
+            (agent-shell-studio-process-tests--wait
+             (lambda () (agent-shell-studio-state--agent-shell-ready-p (car added))))
+            (should (agent-shell-studio-state--agent-shell-ready-p first))
+            (should (equal "fixture-latest" (agent-shell-session-id :shell-buffer first)))
+            (should-not (equal "fixture-latest" (agent-shell-session-id :shell-buffer (car added))))))))))
+
+(ert-deftest agent-shell-studio-launch/new-shell-in-selected-linked-checkout ()
+  (agent-shell-studio-process-tests--with-worker
+    (let ((store (expand-file-name "family.git/" wmt-root))
+          (one (expand-file-name "one/" wmt-root))
+          (two (expand-file-name "two/" wmt-root)))
+      (agent-shell-studio-repository-tests--git wmt-root "commit" "--allow-empty" "-m" "seed")
+      (agent-shell-studio-repository-tests--git wmt-root "clone" "--bare" "." store)
+      (dolist (dir (list one two))
+        (agent-shell-studio-repository-tests--git store "worktree" "add" "--detach" dir))
+      (let ((old (agent-shell-studio-process-tests--start one config))
+            (git (magit-status-setup-buffer two)))
+        (agent-shell-studio-select)
+        (with-selected-window (get-buffer-window agent-shell-studio-buffer-name)
+          (agent-shell-studio-refresh)
+          (setq agent-shell-studio--navigation-level 'shells)
+          (agent-shell-studio--select store git t)
+          (let ((context (agent-shell-studio-current-selection)))
+            (should (eq old (plist-get context :agent-buffer)))
+            (should (file-equal-p two (plist-get context :directory))))
+          (call-interactively (key-binding (kbd "c"))))
+        (let ((new (car (delq old (copy-sequence (agent-shell-buffers))))))
+          (should new)
+          (agent-shell-studio-process-tests--wait
+           (lambda () (agent-shell-studio-state--agent-shell-ready-p new)))
+          (let ((pid (process-id (agent-shell-studio-state--live-client
+                                  (agent-shell-studio-compat--state new)))))
+            (with-temp-buffer
+              (insert-file-contents trace)
+              (goto-char (point-min))
+              (let ((record (cl-loop until (eobp) for row = (json-parse-buffer :object-type 'plist)
+                                     do (forward-line 1)
+                                     when (and (= pid (plist-get row :pid))
+                                               (equal "session/new" (plist-get row :method)))
+                                     return row)))
+                (should record)
+                (should (file-equal-p two (plist-get record :directory)))
+                (should (file-equal-p two (plist-get record :cwd)))))))))))
+
+(ert-deftest agent-shell-studio-launch/child-then-header-use-different-checkouts ()
+  (wmft--with-family
+    (let (launched)
+      (cl-letf (((symbol-function 'agent-shell-studio-compat--new-shell)
+                 (lambda (dir _config _no-display) (push dir launched))))
+        (agent-shell-studio-toggle)
+        (with-selected-window (get-buffer-window manager)
+          (agent-shell-studio--select main h t)
+          (call-interactively (key-binding (kbd "RET")))
+          (agent-shell-studio--select main a t)
+          (call-interactively (key-binding (kbd "c")))
+          (call-interactively (key-binding (kbd "^")))
+          (call-interactively (key-binding (kbd "c"))))
+        ;; The active Agent child is in main; the header's Git selection is linked.
+        (should (equal (nreverse launched) (list main wt)))))))
+
+(ert-deftest agent-shell-studio-launch/sidebar-header-versus-invoking-frames-layout ()
+  (wmft--with-family
+    (let* ((other (concat root "other/"))
+           (status (wmt--make-shell-buffer " *launch-other-git*" other))
+           launched)
+      (push status buffers)
+      (agent-shell-studio-repository-tests--init other)
+      (with-current-buffer status (setq major-mode 'magit-status-mode))
+      (cl-letf (((symbol-function 'agent-shell-studio-compat--new-shell)
+                 (lambda (dir _config _no-display) (push dir launched))))
+        (agent-shell-studio-toggle)
+        (with-selected-window (get-buffer-window manager)
+          (agent-shell-studio--select main h t)
+          (agent-shell-studio--apply-layout main a))
+        (agent-shell-studio-test--with-second-frame second
+          (with-selected-frame second
+            (with-current-buffer manager
+              (agent-shell-studio--select other status t)
+              (agent-shell-studio-navigate-up)))
+          (with-selected-window (get-buffer-window manager)
+            (should (equal other agent-shell-studio-card--selected-id))
+            (should (equal main (plist-get (agent-shell-studio-current-selection) :workspace-id)))
+            (call-interactively (key-binding (kbd "c"))))
+          (with-selected-window (agent-shell-studio-state--layout-window-for-role :editor)
+            (call-interactively #'agent-shell-studio-new-shell))
+          (should (equal (nreverse launched) (list other wt))))))))
+
+(provide 'agent-shell-studio-launch-tests)
+;;; agent-shell-studio-launch-tests.el ends here

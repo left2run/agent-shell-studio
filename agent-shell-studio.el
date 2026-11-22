@@ -1263,26 +1263,27 @@ When NO-DISPLAY is non-nil, leave the windows unchanged."
     (agent-shell-studio-compat--new-shell dir nil no-display)))
 
 (defun agent-shell-studio-new-shell ()
-  "Start a new agent shell in the selected workspace.
+  "Start a fresh agent conversation in the selected child's directory.
 Virtual workspaces use their corresponding Agent Shell constructor."
   (interactive)
   (agent-shell-studio--require-active-workspace)
-  (unless agent-shell-studio-card--selected-id
-    (user-error "No project selected"))
-  (cond
-   ((equal agent-shell-studio-card--selected-id
-           agent-shell-studio--temporary-workspace-id)
-    (agent-shell-new-temp-shell))
-   ((equal agent-shell-studio-card--selected-id
-           agent-shell-studio--downloads-workspace-id)
-    (agent-shell-studio-new-downloads-shell))
-   (t
-    (let ((default-directory
-           (expand-file-name (if (buffer-live-p agent-shell-studio--selected-shell)
-                                 (agent-shell-studio--buffer-dir agent-shell-studio--selected-shell agent-shell-studio-card--selected-id)
-                               (if-let* ((magit (agent-shell-studio--default-magit agent-shell-studio-card--entries agent-shell-studio-card--selected-id)))
-                                   (agent-shell-studio--buffer-dir magit) agent-shell-studio-card--selected-id)))))
-      (agent-shell-new-shell))))
+  (let* ((sidebar (and (eq (current-buffer) (agent-shell-studio--buffer))
+                       (eq (current-buffer) (window-buffer (selected-window)))))
+         (target (and sidebar (agent-shell-studio--navigation-target)))
+         (frame-context (agent-shell-studio-current-selection))
+         (frame-id (plist-get frame-context :workspace-id))
+         (id (or (if sidebar (car target) frame-id) (user-error "No project selected"))))
+    (cond
+     ((equal id agent-shell-studio--temporary-workspace-id) (agent-shell-new-temp-shell))
+     ((equal id agent-shell-studio--downloads-workspace-id) (agent-shell-studio-new-downloads-shell))
+     (t
+      (agent-shell-studio-compat--new-shell
+       (if-let* ((child (cdr target)) ((buffer-live-p child)))
+           (agent-shell-studio--buffer-dir child id)
+         (agent-shell-studio--terminal-directory
+          (if (equal id frame-id) frame-context
+            (agent-shell-studio--selection-context id agent-shell-studio--selected-shell))))
+       nil nil))))
   (agent-shell-studio--schedule-refresh 0.5))
 
 (defvar agent-shell-studio-relocate--handoff)
