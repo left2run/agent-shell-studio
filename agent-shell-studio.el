@@ -368,16 +368,30 @@ Remember BUFFER if it was the selected agent in the saved record."
         (puthash workspace-id buffer agent-shell-studio--last-shell)))))
 
 (defun agent-shell-studio--remember-restored-roles (workspaces)
-  "Remember the roles restored in WORKSPACES and return their contexts."
-  (cl-loop for record in workspaces
+  "Remember only proven roles in WORKSPACES and return their family contexts."
+  (cl-loop with frame = (frame-parameter nil 'agent-shell-studio-selection)
+           with manager = (agent-shell-studio--buffer)
+           for record in workspaces
            for id = (plist-get record :id)
            for context = (plist-get record :restored-context)
            for roles = (plist-get context :role-buffers)
            for agent = (alist-get :agent-shell roles)
-           do (puthash id agent agent-shell-studio--last-shell)
+           ;; An all-skipped record did not replace an existing frame layout.
+           ;; A card auto-picked by refresh has no such proof of display.
+           for displayed = (and (not context) (equal id (plist-get frame :workspace-id)) frame)
+           for selected = (or agent (when-let* ((old (plist-get displayed :agent-buffer))
+                                                ((buffer-live-p old))) old))
+           do (puthash id selected agent-shell-studio--last-shell)
            (puthash id agent agent-shell-studio--restore-selected-agents)
-           (puthash id (alist-get :magit roles) agent-shell-studio--last-magit)
-           when context collect (cons id context)))
+           (puthash id (or (alist-get :magit roles)
+                           (when-let* ((old (plist-get displayed :magit-buffer))
+                                       ((buffer-live-p old))) old))
+                    agent-shell-studio--last-magit)
+           (when manager
+             (with-current-buffer manager
+               (when (equal id agent-shell-studio-card--selected-id)
+                 (setq agent-shell-studio--selected-shell selected))))
+           when context collect (cons id (plist-put (copy-sequence context) :restored t))))
 
 (defun agent-shell-studio--remember-catalog-selections (workspaces entries)
   "Match saved WORKSPACES against ENTRIES, collecting live entries if nil."
@@ -671,8 +685,9 @@ A RESTORED context supplies the exact Agent selection, including nil."
          (family-changed (not (equal (if (assoc frame-id agent-shell-studio-card--entries)
                                          frame-id agent-shell-studio-card--selected-id) dir)))
          (git-p (agent-shell-studio--magit-child-p shell))
-         (restored (or restored (and git-p (not frame-agent) (equal dir frame-id)
-                                     (plist-get frame-selection :restored) frame-selection)))
+         (restored (or restored (and (or (not shell) git-p) (not frame-agent) (equal dir frame-id)
+                                     (plist-get frame-selection :restored)
+                                     (agent-shell-studio--frame-layout-context frame-selection t))))
          (agent (cond (restored (plist-get restored :agent-buffer))
                       (git-p
                        (or (and (equal frame-id dir) (buffer-live-p frame-agent) frame-agent)
@@ -834,8 +849,10 @@ the command again to focus the selected Agent or Magit pane if visible."
         (agent-shell-studio--goto agent-shell-studio-card--selected-id)
       (setq agent-shell-studio--navigation-level 'shells)
       (agent-shell-studio--select (car target) nil t)
-      (agent-shell-studio--apply-layout agent-shell-studio-card--selected-id
-                                       agent-shell-studio--selected-shell)
+      (let ((frame (frame-parameter nil 'agent-shell-studio-selection)))
+        (apply #'agent-shell-studio--apply-layout (car target) agent-shell-studio--selected-shell
+               (when (and (plist-get frame :restored) (equal (car target) (plist-get frame :workspace-id)))
+                 (list (agent-shell-studio--frame-layout-context frame t)))))
       (agent-shell-studio--show-navigation))))
 
 (defun agent-shell-studio-navigate-up ()
@@ -930,9 +947,7 @@ can be visited without changing the workspace's visibility preferences."
                 (when (buffer-live-p agent) (puthash frame-id agent agent-shell-studio--last-shell))
                 (when (buffer-live-p git) (puthash frame-id git agent-shell-studio--last-magit))
                 ;; This is not a visit to an undisplayed Agent.
-                (agent-shell-studio--select frame-id nil t
-                                            (and (not agent) (plist-get frame-selection :restored)
-                                                 frame-selection)))))))))))
+                (agent-shell-studio--select frame-id nil t))))))))))
 
 (defun agent-shell-studio-toggle-collapse ()
   "Toggle whether unselected workspaces show their sub-tabs."
@@ -994,7 +1009,7 @@ otherwise use `completing-read'.  In either picker,
         (let ((terminal (alist-get :terminal applied)))
           (setf (alist-get :terminal roles) (and (buffer-live-p terminal) terminal))))
       (setq context (plist-put context :role-buffers roles)))
-    context))
+    (if (plist-get selection :restored) (plist-put context :restored t) context)))
 
 ;;;###autoload
 (defun agent-shell-studio-current-selection ()

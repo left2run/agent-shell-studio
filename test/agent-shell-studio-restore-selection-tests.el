@@ -8,6 +8,15 @@
 (require 'agent-shell-studio-repository-tests)
 (require 'agent-shell-studio-frame-layout-tests)
 
+(defun agent-shell-studio-restore-selection-tests--visit-child (id buffer)
+  "Choose BUFFER's actual child row under ID in the public jump picker."
+  (let ((agent-shell-studio-jump-use-helm nil))
+    (cl-letf (((symbol-function 'completing-read)
+               (lambda (&rest _)
+                 (or (car (rassoc (cons id buffer) (agent-shell-studio--jump-candidates)))
+                     (ert-fail "Retained child missing from picker")))))
+      (agent-shell-studio-jump))))
+
 (defmacro agent-shell-studio-restore-selection-tests--git-only (marker)
   "Restore Git and an unavailable favourite, using worker fault MARKER."
   `(agent-shell-studio-process-tests--with-worker
@@ -45,10 +54,15 @@
           (should-not (plist-get selection :agent-buffer))
           (should-not (alist-get :agent-shell (plist-get selection :role-buffers))))
         (should-not (gethash wmt-root agent-shell-studio--last-shell))
-        (with-current-buffer (agent-shell-studio--buffer)
+        (with-selected-window (get-buffer-window (agent-shell-studio--buffer))
           (should-not agent-shell-studio--selected-shell)
-          ;; An intentional visit can still select the live transcript.
-          (agent-shell-studio--select wmt-root unavailable)
+          (call-interactively (key-binding (kbd "^")))
+          (call-interactively (key-binding (kbd "RET")))
+          (should-not (plist-get (agent-shell-studio-current-selection) :agent-buffer))
+          (should-not (agent-shell-studio-state--layout-window-for-role :agent-shell))
+          (should (eq git (window-buffer (agent-shell-studio-state--layout-window-for-role :magit))))
+          ;; Moving from the Git child to the transcript is an explicit choice.
+          (agent-shell-studio-prev)
           (should (eq unavailable (plist-get (agent-shell-studio-current-selection) :agent-buffer)))
           (agent-shell-studio--select other nil)
           (should (eq healthy (window-buffer (agent-shell-studio-state--layout-window-for-role :agent-shell)))))))))
@@ -58,6 +72,60 @@
 
 (ert-deftest agent-shell-studio-restore-selection/git-with-fresh-instead-of-favorite ()
   (agent-shell-studio-restore-selection-tests--git-only "reject-resume"))
+
+(defmacro agent-shell-studio-restore-selection-tests--all-skipped (apply-layout &optional already-displayed)
+  "Fail the only restore step with APPLY-LAYOUT, optionally with an ALREADY-DISPLAYED agent."
+  `(agent-shell-studio-process-tests--with-worker
+    (let* ((agent-shell-studio-state-restore-applies-layout ,apply-layout)
+           (agent-shell-studio-state-restore-session-timeout 1.5)
+           (agent-shell-studio-state-restore-step-delay 0.15)
+           (agent-shell-studio-buffer-name " *studio-all-skipped*")
+           (agent-shell-studio-state-layout :agent-shell)
+           (record (wmt--workspace-record wmt-root wmt-root :magit-directories nil
+                                          :agent-shells '((:config-id studio-local-test :session-id "lost"))))
+           (prior (and ,already-displayed (agent-shell-studio-process-tests--start wmt-root config))))
+      (agent-shell-studio-select)
+      (if prior
+          (progn (agent-shell-studio-activate)
+                 (should (get-buffer-window prior)))
+        (should-not (agent-shell-studio-current-selection)))
+      (write-region "" nil (expand-file-name "fail-initialize" wmt-root) nil 'silent)
+      (agent-shell-studio-state--write "skipped" (wmt--workspace-state (list record) :agent-shell))
+      (let* ((pane (agent-shell-studio-state--layout-window-for-role :agent-shell))
+             (shown (and pane (window-buffer pane)))
+             (job (progn (agent-shell-studio-state-restore "skipped") agent-shell-studio-state--restore-job))
+             failed)
+        (agent-shell-studio-process-tests--wait
+         (lambda () (setq failed (seq-find (lambda (buf) (and (not (eq buf prior))
+                                                              (file-equal-p wmt-root (buffer-local-value 'default-directory buf))))
+                                           (agent-shell-buffers)))))
+        ;; A visible sidebar can refresh between startup and the final result.
+        (agent-shell-studio-refresh)
+        (agent-shell-studio-process-tests--wait (lambda () (not agent-shell-studio-state--restore-job)))
+        (should (= 1 (length (plist-get job :failures))))
+        (when agent-shell-studio-state-restore-applies-layout
+          (should (eq prior (plist-get (agent-shell-studio-current-selection) :agent-buffer))))
+        (agent-shell-studio-refresh)
+        (let ((selection (agent-shell-studio-current-selection)))
+          (should (eq prior (plist-get selection :agent-buffer)))
+          (should (eq prior (alist-get :agent-shell (plist-get selection :role-buffers)))))
+        (should-not (get-buffer-window failed))
+        (should (eq pane (agent-shell-studio-state--layout-window-for-role :agent-shell)))
+        (when pane (should (eq shown (window-buffer pane))))
+        (unless prior
+          (agent-shell-studio-restore-selection-tests--visit-child wmt-root failed)
+          (should (eq failed (window-buffer (selected-window))))
+          (should (eq failed (plist-get (agent-shell-studio-current-selection) :agent-buffer))))))))
+
+(ert-deftest agent-shell-studio-restore-selection/all-skipped-keeps-agent-absent ()
+  (agent-shell-studio-restore-selection-tests--all-skipped t))
+
+(ert-deftest agent-shell-studio-restore-selection/all-skipped-without-layout-survives-refresh ()
+  (agent-shell-studio-restore-selection-tests--all-skipped nil))
+
+(ert-deftest agent-shell-studio-restore-selection/all-skipped-preserves-displayed-agent ()
+  (dolist (apply-layout '(nil t))
+    (agent-shell-studio-restore-selection-tests--all-skipped apply-layout t)))
 
 (ert-deftest agent-shell-studio-restore-selection/git-switch-keeps-agent-absence-frame-local ()
   (wmft--with-family
@@ -80,7 +148,18 @@
         (should-not (agent-shell-studio-state--layout-window-for-role :agent-shell))
         (with-selected-frame second
           (should (eq b (plist-get (agent-shell-studio-current-selection) :agent-buffer)))
-          (should (eq b (window-buffer (agent-shell-studio-state--layout-window-for-role :agent-shell)))))))))
+          (should (eq b (window-buffer (agent-shell-studio-state--layout-window-for-role :agent-shell)))))
+        (agent-shell-studio-set-layout :default)
+        (with-selected-frame second
+          (agent-shell-studio-restore-selection-tests--visit-child main c)
+          (should (eq c (window-buffer (selected-window)))))
+        (agent-shell-studio-set-layout :default)
+        (agent-shell-studio-refresh)
+        (let ((selection (agent-shell-studio-current-selection)))
+          (should (eq h (alist-get :magit (plist-get selection :role-buffers))))
+          (should-not (plist-get selection :agent-buffer)))
+        (should-not (agent-shell-studio-state--layout-window-for-role :agent-shell))
+        (should (get-buffer-window c second))))))
 
 (provide 'agent-shell-studio-restore-selection-tests)
 ;;; agent-shell-studio-restore-selection-tests.el ends here

@@ -76,7 +76,17 @@ If the starting pair is absent, return the first entry, or nil if empty."
   "DIR -> the shell buffer last selected in that project.
 Selecting a project header lands back on this shell instead of the
 first sub-tab, so switching projects returns to where you left off.
-Entries whose buffer is gone are ignored at lookup time.")
+Entries whose buffer is gone are ignored at lookup time.  A present nil
+means restore explicitly left the role empty.")
+
+(defun agent-shell-studio--preferred-child (id children table &optional selected)
+  "Choose among CHILDREN of ID using TABLE and optional current SELECTED.
+A present nil in TABLE is an explicit absence, not a request for the
+first child.  Otherwise prefer a surviving selection to the first child."
+  (when-let* ((last (gethash id table t)))
+    (cond ((memq selected children) selected)
+          ((memq last children) last)
+          (t (car children)))))
 
 (defun agent-shell-studio--remembered-shell (dir shells)
   "DIR's last-selected shell when it is still one of SHELLS, else nil."
@@ -84,21 +94,19 @@ Entries whose buffer is gone are ignored at lookup time.")
     (and buf (memq buf shells) buf)))
 
 (defun agent-shell-studio--default-shell (entries dir)
-  "Shell buffer that selecting DIR's bare header lands on, or nil.
-The shell last selected in DIR when it still exists, else the first
-shell of DIR's entry in ENTRIES."
+  "Return the shell selected by DIR's bare header in ENTRIES, or nil.
+Honour a deliberately empty role.  Otherwise prefer the remembered shell."
   (when-let* ((entry (assoc dir entries))
               (shells (agent-shell-studio--workspace-row-shells (cdr entry))))
-    (or (agent-shell-studio--remembered-shell
-         dir (mapcar #'agent-shell-studio--shell-row-buffer shells))
-        (agent-shell-studio--shell-row-buffer (car shells)))))
+    (agent-shell-studio--preferred-child
+     dir (mapcar #'agent-shell-studio--shell-row-buffer shells) agent-shell-studio--last-shell)))
 
 ;;; --- Entries -------------------------------------------------------
 
 (defvar agent-shell-studio--project-order)
 
 (defvar agent-shell-studio--last-magit (make-hash-table :test #'equal)
-  "Family ID to the independently selected Magit buffer.")
+  "Family ID to the independently selected Magit buffer, or explicit nil.")
 
 (defvar agent-shell-studio--magit-order (make-hash-table :test #'equal)
   "Family ID to its manually ordered Magit checkout directories.")
@@ -166,13 +174,11 @@ WORKSPACE-ID selects a provider membership for a shared child buffer."
 
 (defun agent-shell-studio--default-magit (entries id)
   "Return the remembered live Magit buffer for ID in ENTRIES.
-If it is no longer available, return the first live Git child, or nil."
+If it is no longer available, prefer the first live Git child.
+Honour a deliberately empty role."
   (when-let* ((fields (cdr (assoc id entries))))
     (let ((buffers (mapcar #'agent-shell-studio--git-row-buffer (agent-shell-studio--workspace-row-magits fields))))
-      (setq buffers (seq-filter #'buffer-live-p buffers))
-      (or (and (memq (gethash id agent-shell-studio--last-magit) buffers)
-               (gethash id agent-shell-studio--last-magit))
-          (car buffers)))))
+      (agent-shell-studio--preferred-child id (seq-filter #'buffer-live-p buffers) agent-shell-studio--last-magit))))
 
 (defvar-local agent-shell-studio--family-generation agent-shell-studio-repository--generation
   "Repository generation in which transient family keys were last migrated.")
@@ -222,10 +228,8 @@ Manual order is independent of Agent order and can move the main checkout."
   "Return the layout context for workspace ID and Agent buffer SHELL.
 If SHELL is nil, use the workspace's default shell.  The selected
 Magit buffer determines the terminal checkout independently of SHELL."
-  (let* ((shell (or shell (and (gethash id agent-shell-studio--last-shell t)
-                               (agent-shell-studio--default-shell agent-shell-studio-card--entries id))))
-         (git (and (gethash id agent-shell-studio--last-magit t)
-                   (agent-shell-studio--default-magit agent-shell-studio-card--entries id)))
+  (let* ((shell (or shell (agent-shell-studio--default-shell agent-shell-studio-card--entries id)))
+         (git (agent-shell-studio--default-magit agent-shell-studio-card--entries id))
          (dir (agent-shell-studio--selection-dir id shell git)))
     (when dir
       (append (list :workspace-id id :directory dir :agent-buffer shell)
@@ -702,13 +706,10 @@ Each Git child is [BUFFER BRANCH STATUS FACE AHEAD-BEHIND CHECKOUT]."
                                           (agent-shell-studio--checkout (agent-shell-studio--shell-row-buffer b)) id))))))
                 (shell-bufs (mapcar #'agent-shell-studio--shell-row-buffer shells))
                 (active (equal id agent-shell-studio-card--selected-id))
-                ;; A present nil is a role deliberately left empty by restore.
-                (last-git (gethash id agent-shell-studio--last-magit t))
-                (selected-magit (and last-git (or (and (memq last-git magits) last-git) (car magits))))
-                (selected-shell (or (and active (memq agent-shell-studio--selected-shell shell-bufs)
-                                         agent-shell-studio--selected-shell)
-                                    (agent-shell-studio--remembered-shell id shell-bufs)
-                                    (and (gethash id agent-shell-studio--last-shell t) (car shell-bufs))))
+                (selected-magit (agent-shell-studio--preferred-child id magits agent-shell-studio--last-magit))
+                (selected-shell (agent-shell-studio--preferred-child
+                                 id shell-bufs agent-shell-studio--last-shell
+                                 (and active agent-shell-studio--selected-shell)))
                 (git-fields (mapcar (lambda (buffer) (gethash buffer git-children)) magits))
 
                 (checkouts (delete-dups
@@ -717,7 +718,7 @@ Each Git child is [BUFFER BRANCH STATUS FACE AHEAD-BEHIND CHECKOUT]."
            (when active (setq agent-shell-studio--selected-shell selected-shell))
            (when selected-shell (puthash id selected-shell agent-shell-studio--last-shell))
            (cond (selected-magit (puthash id selected-magit agent-shell-studio--last-magit))
-                 (last-git (remhash id agent-shell-studio--last-magit)))
+                 ((gethash id agent-shell-studio--last-magit) (remhash id agent-shell-studio--last-magit)))
            (cons id (agent-shell-studio--make-workspace-row
                      :selected-magit selected-magit
                      :shells shells :selected-shell (and active selected-shell)

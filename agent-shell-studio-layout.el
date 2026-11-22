@@ -639,7 +639,7 @@ nodes controls the percentage allocated to the first child."
          (signal (car err) (cdr err)))))))
 
 ;;;###autoload
-(defun agent-shell-studio-state-apply-layout (&optional dir agent-buf layout workspace-id role-buffers)
+(defun agent-shell-studio-state-apply-layout (&optional dir agent-buf layout workspace-id role-buffers restored)
   "Arrange windows for DIR's workspace using its effective layout.
 Configured side windows reopen if closed.  In the main area,
 project buffers and the global editor are placed according
@@ -660,6 +660,8 @@ fall back to DIR's canonical path.
 
 ROLE-BUFFERS is an optional alist of explicit role buffers.  Presence of a
 role overrides directory lookup, including an explicit nil buffer.
+With RESTORED, keep those restore results in this frame's selection
+when reapplying a preset, independently of other frames' choices.
 
 DIR defaults to the first live session directory.  Interactively,
 prompt with completion."
@@ -669,7 +671,7 @@ prompt with completion."
                                       dirs nil t nil nil (car dirs))))))
   (agent-shell-studio-state--apply-context
    (list :directory dir :agent-buffer agent-buf :workspace-id workspace-id
-         :role-buffers role-buffers)
+         :role-buffers role-buffers :restored restored)
    :layout layout))
 
 (cl-defun agent-shell-studio-state--apply-context (context &key layout)
@@ -728,7 +730,8 @@ prompt with completion."
           (set-frame-parameter nil 'agent-shell-studio-selection
                                (list :workspace-id visibility-id :directory dir
                                      :agent-buffer agent-buf :magit-buffer git
-                                     :role-buffers role-buffers)))))))
+                                     :role-buffers role-buffers :restored (and (plist-member context :role-buffers)
+                                     (plist-get context :restored)))))))))
 
 ;;; --- Slot prompts ---------------------------------------------------
 

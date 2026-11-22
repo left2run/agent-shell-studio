@@ -499,8 +499,6 @@
           (should (eq (agent-shell-studio-state--existing-magit subdir) magit))
           (should (equal (buffer-local-value 'default-directory magit) wmt-root))
           (should (eq (window-buffer (selected-window)) magit))
-          (with-current-buffer manager
-            (setq agent-shell-studio-card--entries (agent-shell-studio--entries)))
           (agent-shell-studio--auto-select)
           (let ((selection (agent-shell-studio-current-selection)))
             (should (equal (plist-get selection :workspace-id) wmt-root))

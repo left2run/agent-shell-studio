@@ -1113,7 +1113,6 @@ An Agent Shell already starting is allowed to finish."
 (defun agent-shell-studio-state--restore-finish (job)
   "Finish JOB and apply the saved initial workspace selection."
   (agent-shell-studio-state--restore-clear-wait job)
-  (agent-shell-studio-state--restore-refresh)
   (when (eq job agent-shell-studio-state--restore-job)
     (let* ((select agent-shell-studio-state-restore-selection-function)
            (sidebar (eq select #'agent-shell-studio-restore-selection))
@@ -1124,19 +1123,17 @@ An Agent Shell already starting is allowed to finish."
                                   (cons :restored-context
                                         (cons (agent-shell-studio-state--restored-context job ws) ws)))
                                 records)
-                      records)))
-      (cond ((not (plist-get job :apply-layout))
-             (when sidebar (agent-shell-studio-remember-selections records)))
-            ((or (not sidebar) (seq-some (lambda (ws) (plist-get ws :restored-context)) records))
-             (let ((context (if select (funcall select records)
-                              (agent-shell-studio-state--default-restore-selection records))))
-               (when (and (eq job agent-shell-studio-state--restore-job) (plist-get context :directory))
-                 (agent-shell-studio-state--apply-context context)
-                 (when-let* (sidebar
-                             (selection (frame-parameter nil 'agent-shell-studio-selection))
-                             ((eq (plist-get selection :role-buffers) (plist-get context :role-buffers))))
-                   (set-frame-parameter nil 'agent-shell-studio-selection
-                                        (plist-put selection :restored t)))))))))
+                      records))
+           (activate (and (plist-get job :apply-layout)
+                          (or (not sidebar) (seq-some (lambda (ws) (plist-get ws :restored-context)) records)))))
+      (when (and sidebar (not activate))
+        (agent-shell-studio-remember-selections records))
+      (agent-shell-studio-state--restore-refresh)
+      (when (and activate (eq job agent-shell-studio-state--restore-job))
+        (let ((context (if select (funcall select records)
+                         (agent-shell-studio-state--default-restore-selection records))))
+          (when (and (eq job agent-shell-studio-state--restore-job) (plist-get context :directory))
+            (agent-shell-studio-state--apply-context context))))))
   (when (eq job agent-shell-studio-state--restore-job) (setq agent-shell-studio-state--restore-job nil))
   (message "agent-shell-studio-state: finished restoring [%s] (%d steps%s%s)"
            (plist-get job :slot) (plist-get job :total)
