@@ -324,6 +324,38 @@
       (should (seq-find (lambda (b) (equal sid (agent-shell-session-id :shell-buffer b)))
                         (agent-shell-buffers))))))
 
+(ert-deftest agent-shell-studio-process/stopping-a-failed-handshake-does-not-lock-its-requested-id ()
+  (skip-unless (fboundp 'agent-shell-initialized-p))
+  (agent-shell-studio-process-tests--with-worker
+    (let* ((agent-shell-studio-state-restore-session-timeout 1)
+           (fail (expand-file-name "fail-initialize" wmt-root))
+           (hold (expand-file-name "hold-on-stop" wmt-root))
+           (sid "not-yet-opened")
+           (entry (list :config-id 'studio-local-test :session-id sid :directory wmt-root)))
+      (dolist (file (list fail hold)) (write-region "" nil file nil 'silent))
+      (agent-shell-studio-state--write
+       "retry" (wmt--workspace-state
+                (list (wmt--workspace-record wmt-root wmt-root :magit-directories nil :agent-shells (list entry)))))
+      (should (agent-shell-studio-process-tests--restore "retry"))
+      (let* ((buffer (seq-find (lambda (b) (equal sid (map-elt (agent-shell-studio-compat--state b)
+                                                               :resume-session-id)))
+                               (agent-shell-buffers)))
+             (state (agent-shell-studio-compat--state buffer))
+             (worker (agent-shell-studio-state--live-client state)))
+        (should (buffer-live-p buffer))
+        (should-not (map-elt state :active-requests))
+        (should-not (agent-shell-session-id :shell-buffer buffer))
+        (unwind-protect
+            (progn
+              (with-current-buffer buffer (agent-shell-studio-agent--stop))
+              (kill-buffer buffer)
+              (should (process-live-p worker))
+              (dolist (file (list fail hold)) (delete-file file))
+              (should-not (agent-shell-studio-process-tests--restore "retry"))
+              (should (seq-some (lambda (b) (equal sid (agent-shell-session-id :shell-buffer b)))
+                                (agent-shell-buffers))))
+          (when (process-live-p worker) (delete-process worker)))))))
+
 (ert-deftest agent-shell-studio-process/restore-from-sidebar-after-last-transcript-closes ()
   (agent-shell-studio-process-tests--with-worker
     (let* ((agent-shell-studio-state-restore-applies-layout t)

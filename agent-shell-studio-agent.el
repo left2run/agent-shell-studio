@@ -305,7 +305,7 @@ Only transfer metadata to a replacement shell with the original name."
     (unless (and (processp worker) (process-live-p worker))
       (user-error "No running agent in %s" (buffer-name)))
     ;; Shutdown detaches the client immediately; the transcript may die first.
-    (when-let* ((sid (agent-shell-studio-compat--session-id state)))
+    (when-let* ((sid (agent-shell-studio-compat--writer-session-id state)))
       (process-put worker 'agent-shell-studio-session-claim
                    (cons (map-nested-elt state '(:agent-config :identifier)) sid)))
     (agent-shell-studio-compat--shutdown)

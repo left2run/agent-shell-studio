@@ -49,11 +49,10 @@ remembered option is not an owner."
                        requests)
              (map-elt state :resume-session-id)))))
 
-(defun agent-shell-studio-compat--session-id (state)
-  "Return STATE's established session ID, or its pending resume ID.
-Agent Shell keeps the requested resume ID after startup.  Prefer an
-established ID, and ignore the pending ID while a failed resume is
-falling back to listing or creating another session."
+(defun agent-shell-studio-compat--saved-session-id (state)
+  "Return the session ID to persist for STATE, not its worker's claim.
+A slot may retain the intended resume ID for a later retry, unless the
+provider has already started looking for or creating another session."
   (or (agent-shell-studio-compat--writer-session-id state)
       (and (not (seq-some
                  (lambda (request)

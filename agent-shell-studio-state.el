@@ -331,7 +331,7 @@ distinct even if their directories and config or session IDs are equal."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
       (let* ((state (agent-shell-studio-compat--state))
-             (sid (agent-shell-studio-compat--session-id state))
+             (sid (agent-shell-studio-compat--saved-session-id state))
              (cfg-id (map-nested-elt state '(:agent-config :identifier)))
              (label (and (boundp 'agent-shell-studio-agent--label)
                          agent-shell-studio-agent--label)))
