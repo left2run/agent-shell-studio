@@ -144,11 +144,12 @@
   (let ((relocation (and (fboundp 'agent-shell-initialized-p)
                          (boundp 'agent-shell-viewport--suffix)
                          (boundp 'agent-shell-viewport--compose-snapshot)
-                         (fboundp 'agent-shell--input) (zerop (car (func-arity #'agent-shell--input)))
+                         (fboundp 'agent-shell-status)
+                         (studio-build-keywords-p 'agent-shell-status '("SHELL-BUFFER"))
                          (studio-build-keywords-p 'agent-shell--start '("CWD")))))
     (message "Agent Shell relocation prerequisites: %s" (if relocation "available" "unavailable"))
     (when (and (equal agent-shell--version "0.98.2") (not relocation))
-      (error "Expected relocation input and :cwd support on Agent Shell %s" agent-shell--version))))
+      (error "Expected relocation status and :cwd support on Agent Shell %s" agent-shell--version))))
 
 (defun studio-build-doctor ()
   "Probe the upstream APIs used by Studio without starting an agent."

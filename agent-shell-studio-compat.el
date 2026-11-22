@@ -140,9 +140,9 @@ Report a conflict through the normal failed-load path, without sending it."
                  (boundp 'agent-shell-viewport--suffix)
                  (boundp 'agent-shell-viewport--compose-snapshot)
                  (seq-every-p #'fboundp '(agent-shell-status agent-shell-session-id
-                                       agent-shell-get-config agent-shell--input
-                                       agent-shell--shutdown agent-shell-subscribe-to
-                                       agent-shell-unsubscribe agent-shell-viewport--buffer))
+                                                             agent-shell-get-config
+                                                             agent-shell--shutdown agent-shell-subscribe-to
+                                                             agent-shell-unsubscribe agent-shell-viewport--buffer))
                  (cl-subsetp '("&KEY" "CONFIG" "CWD" "SESSION-ID" "SESSION-STRATEGY"
                                "NEW-SESSION" "NO-FOCUS")
                              keys :test #'equal))
@@ -165,11 +165,18 @@ Report a conflict through the normal failed-load path, without sending it."
 (defun agent-shell-studio-compat--shell-draft-p ()
   "Whether unsent input could be lost by closing the current shell."
   (or (map-elt (agent-shell-studio-compat--state) :pending-prompts)
-      (if (or (and (markerp comint-accum-marker) (marker-position comint-accum-marker))
-              (get-buffer-process (current-buffer)))
-          (agent-shell--input)
-        ;; A constructor may fail before Shell Maker creates its display.
-        (> (buffer-size) 0))))
+      (let ((start (or (and (markerp comint-accum-marker) (marker-position comint-accum-marker))
+                       (when-let* ((display (get-buffer-process (current-buffer))))
+                         (marker-position (process-mark display)))
+                       ;; A constructor may fail before the display exists.
+                       (point-min))))
+        ;; Comint can recall read-only text into otherwise editable input.
+        ;; Ignore those spans, not the entire input or Studio's temporary lock.
+        (cl-loop for pos = start then end
+                 while (< pos (point-max))
+                 for end = (next-single-char-property-change pos 'read-only)
+                 thereis (and (not (get-char-property pos 'read-only))
+                              (not (string-blank-p (buffer-substring-no-properties pos end))))))))
 
 (defun agent-shell-studio-compat--context-usage (buffer)
   "Return propertised context-usage string for BUFFER, or nil."

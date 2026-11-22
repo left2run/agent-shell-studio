@@ -294,11 +294,14 @@ class HarnessTest(unittest.TestCase):
         elpa = self.root / "borrowed"
         stage(elpa, profile, os.getenv("STUDIO_MAGIT_VERSION") or MAGIT[-1], set(), offline=True)
         source, = elpa.glob("agent-shell-*/agent-shell.el")
-        with source.open("a") as file:
-            file.write("\n(fmakunbound 'agent-shell--input)\n")
-        code, output = self.run_build("doctor", STUDIO_ELPA=str(elpa))
-        self.assertEqual(code == 0, profile == "0.84.1", output)
-        self.assertIn("relocation", output.lower())
+        original = source.read_text()
+        for function, needed in (("agent-shell-status", profile == "0.98.2"),
+                                 ("agent-shell--input", False)):
+            with self.subTest(function=function):
+                source.write_text(original + f"\n(fmakunbound '{function})\n")
+                code, output = self.run_build("doctor", STUDIO_ELPA=str(elpa))
+                self.assertEqual(code == 0, not needed, output)
+                self.assertIn("relocation", output.lower())
 
     def test_lint_checks_internal_declarations_only(self):
         for name, target, expected in (
