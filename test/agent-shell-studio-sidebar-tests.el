@@ -796,7 +796,7 @@
                        (setq shell-call (list default-directory new))))
                     ((symbol-function 'agent-shell-studio--resync) #'ignore)
                     ((symbol-function 'agent-shell-studio--select)
-                     (lambda (id shell &optional _no-layout)
+                     (lambda (id shell &optional _no-layout _restored)
                        (setq selection (list id shell))))
                     ((symbol-function 'run-with-timer) #'ignore))
             (dolist (case `((,ordinary

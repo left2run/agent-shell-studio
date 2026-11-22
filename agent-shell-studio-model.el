@@ -222,8 +222,10 @@ Manual order is independent of Agent order and can move the main checkout."
   "Return the layout context for workspace ID and Agent buffer SHELL.
 If SHELL is nil, use the workspace's default shell.  The selected
 Magit buffer determines the terminal checkout independently of SHELL."
-  (let* ((shell (or shell (agent-shell-studio--default-shell agent-shell-studio-card--entries id)))
-         (git (agent-shell-studio--default-magit agent-shell-studio-card--entries id))
+  (let* ((shell (or shell (and (gethash id agent-shell-studio--last-shell t)
+                               (agent-shell-studio--default-shell agent-shell-studio-card--entries id))))
+         (git (and (gethash id agent-shell-studio--last-magit t)
+                   (agent-shell-studio--default-magit agent-shell-studio-card--entries id)))
          (dir (agent-shell-studio--selection-dir id shell git)))
     (when dir
       (append (list :workspace-id id :directory dir :agent-buffer shell)
@@ -700,11 +702,13 @@ Each Git child is [BUFFER BRANCH STATUS FACE AHEAD-BEHIND CHECKOUT]."
                                           (agent-shell-studio--checkout (agent-shell-studio--shell-row-buffer b)) id))))))
                 (shell-bufs (mapcar #'agent-shell-studio--shell-row-buffer shells))
                 (active (equal id agent-shell-studio-card--selected-id))
-                (selected-magit (or (and (memq (gethash id agent-shell-studio--last-magit) magits)
-                                         (gethash id agent-shell-studio--last-magit)) (car magits)))
+                ;; A present nil is a role deliberately left empty by restore.
+                (last-git (gethash id agent-shell-studio--last-magit t))
+                (selected-magit (and last-git (or (and (memq last-git magits) last-git) (car magits))))
                 (selected-shell (or (and active (memq agent-shell-studio--selected-shell shell-bufs)
                                          agent-shell-studio--selected-shell)
-                                    (agent-shell-studio--remembered-shell id shell-bufs) (car shell-bufs)))
+                                    (agent-shell-studio--remembered-shell id shell-bufs)
+                                    (and (gethash id agent-shell-studio--last-shell t) (car shell-bufs))))
                 (git-fields (mapcar (lambda (buffer) (gethash buffer git-children)) magits))
 
                 (checkouts (delete-dups
@@ -712,8 +716,8 @@ Each Git child is [BUFFER BRANCH STATUS FACE AHEAD-BEHIND CHECKOUT]."
            (setq checkouts (sort checkouts (lambda (a b) (agent-shell-studio--checkout-lessp a b id))))
            (when active (setq agent-shell-studio--selected-shell selected-shell))
            (when selected-shell (puthash id selected-shell agent-shell-studio--last-shell))
-           (if selected-magit (puthash id selected-magit agent-shell-studio--last-magit)
-             (remhash id agent-shell-studio--last-magit))
+           (cond (selected-magit (puthash id selected-magit agent-shell-studio--last-magit))
+                 (last-git (remhash id agent-shell-studio--last-magit)))
            (cons id (agent-shell-studio--make-workspace-row
                      :selected-magit selected-magit
                      :shells shells :selected-shell (and active selected-shell)

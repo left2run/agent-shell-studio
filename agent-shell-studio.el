@@ -367,9 +367,20 @@ Remember BUFFER if it was the selected agent in the saved record."
         (puthash workspace-id buffer agent-shell-studio--restore-selected-agents)
         (puthash workspace-id buffer agent-shell-studio--last-shell)))))
 
-(defun agent-shell-studio-remember-selections (workspaces &optional entries)
-  "Remember the saved Agent and Magit selections without displaying anything.
-Match WORKSPACES against ENTRIES, or collect live entries when omitted."
+(defun agent-shell-studio--remember-restored-roles (workspaces)
+  "Remember the roles restored in WORKSPACES and return their contexts."
+  (cl-loop for record in workspaces
+           for id = (plist-get record :id)
+           for context = (plist-get record :restored-context)
+           for roles = (plist-get context :role-buffers)
+           for agent = (alist-get :agent-shell roles)
+           do (puthash id agent agent-shell-studio--last-shell)
+           (puthash id agent agent-shell-studio--restore-selected-agents)
+           (puthash id (alist-get :magit roles) agent-shell-studio--last-magit)
+           when context collect (cons id context)))
+
+(defun agent-shell-studio--remember-catalog-selections (workspaces entries)
+  "Match saved WORKSPACES against ENTRIES, collecting live entries if nil."
   (let ((live (or entries (agent-shell-studio--live-entries))))
     (dolist (id (delete-dups (mapcar (lambda (workspace)
                                        (plist-get workspace :id))
@@ -394,6 +405,13 @@ Match WORKSPACES against ENTRIES, or collect live entries when omitted."
             (puthash id agent agent-shell-studio--restore-selected-agents)
             (puthash id agent agent-shell-studio--last-shell)))))))
 
+(defun agent-shell-studio-remember-selections (workspaces &optional entries)
+  "Remember saved selections for WORKSPACES without displaying anything.
+Use per-role restore results when supplied, else match the live ENTRIES."
+  (if (plist-member (car workspaces) :restored-context)
+      (agent-shell-studio--remember-restored-roles workspaces)
+    (agent-shell-studio--remember-catalog-selections workspaces entries)))
+
 (defun agent-shell-studio-restore-selection (workspaces)
   "Restore the saved Agent and Magit selections for WORKSPACES.
 Activate the first workspace in saved order that has a live entry."
@@ -401,13 +419,16 @@ Activate the first workspace in saved order that has a live entry."
     (with-current-buffer manager
       (unless (derived-mode-p 'agent-shell-studio-mode) (agent-shell-studio-mode))
       (agent-shell-studio-card--refresh)
-      (agent-shell-studio-remember-selections workspaces agent-shell-studio-card--entries)
-      (when-let* ((record (seq-find (lambda (record)
-                                     (assoc (plist-get record :id)
-                                            agent-shell-studio-card--entries)) workspaces)))
-        (let ((id (plist-get record :id)))
-          (agent-shell-studio--select id (gethash id agent-shell-studio--restore-selected-agents) t)
-          (agent-shell-studio-current-selection))))))
+      (let ((contexts (agent-shell-studio-remember-selections workspaces agent-shell-studio-card--entries))
+            (proven (plist-member (car workspaces) :restored-context)))
+        (cl-loop for record in workspaces
+                 for id = (plist-get record :id)
+                 for context = (cdr (assoc id contexts))
+                 when (and (or (not proven) context) (assoc id agent-shell-studio-card--entries))
+                 return (let ((agent (gethash id agent-shell-studio--restore-selected-agents)))
+                          (agent-shell-studio--select id (or agent (alist-get :magit (plist-get context :role-buffers)))
+                                                     t context)
+                          (or context (agent-shell-studio-current-selection))))))))
 
 ;;; --- Refresh -------------------------------------------------------
 
@@ -638,10 +659,11 @@ All Agent Shell subtabs under the workspace share this setting."
                      "default (inherit)"
                    layout))))))
 
-(defun agent-shell-studio--select (dir shell &optional skip-layout)
+(defun agent-shell-studio--select (dir shell &optional skip-layout restored)
   "Select DIR and an Agent or Magit child SHELL, independently.
 Family switches apply a full layout; child switches replace only their
-existing tagged role window.  SKIP-LAYOUT updates selection state only."
+existing tagged role window.  SKIP-LAYOUT updates selection state only.
+A RESTORED context supplies the exact Agent selection, including nil."
   (let* ((dir (agent-shell-studio--family-id dir))
          (frame-selection (frame-parameter nil 'agent-shell-studio-selection))
          (frame-id (plist-get frame-selection :workspace-id))
@@ -649,22 +671,26 @@ existing tagged role window.  SKIP-LAYOUT updates selection state only."
          (family-changed (not (equal (if (assoc frame-id agent-shell-studio-card--entries)
                                          frame-id agent-shell-studio-card--selected-id) dir)))
          (git-p (agent-shell-studio--magit-child-p shell))
-         (agent (if git-p
-                    (or (and (equal frame-id dir) (buffer-live-p frame-agent) frame-agent)
-                        (and (not family-changed) (equal dir agent-shell-studio-card--selected-id)
-                             agent-shell-studio--selected-shell)
-                        (agent-shell-studio--default-shell agent-shell-studio-card--entries dir))
-                  (or shell (agent-shell-studio--default-shell agent-shell-studio-card--entries dir))))
+         (restored (or restored (and git-p (not frame-agent) (equal dir frame-id)
+                                     (plist-get frame-selection :restored) frame-selection)))
+         (agent (cond (restored (plist-get restored :agent-buffer))
+                      (git-p
+                       (or (and (equal frame-id dir) (buffer-live-p frame-agent) frame-agent)
+                           (and (not family-changed) (equal dir agent-shell-studio-card--selected-id)
+                                agent-shell-studio--selected-shell)
+                           (agent-shell-studio--default-shell agent-shell-studio-card--entries dir)))
+                      (t (or shell (agent-shell-studio--default-shell agent-shell-studio-card--entries dir)))))
          (role (if git-p :magit :agent-shell))
          (agent-shell-studio--selecting t))
-    (when agent (puthash dir agent agent-shell-studio--last-shell))
+    (when (or agent restored) (puthash dir agent agent-shell-studio--last-shell))
     (when git-p (puthash dir shell agent-shell-studio--last-magit))
     (setq agent-shell-studio--selection-frame (selected-frame)
           agent-shell-studio-card--selected-id dir agent-shell-studio--selected-shell agent
           agent-shell-studio--navigation-id dir
           agent-shell-studio--navigation-role role
-          agent-shell-studio--navigation-child (or shell agent
-                                                   (agent-shell-studio--default-magit agent-shell-studio-card--entries dir)))
+          agent-shell-studio--navigation-child
+          (or shell agent (if restored (alist-get :magit (plist-get restored :role-buffers))
+                            (agent-shell-studio--default-magit agent-shell-studio-card--entries dir))))
     (unless skip-layout
       (if family-changed (agent-shell-studio--apply-layout dir agent)
         ;; A refresh may already have remembered a fallback while the
@@ -904,7 +930,9 @@ can be visited without changing the workspace's visibility preferences."
                 (when (buffer-live-p agent) (puthash frame-id agent agent-shell-studio--last-shell))
                 (when (buffer-live-p git) (puthash frame-id git agent-shell-studio--last-magit))
                 ;; This is not a visit to an undisplayed Agent.
-                (agent-shell-studio--select frame-id nil t))))))))))
+                (agent-shell-studio--select frame-id nil t
+                                            (and (not agent) (plist-get frame-selection :restored)
+                                                 frame-selection)))))))))))
 
 (defun agent-shell-studio-toggle-collapse ()
   "Toggle whether unselected workspaces show their sub-tabs."
@@ -943,6 +971,7 @@ otherwise use `completing-read'.  In either picker,
          (agent (plist-get selection :agent-buffer))
          (agent (and (buffer-live-p agent) agent))
          (git (plist-get selection :magit-buffer))
+         (applied (plist-get selection :role-buffers))
          (context
           (if catalog (agent-shell-studio--selection-context id agent)
             (append (list :workspace-id id :directory (plist-get selection :directory)
@@ -955,6 +984,15 @@ otherwise use `completing-read'.  In either picker,
       (setf (alist-get :magit roles) git
             (alist-get :terminal roles)
             (agent-shell-studio-terminal-for-directory (agent-shell-studio--checkout git)))
+      (setq context (plist-put context :role-buffers roles)))
+    (when (and catalog (plist-get selection :restored))
+      ;; Another frame may have selected children omitted from this slot.
+      (unless (plist-get selection :agent-buffer)
+        (setf (plist-get context :agent-buffer) nil (alist-get :agent-shell roles) nil))
+      (unless git (setf (alist-get :magit roles) nil))
+      (when (eq git (alist-get :magit applied))
+        (let ((terminal (alist-get :terminal applied)))
+          (setf (alist-get :terminal roles) (and (buffer-live-p terminal) terminal))))
       (setq context (plist-put context :role-buffers roles)))
     context))
 

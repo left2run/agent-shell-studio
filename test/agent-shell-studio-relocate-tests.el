@@ -1085,7 +1085,7 @@ SESSION-ID, SESSION-STRATEGY, NEW-SESSION and NO-FOCUS mirror upstream."
                  (lambda (_id buf) (buffer-local-value 'default-directory buf)))
                 ((symbol-function 'agent-shell-studio--resync) #'ignore)
                 ((symbol-function 'agent-shell-studio--select)
-                 (lambda (id shell &optional skip-layout)
+                 (lambda (id shell &optional skip-layout _restored)
                    (should (equal id "family")) (should (eq shell new)) (should skip-layout))))
         (puthash old 7 agent-shell-studio--shell-order)
         (puthash "old" old agent-shell-studio--last-shell)

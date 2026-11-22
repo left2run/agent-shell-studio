@@ -14,7 +14,7 @@
 (require 'map)
 (require 'seq)
 
-(declare-function agent-shell-studio--select "agent-shell-studio" (dir shell &optional skip-layout))
+(declare-function agent-shell-studio--select "agent-shell-studio" (dir shell &optional skip-layout restored))
 (declare-function agent-shell-studio--goto "agent-shell-studio")
 
 (defface agent-shell-studio-jump-alternate-row-face
