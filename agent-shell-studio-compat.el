@@ -42,7 +42,7 @@ Keep this marker with the upstream state so it survives unloading Studio."
     (funcall agent-shell-studio-compat--refuse-input)))
 
 (defun agent-shell-studio-compat--check-compose-send (&rest _)
-  "Reject a stopped viewport's send before it erases or switches the draft."
+  "Preserve a stopped viewport's draft by refusing submission early."
   (when-let* ((shell (agent-shell-viewport--shell-buffer)))
     (with-current-buffer shell (agent-shell-studio-compat--check-stopped))))
 
