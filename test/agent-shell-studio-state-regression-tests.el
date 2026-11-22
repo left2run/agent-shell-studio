@@ -672,7 +672,7 @@
          (owned nil) starts)
     (unwind-protect
         (cl-letf (((symbol-function 'agent-shell-studio-compat--check-session-writer)
-                   (lambda (config sid)
+                   (lambda (config sid &optional _own-worker)
                      (when (and owned (eq config 'codex) (equal sid "saved"))
                        (user-error "A detached worker is still writing"))))
                   ((symbol-function 'agent-shell-buffers) (lambda () (list shell)))

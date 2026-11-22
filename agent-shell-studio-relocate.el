@@ -24,6 +24,7 @@
 (autoload 'agent-shell-studio-agent--prompt-request-active-p "agent-shell-studio-agent")
 (autoload 'agent-shell-studio-state--agent-shell-command-buffer "agent-shell-studio-layout")
 (autoload 'agent-shell-studio-state--usable-display-p "agent-shell-studio-state")
+(autoload 'agent-shell-studio-state--check-resume-writer "agent-shell-studio-state")
 (autoload 'agent-shell-studio--ensure-enabled "agent-shell-studio")
 (autoload 'agent-shell-studio--capture-relocated-shell "agent-shell-studio")
 (defvar agent-shell-studio-state--restore-job)
@@ -332,7 +333,10 @@ If STOP, retain the source without attempting a recovery."
   (unless (agent-shell-studio-relocate--live-worker new)
     (error "Replacement ACP worker disconnected"))
   (unless (agent-shell-studio-state--usable-display-p new)
-    (error "Replacement Agent Shell display disconnected")))
+    (error "Replacement Agent Shell display disconnected"))
+  (agent-shell-studio-state--check-resume-writer
+   (plist-get job :session-id) (car (plist-get job :claim)) new
+   (agent-shell-studio-relocate--live-worker new)))
 
 (defun agent-shell-studio-relocate--retire-source (job new viewport)
   "Close JOB's source only while NEW and the transferred VIEWPORT remain safe."
@@ -422,7 +426,7 @@ If STOP, retain the source without attempting a recovery."
         (when (bound-and-true-p agent-shell-studio-state--restore-job)
           (signal 'agent-shell-studio--session-conflict '("A slot restore is active")))
         (let ((claim (plist-get job :claim)))
-          (agent-shell-studio-compat--check-session-writer (car claim) (cdr claim)))
+          (agent-shell-studio-state--check-resume-writer (cdr claim) (car claim)))
         (agent-shell-studio-relocate--start job)))
      ((not (agent-shell-studio-relocate--live-shell-p new)) (error "Replacement shell was closed"))
      ((plist-get job :error) (error "%s" (plist-get job :error)))
@@ -488,7 +492,7 @@ old worker does not exit before timeout, stop and retain the transcript."
                    (agent-shell-studio--temporary-shell-p old)))
       (user-error "Cannot relocate a temporary shell"))
     (agent-shell-studio-relocate--check-input old viewport)
-    (agent-shell-studio-compat--check-session-writer (car claim) sid worker)
+    (agent-shell-studio-state--check-resume-writer sid (car claim) old worker)
     (agent-shell-studio--ensure-enabled)
     (let ((job (list :old old :new nil :directory directory :old-directory source
                      :config config :session-id sid :phase 'relocate
@@ -505,7 +509,7 @@ old worker does not exit before timeout, stop and retain the transcript."
                    (not (agent-shell-studio-agent--prompt-request-active-p (agent-shell-studio-compat--state old))))
         (user-error "Source session changed before relocation"))
       (agent-shell-studio-relocate--check-input old (agent-shell-studio-compat--viewport old))
-      (agent-shell-studio-compat--check-session-writer (car claim) sid worker)
+      (agent-shell-studio-state--check-resume-writer sid (car claim) old worker)
       (agent-shell-studio-relocate--check-available)
       (setq agent-shell-studio-relocate--job job)
       (process-put worker 'agent-shell-studio-session-claim claim)

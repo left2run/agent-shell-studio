@@ -49,8 +49,8 @@
   "Mirror upstream's buffer/mode teardown for the private shell fixture."
   (when (derived-mode-p 'agent-shell-mode) (agent-shell--shutdown)))
 
-(defun agent-shell-studio-relocate-test--shell (directory &optional ready)
-  "Make a private shell in DIRECTORY, optionally READY."
+(defun agent-shell-studio-relocate-test--shell (directory &optional ready session-id)
+  "Make a private shell in DIRECTORY, optionally READY with SESSION-ID."
   (let ((buffer (generate-new-buffer " *studio relocate*")))
     (push buffer agent-shell-studio-relocate-test--buffers)
     (with-current-buffer buffer
@@ -65,7 +65,7 @@
       (setf (map-elt agent-shell--state :client) (agent-shell-studio-relocate-test--client)
             (map-elt agent-shell--state :supports-session-load) t
             (map-elt agent-shell--state :init-finished) ready
-            (map-elt agent-shell--state :session) (list (cons :id "saved")))
+            (map-elt agent-shell--state :session) (list (cons :id (or session-id "saved"))))
       (insert "Original conversation\n")
       (let ((display (make-pipe-process :name "studio-relocate-display" :buffer buffer
                                         :noquery t :sentinel #'ignore)))
@@ -1182,7 +1182,7 @@ SESSION-ID, SESSION-STRATEGY, NEW-SESSION and NO-FOCUS mirror upstream."
     (let* ((src (agent-shell-studio--workspace-id-for-dir source))
            (dst (agent-shell-studio--workspace-id-for-dir target))
            (extra (agent-shell-studio--workspace-id-for-dir root))
-           (sibling (agent-shell-studio-relocate-test--shell target t))
+           (sibling (agent-shell-studio-relocate-test--shell target t "sibling"))
            (agent-shell-studio--last-shell (make-hash-table :test #'equal))
            (agent-shell-studio--restore-selected-agents (make-hash-table :test #'equal))
            (agent-shell-studio-shell-workspaces-functions

@@ -1,0 +1,53 @@
+;;; agent-shell-studio-writer-tests.el --- Session ownership regressions -*- lexical-binding: t; -*-
+
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Code:
+
+(require 'agent-shell-studio-process-tests)
+
+(ert-deftest agent-shell-studio-writer/relocation-and-recovery-respect-an-attached-owner ()
+  (skip-unless (fboundp 'agent-shell-initialized-p))
+  (require 'agent-shell-studio-relocate)
+  (dolist (scenario '(move recover unrelated))
+    (agent-shell-studio-process-tests--with-worker
+      (let* ((target (expand-file-name "target/" wmt-root))
+             (third (expand-file-name "third/" wmt-root))
+             (source (agent-shell-studio-process-tests--start wmt-root config))
+             (sid (agent-shell-session-id :shell-buffer source))
+             (old (agent-shell-studio-state--live-client (agent-shell-studio-compat--state source)))
+             (other-id (if (eq scenario 'unrelated) "different-history" sid))
+             job other)
+        (dolist (dir (list target third)) (make-directory dir))
+        ;; Hold only Studio's scheduling, not the real ACP exchange.
+        (cl-letf (((symbol-function 'agent-shell-studio-relocate--schedule) #'ignore))
+          (with-current-buffer source (agent-shell-studio-relocate target))
+          (setq job agent-shell-studio-relocate--job)
+          (when (eq scenario 'recover) (agent-shell-studio-relocate-cancel))
+          (agent-shell-studio-process-tests--wait (lambda () (not (process-live-p old))))
+          (with-temp-buffer
+            (setq default-directory third)
+            (save-window-excursion (setq other (agent-shell-resume-session other-id))))
+          (agent-shell-studio-process-tests--wait
+           (lambda () (agent-shell-studio-state--agent-shell-ready-p other)))
+          (should (equal other-id (agent-shell-session-id :shell-buffer other)))
+          (agent-shell-studio-relocate--step job))
+        (if (eq scenario 'unrelated)
+            (let ((new (plist-get job :new)))
+              (agent-shell-studio-process-tests--wait
+               (lambda () (agent-shell-studio-state--agent-shell-ready-p new)))
+              (agent-shell-studio-relocate--step job)
+              (should (equal sid (agent-shell-session-id :shell-buffer new)))
+              (should-not (buffer-live-p source)))
+          (should (buffer-live-p source))
+          (should-not (plist-get job :new))
+          (should (equal (list other)
+                         (seq-filter (lambda (shell)
+                                       (and (agent-shell-studio-state--agent-shell-ready-p shell)
+                                            (equal sid (agent-shell-session-id :shell-buffer shell))))
+                                     (agent-shell-buffers)))))
+        (should-not agent-shell-studio-relocate--job)
+        (should (agent-shell-studio-state--agent-shell-ready-p other))))))
+
+(provide 'agent-shell-studio-writer-tests)
+;;; agent-shell-studio-writer-tests.el ends here
