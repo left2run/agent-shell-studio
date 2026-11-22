@@ -37,6 +37,14 @@ other cards. Agent tabs follow recent prompts; you
 can reorder workspaces with =M-n= / =M-p= and Git tabs with =C-M-S-n= /
 =C-M-S-p=. =N= names a conversation and =n= names the workspace.
 
+Use =c= for a fresh conversation in the selected checkout, even if your
+usual Agent Shell session strategy is =latest=. Use =k= to stop an agent
+without closing its transcript. A stopped transcript is for reading and
+copying drafts, not for sending another prompt, even if you disable
+Studio. To continue, switch to the buffer that already owns the session.
+If none does, restore its saved slot or use =M-x agent-shell-resume-session=
+with its session ID.
+
 Studio caches both successful local repository lookups and misses. A new
 Magit status buffer lets Studio retry a previously missed checkout. If you
 run =git init= or change worktrees outside Emacs, press =g= to clear the
@@ -83,7 +91,8 @@ puts the sidebar on the left and adds optional global shortcuts:
 The sidebar width is a preference. At 80 columns the default of 55 opens
 a 30-column sidebar; wider frames allow up to one third of the frame
 until the preference is reached. Studio draws to the actual text area,
-excluding the window divider and fringes.
+excluding the window divider and fringes. When several frames show the
+sidebar, its shared rows fit the narrowest visible sidebar.
 
 The jump picker (=/=) uses Helm automatically if installed; otherwise it
 uses ordinary Emacs completion. Set =agent-shell-studio-jump-use-helm= to
@@ -99,6 +108,7 @@ cycle styles; =C-u v= chooses one. =L= changes one workspace's layout.
 On a narrow terminal, choose =Compact= to stack the agent and editor at
 full available width without closing Magit or the terminal. Choose =Rows=
 if you want all four panes stacked. Resizing never changes your preset.
+A preset that does not fit is not saved.
 Hiding a pane is independent of whether its buffer currently exists.
 
 * Slots and virtual workspaces
@@ -113,8 +123,15 @@ checkout, unavailable backend, or unsupported agent is reported without
 discarding the other workspaces. If a provider starts a new conversation
 instead of resuming the saved one, Studio keeps it open and reports it as
 /started fresh/. It does not inherit the lost conversation's label or favourite
-selection. A matching conversation already open in another checkout is left
-there, and the restore report names its directory.
+selection. Restoring Git on a card does not make a skipped favourite its
+active agent. A matching conversation already open in another checkout is
+left there, and the restore report names its directory.
+
+While Studio is enabled, it checks for another worker in this Emacs
+instance before opening a provider session. If a pending =latest= lookup
+picks a conversation that a slot has already resumed, Agent Shell follows
+its normal failed-load path instead of opening a second writer. Other
+conversations are unaffected.
 
 You cannot overwrite or delete the slot currently being restored. Wait
 for relocation or recovery to finish before saving: during that handoff,
@@ -175,8 +192,10 @@ Restoration uses the backend configured on the restoring machine.
 * Send to an agent
 
 From an editor buffer, send a region or file to the agent shown in the
-current frame's layout. If the layout does not identify a single agent,
-Studio asks which shell to use. For example, to put both commands on keys:
+current frame's layout. Sending a region to a visible agent uses its own
+pane rather than replacing the editor with the transcript. If the layout
+does not identify a single agent, Studio asks which shell to use. For
+example, to put both commands on keys:
 
 #+begin_src emacs-lisp
 (keymap-global-set "C-c a r" #'agent-shell-studio-state-send-region-to-layout-agent-shell)
