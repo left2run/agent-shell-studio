@@ -302,7 +302,7 @@ Return the process, or nil if the current shell no longer has a worker."
     (when (and (processp worker) (process-live-p worker))
       (when-let* ((sid (agent-shell-studio-compat--writer-session-id state)))
         (process-put worker 'agent-shell-studio-session-claim
-                     (cons (map-nested-elt state '(:agent-config :identifier)) sid)))
+                     (cons (agent-shell-studio-compat--provider-key (map-elt state :agent-config)) sid)))
       worker)))
 
 (defun agent-shell-studio-agent--stop ()

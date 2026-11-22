@@ -771,28 +771,29 @@ A nil session ID never identifies an existing buffer."
                      (equal session-id (agent-shell-studio-compat--writer-session-id state))))))
        (and (fboundp 'agent-shell-buffers) (agent-shell-buffers))))))
 
-(defun agent-shell-studio-state--check-resume-writer (session-id config-id &optional reusing own-worker)
-  "Reject another live owner of SESSION-ID for CONFIG-ID in any directory.
+(defun agent-shell-studio-state--check-resume-writer (session-id provider &optional reusing own-worker)
+  "Reject another live owner of SESSION-ID for PROVIDER in any directory.
 REUSING is the buffer already being used.  OWN-WORKER, when non-nil,
 is its process whose own relocation claim must not count as a rival."
   (when session-id
-    (agent-shell-studio-compat--check-session-writer config-id session-id own-worker)
+    (agent-shell-studio-compat--check-session-writer provider session-id own-worker)
     (dolist (buffer (agent-shell-buffers))
       (when-let* (((buffer-live-p buffer))
                   (state (agent-shell-studio-compat--state buffer))
-                  ((eq config-id (map-nested-elt state '(:agent-config :identifier))))
+                  ((equal provider (agent-shell-studio-compat--provider-key (map-elt state :agent-config))))
                   ((equal session-id (agent-shell-studio-compat--writer-session-id state))))
         (cond
          ((and (not (eq buffer reusing)) (agent-shell-studio-state--reusable-agent-p buffer state))
           (signal 'agent-shell-studio--session-conflict
-                  (list (format "%s session %s is already open in %s" config-id session-id
+                  (list (format "%s session %s is already open in %s"
+                                (agent-shell-studio-compat--provider-name provider) session-id
                                 (buffer-local-value 'default-directory buffer)))))
          ((or (process-live-p (agent-shell-studio-state--stop-process buffer))
               (and (not (agent-shell-studio-state--usable-display-p buffer))
                    (agent-shell-studio-state--live-client state)))
           (signal 'agent-shell-studio--session-conflict
                   (list (format "Worker for %s session %s is still running; stop it and retry"
-                                config-id session-id)))))))))
+                                (agent-shell-studio-compat--provider-name provider) session-id)))))))))
 
 (defun agent-shell-studio-state--existing-magit (dir)
   "Return a live Magit status buffer for DIR or its repository root.

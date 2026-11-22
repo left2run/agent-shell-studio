@@ -127,8 +127,10 @@ selection. Restoring Git on a card does not make a skipped favourite its
 active agent. A matching conversation already open in another checkout is
 left there, and the restore report names its directory.
 
-While Studio is enabled, it checks for another worker in this Emacs
-instance before opening a provider session. If a pending =latest= lookup
+While Studio is enabled, it checks Agent Shell workers in this Emacs
+instance before opening a provider session. Studio matches configurations
+without an =:identifier= by their buffer name and client factory. Give a
+custom agent a stable identifier to save it in slots. If a pending =latest= lookup
 picks a conversation that a slot has already resumed, Agent Shell follows
 its normal failed-load path instead of opening a second writer. Other
 conversations are unaffected.

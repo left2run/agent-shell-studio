@@ -130,6 +130,18 @@ still gets the original factory from the unmodified agent configuration."
 
 (define-error 'agent-shell-studio--session-conflict "Session already in use" 'user-error)
 
+(defun agent-shell-studio-compat--provider-key (config)
+  "Identify CONFIG's provider for a live session.
+An unnamed provider is matched by its agent name and client factory, not
+by unrelated settings such as prompt text.  This key is never serialised."
+  (or (map-elt config :identifier)
+      (when-let* ((factory (map-elt config :client-maker)))
+        (vector (map-elt config :buffer-name) factory))))
+
+(defun agent-shell-studio-compat--provider-name (key)
+  "Describe a provider KEY without printing client factories or credentials."
+  (if (vectorp key) (or (aref key 0) "unnamed agent") key))
+
 (defun agent-shell-studio-compat--writer-session-id (state)
   "Return the established or actively opening session ID in STATE.
 An implicit selection, such as `latest', carries its ID in the ACP
@@ -157,10 +169,10 @@ provider has already started looking for or creating another session."
                  (map-elt state :active-requests)))
            (map-elt state :resume-session-id))))
 
-(defun agent-shell-studio-compat--check-session-writer (config-id session-id &optional except)
-  "Reject a second writer for CONFIG-ID and SESSION-ID, ignoring process EXCEPT.
+(defun agent-shell-studio-compat--check-session-writer (provider session-id &optional except)
+  "Reject a second writer for PROVIDER and SESSION-ID, ignoring process EXCEPT.
 An exiting process keeps its claim even if its buffer or relocation is gone."
-  (let ((claim (cons config-id session-id)))
+  (let ((claim (cons provider session-id)))
     (when (and session-id
                (or (equal claim agent-shell-studio-compat--constructing)
                    (seq-some (lambda (proc)
@@ -168,7 +180,8 @@ An exiting process keeps its claim even if its buffer or relocation is gone."
                                     (equal claim (process-get proc 'agent-shell-studio-session-claim))))
                              (process-list))))
       (signal 'agent-shell-studio--session-conflict
-              (list (format "A worker for %s session %s is still running" config-id session-id))))))
+              (list (format "A worker for %s session %s is still running"
+                            (agent-shell-studio-compat--provider-name provider) session-id))))))
 
 (defun agent-shell-studio-compat--pending-form-p (state)
   "Return non-nil if an elicitation in STATE is awaiting a response."
@@ -176,7 +189,7 @@ An exiting process keeps its claim even if its buffer or relocation is gone."
             (map-elt state :elicitations)))
 
 (declare-function agent-shell-studio-state--check-resume-writer "agent-shell-studio-state"
-                  (session-id config-id &optional reusing own-worker))
+                  (session-id provider &optional reusing own-worker))
 
 (defun agent-shell-studio-compat--guard-open (send &rest args)
   "Check ownership immediately before SEND opens a session identified by ARGS.
@@ -187,15 +200,15 @@ Report a conflict through the normal failed-load path, without sending it."
                    (map-nested-elt request '(:params sessionId))))
          (state (and sid (plist-get args :state)))
          (shell (map-elt state :buffer))
-         (config (map-nested-elt state '(:agent-config :identifier)))
+         (provider (agent-shell-studio-compat--provider-key (map-elt state :agent-config)))
          (conflict
-          (when (and config (buffer-live-p shell))
+          (when (and provider (buffer-live-p shell))
             ;; The synchronous constructor guard protects new allocations;
             ;; here the request already belongs to an allocated buffer.
             (let (agent-shell-studio-compat--constructing)
               (condition-case err
                   (progn (agent-shell-studio-state--check-resume-writer
-                          sid config shell (map-nested-elt state '(:client :process)))
+                          sid provider shell (map-nested-elt state '(:client :process)))
                          nil)
                 (agent-shell-studio--session-conflict err))))))
     (if (not conflict)

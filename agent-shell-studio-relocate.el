@@ -139,7 +139,7 @@ it must not inherit the relocation's originally requested ID."
              (sid (agent-shell-studio-compat--writer-session-id state)))
         (setf (plist-get job :worker) attached
               (plist-get job :worker-claim)
-              (and sid (cons (map-nested-elt state '(:agent-config :identifier)) sid)))))
+              (and sid (cons (agent-shell-studio-compat--provider-key (map-elt state :agent-config)) sid)))))
     (when (and worker (process-live-p worker) (or exiting (not attached))
                (plist-get job :worker-claim)
                (not (process-get worker 'agent-shell-studio-session-claim)))
@@ -482,7 +482,7 @@ old worker does not exit before timeout, stop and retain the transcript."
          (state (agent-shell-studio-compat--state old))
          (sid (agent-shell-session-id :shell-buffer old))
          (config (agent-shell-get-config old))
-         (claim (cons (map-elt config :identifier) sid))
+         (claim (cons (agent-shell-studio-compat--provider-key config) sid))
          (worker (agent-shell-studio-relocate--live-worker old))
          (viewport (agent-shell-studio-compat--viewport old)))
     (when (file-equal-p source directory) (user-error "Session is already in that directory"))

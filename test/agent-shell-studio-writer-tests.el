@@ -6,6 +6,29 @@
 
 (require 'agent-shell-studio-process-tests)
 
+(ert-deftest agent-shell-studio-writer/unnamed-providers-do-not-open-a-second-writer ()
+  (agent-shell-studio-process-tests--with-worker
+    (let* ((default-directory wmt-root)
+           (anonymous (map-delete (copy-sequence config) :identifier))
+           (separate (cons '(:buffer-name . "Other fixture provider")
+                           (map-delete (copy-sequence anonymous) :buffer-name)))
+           (sid "same-wire-id"))
+      (cl-flet ((resume (provider)
+                  (let ((shell (agent-shell-studio-compat--start :config provider :new-session t
+                                                                 :session-id sid :no-focus t)))
+                    (agent-shell-studio-process-tests--wait
+                     (lambda () (agent-shell-studio-state--agent-shell-ready-p shell)))
+                    shell)))
+        (let* ((owner (resume anonymous))
+               (contender (resume (cons '(:install-instructions . "Updated setup instructions")
+                                        (map-delete (copy-sequence anonymous) :install-instructions))))
+               (independent (resume separate)))
+          (should (equal sid (agent-shell-session-id :shell-buffer owner)))
+          (should-not (equal sid (agent-shell-session-id :shell-buffer contender)))
+          (should (equal sid (agent-shell-session-id :shell-buffer independent)))
+          (dolist (shell (list owner contender independent))
+            (agent-shell-studio-process-tests--confirm-turn shell trace)))))))
+
 (ert-deftest agent-shell-studio-writer/relocation-and-recovery-respect-an-attached-owner ()
   (skip-unless (fboundp 'agent-shell-initialized-p))
   (require 'agent-shell-studio-relocate)
