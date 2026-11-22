@@ -95,6 +95,25 @@ with the same session ID.  A successful recovery also runs this hook.")
         (set-buffer-modified-p nil)
         (kill-buffer buffer)))))
 
+(defun agent-shell-studio-relocate--kill-checked (shell verify)
+  "Close SHELL only if VERIFY still succeeds after cleanup subscribers run.
+A subscriber may create a compose viewport during cleanup.  Check before
+that specific buffer can be killed, even if it did not exist on entry."
+  (let ((check-viewport
+         (lambda ()
+           (when (and (buffer-live-p shell) (not (eq shell (current-buffer)))
+                      (eq (current-buffer) (agent-shell-studio-compat--viewport shell)))
+             (funcall verify)))))
+    (with-current-buffer shell
+      (add-hook 'kill-buffer-hook verify 100 t))
+    (unwind-protect
+        (progn
+          (add-hook 'kill-buffer-hook check-viewport 100)
+          (agent-shell-studio-relocate--kill shell))
+      (remove-hook 'kill-buffer-hook check-viewport)
+      (when (buffer-live-p shell)
+        (with-current-buffer shell (remove-hook 'kill-buffer-hook verify t))))))
+
 (defun agent-shell-studio-relocate--worker (buffer)
   "Return BUFFER's ACP process, independently of the comint display helper."
   (when (buffer-live-p buffer)
@@ -218,7 +237,7 @@ DETACHED permits cleanup after unloading, but not after mere disable."
             (message "Keeping disconnected transcript %s for inspection" (buffer-name new))
           (check)
           (when (and (or detached (eq job agent-shell-studio-relocate--job))
-                     (not (agent-shell-studio-relocate--kill new)))
+                     (not (agent-shell-studio-relocate--kill-checked new #'check)))
             (error "Replacement shell could not be closed")))))
     (setf (plist-get job :new) nil (plist-get job :display) nil
           (plist-get job :worker) nil (plist-get job :worker-claim) nil)))
@@ -326,12 +345,8 @@ If STOP, retain the source without attempting a recovery."
     (funcall verify)
     ;; Closing the source itself runs upstream cleanup, including subscribers.
     ;; A draft or disconnection in those hooks must still veto the handoff.
-    (with-current-buffer old
-      (add-hook 'kill-buffer-hook verify 100 t)
-      (unwind-protect
-          (unless (agent-shell-studio-relocate--kill old)
-            (error "Original shell could not be closed"))
-        (when (buffer-live-p old) (remove-hook 'kill-buffer-hook verify t))))))
+    (unless (agent-shell-studio-relocate--kill-checked old verify)
+      (error "Original shell could not be closed"))))
 
 (defun agent-shell-studio-relocate--finish (job)
   "Transfer JOB's original label, viewport and windows to its ready candidate."

@@ -192,7 +192,9 @@ directory. The conversation keeps its session ID, but scrollback in the new
 buffer depends on what the provider replays. Studio keeps the original
 transcript if it cannot establish a usable replacement. If the replacement
 display disconnects, its worker is stopped before recovery. The disconnected
-buffer stays open so any text typed there can be recovered.
+buffer stays open so any text typed there can be recovered. If a cleanup
+hook writes a draft into the failed replacement or its compose buffer,
+Studio leaves those buffers open rather than discarding the draft.
 
 Relocation, traffic export, and the Codex planning toggle require features
 that Agent Shell 0.84.1 does not provide.

@@ -514,6 +514,50 @@
         (should (= (length active) 1))
         (should (file-equal-p (buffer-local-value 'default-directory (car active)) dir))))))
 
+(ert-deftest agent-shell-studio-process/cleanup-subscriber-cannot-lose-a-late-replacement-draft ()
+  (skip-unless (fboundp 'agent-shell-initialized-p))
+  (require 'agent-shell-studio-relocate)
+  (dolist (compose '(nil t))
+    (agent-shell-studio-process-tests--with-worker
+      (with-temp-buffer
+        (let* ((editor (current-buffer))
+               (dir (expand-file-name "target/" wmt-root))
+               (old (agent-shell-studio-process-tests--start wmt-root config))
+               (hold (expand-file-name "hold-resume" dir))
+               (draft "Inserted by a cleanup subscriber")
+               candidate written)
+          (make-directory dir)
+          (write-region "" nil hold nil 'silent)
+          (unwind-protect
+              (progn
+                (with-current-buffer old (agent-shell-studio-relocate dir))
+                (agent-shell-studio-process-tests--wait
+                 (lambda ()
+                   (and (setq candidate (plist-get agent-shell-studio-relocate--job :new))
+                        (agent-shell-studio-state--live-client (agent-shell-studio-compat--state candidate)))))
+                (agent-shell-subscribe-to
+                 :shell-buffer candidate :event 'clean-up
+                 :on-event (lambda (_event)
+                             (unless written
+                               (with-current-buffer editor
+                                 (let ((agent-shell-prefer-viewport-interaction compose))
+                                   (save-window-excursion
+                                     (setq written
+                                           (map-elt (agent-shell-insert :text draft :no-focus (not compose)
+                                                                        :shell-buffer candidate)
+                                                    :buffer))))))))
+                (agent-shell-studio-relocate-cancel)
+                (should written)
+                (should (buffer-live-p written))
+                (should (buffer-live-p candidate))
+                (should (eq written (if compose (agent-shell-studio-compat--viewport candidate) candidate)))
+                (with-current-buffer written
+                  (goto-char (point-min))
+                  (should (search-forward draft nil t)))
+                (should (buffer-live-p old))
+                (should-not agent-shell-studio-relocate--job))
+            (delete-file hold)))))))
+
 (ert-deftest agent-shell-studio-process/late-upstream-insertion-survives-a-relocation ()
   (skip-unless (fboundp 'agent-shell-initialized-p))
   (require 'agent-shell-studio-relocate)
