@@ -33,6 +33,8 @@ def main():
             result = {"protocolVersion": 1, "authMethods": [], "agentCapabilities": {
                 "loadSession": True, "sessionCapabilities": {"resume": {}, "list": {}}}}
         elif method == "session/list":
+            while os.path.isfile("hold-list"):
+                time.sleep(0.01)
             sessions = []
             if os.path.isfile("offer-latest"):
                 sessions.append({"sessionId": "fixture-latest", "cwd": os.getcwd(),

@@ -20,10 +20,14 @@
             (agent-shell-studio-global-mode 1)
             (agent-shell-studio-global-mode 1)
             (should (equal installed (list shell)))
+            (should (advice-member-p #'agent-shell-studio-compat--guard-open
+                                     'agent-shell--send-request))
             (should (advice-member-p #'agent-shell-studio--register-temporary-shell
                                      'agent-shell-new-temp-shell))
             (agent-shell-studio-global-mode -1)
             (should (equal removed (list (cons shell 123))))
+            (should-not (advice-member-p #'agent-shell-studio-compat--guard-open
+                                         'agent-shell--send-request))
             (funcall callback '((:event . input-submitted)))
             (should-not (buffer-local-value 'agent-shell-studio-agent--turn-started-at shell))
             (should-not (advice-member-p #'agent-shell-studio--register-temporary-shell

@@ -78,6 +78,45 @@ An exiting process keeps its claim even if its buffer or relocation is gone."
   (seq-some (lambda (entry) (eq (map-elt (cdr entry) :status) 'pending))
             (map-elt state :elicitations)))
 
+(declare-function agent-shell-studio-state--check-resume-writer "agent-shell-studio-state"
+                  (session-id config-id &optional reusing own-worker))
+
+(defun agent-shell-studio-compat--guard-open (send &rest args)
+  "Check ownership immediately before SEND opens a session identified by ARGS.
+In particular, an implicit startup did not know its ID during session/list.
+Report a conflict through the normal failed-load path, without sending it."
+  (let* ((request (plist-get args :request))
+         (sid (and (member (map-elt request :method) '("session/load" "session/resume"))
+                   (map-nested-elt request '(:params sessionId))))
+         (state (and sid (plist-get args :state)))
+         (shell (map-elt state :buffer))
+         (config (map-nested-elt state '(:agent-config :identifier)))
+         (conflict
+          (when (and config (buffer-live-p shell))
+            ;; The synchronous constructor guard protects new allocations;
+            ;; here the request already belongs to an allocated buffer.
+            (let (agent-shell-studio-compat--constructing)
+              (condition-case err
+                  (progn (agent-shell-studio-state--check-resume-writer
+                          sid config shell (map-nested-elt state '(:client :process)))
+                         nil)
+                (agent-shell-studio--session-conflict err))))))
+    (if (not conflict)
+        (apply send args)
+      (let ((reason (error-message-string conflict)))
+        (message "Agent Shell Studio: %s" reason)
+        (if-let* ((failed (plist-get args :on-failure)))
+            (with-current-buffer (or (plist-get args :buffer) shell)
+              (funcall failed (acp-make-error :code -32000 :message reason) nil))
+          (signal (car conflict) (cdr conflict)))))))
+
+(defun agent-shell-studio-compat--guard-opens (enable)
+  "Install the session-open guard when ENABLE is non-nil, or remove it."
+  (if enable
+      (unless (advice-member-p #'agent-shell-studio-compat--guard-open 'agent-shell--send-request)
+        (advice-add 'agent-shell--send-request :around #'agent-shell-studio-compat--guard-open))
+    (advice-remove 'agent-shell--send-request #'agent-shell-studio-compat--guard-open)))
+
 (defun agent-shell-studio-compat--new-shell (directory config no-display)
   "Start a fresh shell in DIRECTORY, using CONFIG and NO-DISPLAY."
   (let* ((cwd (file-name-as-directory (expand-file-name directory)))

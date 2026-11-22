@@ -104,6 +104,7 @@
   ;; Do not start a process or prompt for a provider just to test launch keywords.
   (dolist (spec '((agent-shell--start "CONFIG" "SESSION-ID" "SESSION-STRATEGY" "NEW-SESSION" "NO-FOCUS")
                   (agent-shell--new-shell "LOCATION" "CONFIG" "NO-DISPLAY")
+                  (agent-shell--send-request "STATE" "REQUEST" "BUFFER" "ON-FAILURE")
                   (agent-shell--read-shell-buffer "PROMPT")))
     (unless (studio-build-keywords-p (car spec) (cdr spec))
       (error "%s lacks required keywords: %s" (car spec) (cdr spec))))

@@ -1841,6 +1841,7 @@ Open the sidebar if necessary and start browsing workspace headers."
         (agent-shell-studio--install-temporary-shell-registration)
         (agent-shell-studio-agent--install-label-preservation)
         (agent-shell-studio-compat--observe-events #'agent-shell-studio--observe-agent-event t)
+        (agent-shell-studio-compat--guard-opens t)
         (agent-shell-studio-state--install-editor-display-buffer-rule)
         (dolist (buf (agent-shell-buffers))
           (when (buffer-live-p buf) (agent-shell-studio-agent--ensure-turn-timing buf)))
@@ -1849,6 +1850,7 @@ Open the sidebar if necessary and start browsing workspace headers."
     (advice-remove 'agent-shell-new-temp-shell #'agent-shell-studio--register-temporary-shell)
     (advice-remove 'agent-shell-restart #'agent-shell-studio-agent--preserve-label-on-restart)
     (agent-shell-studio-compat--observe-events #'agent-shell-studio--observe-agent-event nil)
+    (agent-shell-studio-compat--guard-opens nil)
     (setq display-buffer-alist (delete agent-shell-studio-state--editor-display-buffer-rule
                                         display-buffer-alist))
     (when agent-shell-studio--pending-refresh

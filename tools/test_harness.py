@@ -257,6 +257,8 @@ class HarnessTest(unittest.TestCase):
         for name, change in (
                 ("agent-shell--shutdown", "(defun agent-shell--shutdown (required) required)"),
                 ("agent-shell--emit-event", "(fmakunbound 'agent-shell--emit-event)"),
+                ("agent-shell--send-request",
+                 "(cl-defun agent-shell--send-request (&key state request) (list state request))"),
                 ("agent-shell-viewport--buffer",
                  "(cl-defun agent-shell-viewport--buffer (&key shell-buffer existing-only) shell-buffer)"),
                 ("agent-shell--project-files", "(defun agent-shell--project-files (dir) dir)"),
