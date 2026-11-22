@@ -17,6 +17,9 @@ def main():
             continue
         method = request["method"]
         params = request.get("params", {})
+        if method in ("session/load", "session/resume"):
+            while os.path.isfile("hold-resume"):
+                time.sleep(0.01)
         if method in ("session/load", "session/resume") and os.path.isfile("reject-resume"):
             print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "error": {
                 "code": -32001, "message": "Session unavailable"}}), flush=True)
@@ -49,9 +52,6 @@ def main():
         with open(trace, "a", encoding="utf-8") as log:
             print(json.dumps({"method": method, "pid": os.getpid(), "directory": os.getcwd(),
                               "cwd": params.get("cwd"), "session": params.get("sessionId")}), file=log)
-        if method in ("session/load", "session/resume"):
-            while os.path.isfile("hold-resume"):
-                time.sleep(0.01)
         print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
         if method in ("session/load", "session/resume") and os.path.isfile("exit-on-resume"):
             time.sleep(0.025)

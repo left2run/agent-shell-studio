@@ -106,11 +106,24 @@ with the same session ID.  A successful recovery also runs this hook.")
   (when-let* ((worker (agent-shell-studio-relocate--worker buffer)))
     (and (process-live-p worker) worker)))
 
-(defun agent-shell-studio-relocate--remember-worker (job)
-  "Tag JOB's exact candidate worker before upstream can detach it."
-  (when-let* ((worker (agent-shell-studio-relocate--live-worker (plist-get job :new))))
-    (setf (plist-get job :worker) worker)
-    (process-put worker 'agent-shell-studio-session-claim (plist-get job :claim))))
+(defun agent-shell-studio-relocate--remember-worker (job &optional exiting)
+  "Remember JOB's actual candidate worker and the session it is opening.
+Publish a process claim if EXITING or if upstream has already detached it.
+An attached candidate retained for its draft is an ordinary live shell;
+it must not inherit the relocation's originally requested ID."
+  (let* ((buffer (plist-get job :new))
+         (attached (agent-shell-studio-relocate--live-worker buffer))
+         (worker (or attached (plist-get job :worker))))
+    (when attached
+      (let* ((state (agent-shell-studio-compat--state buffer))
+             (sid (agent-shell-studio-compat--writer-session-id state)))
+        (setf (plist-get job :worker) attached
+              (plist-get job :worker-claim)
+              (and sid (cons (map-nested-elt state '(:agent-config :identifier)) sid)))))
+    (when (and worker (process-live-p worker) (or exiting (not attached))
+               (plist-get job :worker-claim)
+               (not (process-get worker 'agent-shell-studio-session-claim)))
+      (process-put worker 'agent-shell-studio-session-claim (plist-get job :worker-claim)))))
 
 (defun agent-shell-studio-relocate--own (job buffer)
   "Remember BUFFER as JOB's own allocation, including early constructor errors."
@@ -118,7 +131,7 @@ with the same session ID.  A successful recovery also runs this hook.")
   (when-let* ((display (get-buffer-process buffer)))
     (setf (plist-get job :display) display))
   (when (and (eq job agent-shell-studio-relocate--job) (not (plist-get job :watch)))
-    (let ((watch (apply-partially #'agent-shell-studio-relocate--remember-worker job)))
+    (let ((watch (apply-partially #'agent-shell-studio-relocate--remember-worker job t)))
       (setf (plist-get job :watch) watch)
       (with-current-buffer buffer
         (add-hook 'kill-buffer-hook watch -100 t)
@@ -197,6 +210,7 @@ DETACHED permits cleanup after unloading, but not after mere disable."
                            new (agent-shell-studio-compat--viewport new))))
         (unless (agent-shell-studio-relocate--lost-display-p job) (check))
         (when (map-elt (agent-shell-studio-compat--state new) :client)
+          (agent-shell-studio-relocate--remember-worker job t)
           (with-current-buffer new (agent-shell-studio-compat--shutdown)))
         ;; Without the comint mark, a process-exit notice cannot reliably
         ;; be distinguished from a draft.  Do not erase either.
@@ -207,7 +221,7 @@ DETACHED permits cleanup after unloading, but not after mere disable."
                      (not (agent-shell-studio-relocate--kill new)))
             (error "Replacement shell could not be closed")))))
     (setf (plist-get job :new) nil (plist-get job :display) nil
-          (plist-get job :worker) nil)))
+          (plist-get job :worker) nil (plist-get job :worker-claim) nil)))
 
 (defun agent-shell-studio-relocate--failed (job reason &optional stop)
   "Dispose of JOB's failed candidate and recover once, reporting REASON.
@@ -464,7 +478,7 @@ old worker does not exit before timeout, stop and retain the transcript."
     (let ((job (list :old old :new nil :directory directory :old-directory source
                      :config config :session-id sid :phase 'relocate
                      :subscription nil :timer nil :started nil :display nil :error nil :reason nil
-                     :stopping worker :stop-started (float-time) :claim claim
+                     :stopping worker :stop-started (float-time) :claim claim :worker-claim nil
                      :worker nil :watch nil :busy nil :unloading nil :cancel nil
                      :memberships (copy-sequence (agent-shell-studio-shell-workspace-ids old))
                      :read-only (mapcar (lambda (buf)
