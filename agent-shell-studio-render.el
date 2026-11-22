@@ -665,11 +665,11 @@ Below the header, show separate Agent and Git groups when expanded."
          (left-is-same (not (eq (and agent-shell-studio-card--spec (agent-shell-studio-card-spec-side agent-shell-studio-card--spec)) 'right)))
          (shells (agent-shell-studio--workspace-row-shells fields)) (magits (agent-shell-studio--workspace-row-magits fields))
          (selected-p (equal dir agent-shell-studio-card--selected-id))
-         (agent (when selected-p (or (agent-shell-studio--workspace-row-selected-shell fields)
-                                     (agent-shell-studio--remembered-shell dir (mapcar #'agent-shell-studio--shell-row-buffer shells))
-                                     (and shells (agent-shell-studio--shell-row-buffer (car shells))))))
-         (git (when selected-p (or (gethash dir agent-shell-studio--last-magit)
-                                   (and magits (agent-shell-studio--git-row-buffer (car magits))))))
+         (agent (and selected-p (agent-shell-studio--preferred-child
+                                 dir (mapcar #'agent-shell-studio--shell-row-buffer shells)
+                                 agent-shell-studio--last-shell (agent-shell-studio--workspace-row-selected-shell fields))))
+         (git (and selected-p (agent-shell-studio--preferred-child
+                               dir (mapcar #'agent-shell-studio--git-row-buffer magits) agent-shell-studio--last-magit)))
          (expanded (and (or shells magits) (or (not agent-shell-studio-collapse-others) selected-p))))
     (setq agent-shell-studio--card-ended-frameless (and expanded t))
     (append

@@ -238,7 +238,7 @@ Magit workspace, then the containing repository family."
              (agents (seq-remove #'agent-shell-studio--temporary-shell-p
                                  (mapcar #'agent-shell-studio--shell-row-buffer (agent-shell-studio--workspace-row-shells fields))))
              (magits (mapcar #'agent-shell-studio--git-row-buffer (agent-shell-studio--workspace-row-magits fields)))
-             (agent (or (agent-shell-studio--remembered-shell id agents) (car agents)))
+             (agent (agent-shell-studio--preferred-child id agents agent-shell-studio--last-shell))
              (magit (agent-shell-studio--default-magit (list entry) id))
              (dir (agent-shell-studio--selection-dir id agent)))
         (when (and dir (not (equal id agent-shell-studio--temporary-workspace-id)))

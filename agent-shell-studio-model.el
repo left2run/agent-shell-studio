@@ -88,11 +88,6 @@ first child.  Otherwise prefer a surviving selection to the first child."
           ((memq last children) last)
           (t (car children)))))
 
-(defun agent-shell-studio--remembered-shell (dir shells)
-  "DIR's last-selected shell when it is still one of SHELLS, else nil."
-  (let ((buf (gethash dir agent-shell-studio--last-shell)))
-    (and buf (memq buf shells) buf)))
-
 (defun agent-shell-studio--default-shell (entries dir)
   "Return the shell selected by DIR's bare header in ENTRIES, or nil.
 Honour a deliberately empty role.  Otherwise prefer the remembered shell."

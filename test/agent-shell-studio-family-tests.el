@@ -807,6 +807,33 @@
            for value = (get-text-property index 'face text)
            thereis (or (eq value face) (and (listp value) (memq face value)))))
 
+(ert-deftest agent-shell-studio-family/empty-role-is-not-saved-as-first-child ()
+  (wmft--with-family
+    (puthash main nil agent-shell-studio--last-shell)
+    (puthash main nil agent-shell-studio--last-magit)
+    (let ((record (car (agent-shell-studio-capture-workspaces))))
+      (should (memq a (plist-get record :agent-buffers)))
+      (should (memq g (plist-get record :magit-buffers)))
+      (should-not (plist-get record :selected-agent))
+      (should-not (plist-get record :selected-magit)))))
+
+(ert-deftest agent-shell-studio-family/empty-role-has-no-selected-rail ()
+  (wmft--with-family
+    (dolist (favorite (list nil b))
+      (puthash main favorite agent-shell-studio--last-shell)
+      (puthash main nil agent-shell-studio--last-magit)
+      (setq agent-shell-studio--selected-shell favorite)
+      (let* ((fields (cdr (assoc main (agent-shell-studio--entries))))
+             (rows (agent-shell-studio--card-rows main fields 51))
+             (marked (seq-filter (lambda (row)
+                                   (wmft--text-has-face-p (plist-get row :left)
+                                                         'agent-shell-studio-subtab-indicator-face))
+                                 rows)))
+        (should (eq (not (null favorite)) (not (null marked))))
+        (dolist (row marked)
+          (should (eq (get-text-property 0 'agent-shell-studio-shell (plist-get row :left))
+                      favorite)))))))
+
 (ert-deftest workspace-family/visual-headings-stand-outside-child-guides ()
   "Labels align with group edges, use neutral text, and retain only the panel divider."
   (wmft--with-family
