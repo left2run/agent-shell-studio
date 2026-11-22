@@ -32,6 +32,8 @@
           (agent-shell-studio-state-side-panels nil)
           (agent-shell-studio-state-layout '(left-right 70 (left-right :agent-shell :editor)
                                                  (top-bottom :magit :terminal)))
+          (window-persistent-parameters (cons '(agent-shell-studio-layout-role . t)
+                                               window-persistent-parameters))
           (window-min-width 1) (window-min-height 1)
           buffers a b c g h editor terminal)
      (unwind-protect
@@ -80,6 +82,17 @@
            (kill-buffer buffer)))
        (when (buffer-live-p manager) (kill-buffer manager))
        (delete-directory root t))))
+
+(ert-deftest agent-shell-studio-family/fixture-restores-existing-window-role ()
+  (let* ((window (selected-window))
+         (original (window-parameter window 'agent-shell-studio-layout-role)))
+    (unwind-protect
+        (dolist (before '(nil :editor))
+          (set-window-parameter window 'agent-shell-studio-layout-role before)
+          (wmft--with-family
+            (set-window-parameter window 'agent-shell-studio-layout-role :agent-shell))
+          (should (eq before (window-parameter window 'agent-shell-studio-layout-role))))
+      (set-window-parameter window 'agent-shell-studio-layout-role original))))
 
 (ert-deftest workspace-family/groups-real-worktrees-main-first ()
   "Splitting linked checkouts into separate cards loses family identity."
