@@ -1921,7 +1921,8 @@ Open the sidebar if necessary and start browsing workspace headers."
     (dolist (frame (frame-list))
       (set-frame-parameter frame 'agent-shell-studio-selection nil)
       (set-frame-parameter frame 'agent-shell-studio-fallback nil))
-    (setq agent-shell-studio--fallback-context nil)))
+    (setq agent-shell-studio--fallback-context nil))
+  (agent-shell-studio-compat--sync-stop-guards))
 
 (defun agent-shell-studio--ensure-enabled ()
   "Enable Agent Shell Studio's event integrations on first use."
@@ -1936,6 +1937,7 @@ Open the sidebar if necessary and start browsing workspace headers."
 (defun agent-shell-studio-unload-function ()
   "Detach Studio integrations while preserving user buffers and processes."
   (agent-shell-studio-global-mode -1)
+  (agent-shell-studio-compat--sync-stop-guards t)
   (dolist (buf (buffer-list))
     (when (local-variable-p 'agent-shell-studio-state--ready-agent-state buf)
       (with-current-buffer buf (kill-local-variable 'agent-shell-studio-state--ready-agent-state))))

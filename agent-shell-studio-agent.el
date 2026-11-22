@@ -31,9 +31,6 @@
 (defvar-local agent-shell-studio-agent--subscription-generation nil
   "Identity of the event handler currently owning this shell.")
 
-(defvar-local agent-shell-studio-agent--stop-process nil
-  "ACP process explicitly stopped in this buffer, retained through shutdown.")
-
 (defvar agent-shell-studio-agent-prompt-submitted-hook nil
   "Hook run in the shell buffer when a prompt is sent to the agent.")
 
@@ -168,8 +165,7 @@ Return nil when DURATION is nil."
                (comint-process-alive (process-live-p comint-proc))
                (process-alive (and acp-process-alive comint-process-alive)))
           (cond
-           ((and agent-shell-studio-agent--stop-process
-                 (or (not acp-proc) (eq acp-proc agent-shell-studio-agent--stop-process)))
+           ((agent-shell-studio-compat--stopped)
             (if (process-live-p agent-shell-studio-agent--stop-process) "stopping" "killed"))
            ((and acp-process-alive (not comint-process-alive)) "disconnected")
            ((or (not comint-proc)
@@ -314,7 +310,6 @@ Return the process, or nil if the current shell no longer has a worker."
   (let ((worker (or (agent-shell-studio-agent--claim-exiting-worker)
                     (user-error "No running agent in %s" (buffer-name)))))
     (agent-shell-studio-compat--shutdown)
-    (setq agent-shell-studio-agent--stop-process worker)
     (message (if (process-live-p worker) "Stopping agent in %s" "Stopped agent in %s")
              (buffer-name))))
 
@@ -322,8 +317,6 @@ Return the process, or nil if the current shell no longer has a worker."
   "Attach event tracking to the final Agent Shell state on init event ARGS."
   (when (and (memq (plist-get args :event) '(init-started init-finished))
              (derived-mode-p 'agent-shell-mode))
-    (when (eq (plist-get args :event) 'init-started)
-      (setq agent-shell-studio-agent--stop-process nil))
     ;; Some versions replace the state after running the major mode hook.
     (unless (and agent-shell-studio-agent--turn-timing-subscription
                  (seq-some (lambda (subscription)

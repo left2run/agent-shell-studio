@@ -24,9 +24,106 @@
   "Start or reconnect an agent using upstream keyword ARGUMENTS."
   (apply #'agent-shell--start arguments))
 
+(defvar-local agent-shell-studio-agent--stop-process nil
+  "ACP process detached from this transcript by Studio, if any.")
+
+(defun agent-shell-studio-compat--stopped (&optional buffer)
+  "Return BUFFER's detached worker, or t if stopped without a process.
+Keep this marker with the upstream state so it survives unloading Studio."
+  (map-elt (agent-shell-studio-compat--state buffer) :studio-stopped))
+
+(defconst agent-shell-studio-compat--refuse-input
+  (lambda (&rest _) (user-error "Stopped transcript; restore a slot or reload the session in a fresh shell"))
+  "Inert client factory, independent of Studio even after package unload.")
+
+(defun agent-shell-studio-compat--check-stopped (&rest _)
+  "Reject input to the current transcript before it is committed."
+  (when (agent-shell-studio-compat--stopped)
+    (funcall agent-shell-studio-compat--refuse-input)))
+
+(defun agent-shell-studio-compat--check-compose-send (&rest _)
+  "Reject a stopped viewport's send before it erases or switches the draft."
+  (when-let* ((shell (agent-shell-viewport--shell-buffer)))
+    (with-current-buffer shell (agent-shell-studio-compat--check-stopped))))
+
+(defun agent-shell-studio-compat--check-input-target (&rest args)
+  "Reject lazy initialisation or input targeting a stopped shell in ARGS."
+  (when-let* ((shell (or (plist-get args :shell-buffer)
+                         (agent-shell--shell-buffer :no-create t :no-error t))))
+    (with-current-buffer shell (agent-shell-studio-compat--check-stopped))))
+
+(defun agent-shell-studio-compat--check-submit-target (&rest args)
+  "Check the destination of an insertion with ARGS only if submitting."
+  (when (plist-get args :submit)
+    (apply #'agent-shell-studio-compat--check-input-target args)))
+
+(defconst agent-shell-studio-compat--stop-guards
+  '((agent-shell-studio-compat--check-stopped
+     agent-shell-submit shell-maker-submit agent-shell--busy-submit
+     agent-shell--prompt-queue-enqueue agent-shell--prompt-queue-process-next)
+    (agent-shell-studio-compat--check-input-target agent-shell--handle)
+    (agent-shell-studio-compat--check-submit-target
+     agent-shell--insert-to-shell-buffer agent-shell-viewport--show-buffer)
+    (agent-shell-studio-compat--check-compose-send
+     agent-shell-viewport-compose-send agent-shell-viewport-compose-send-and-wait-for-response
+     ;; Quick replies consume a parked compose snapshot before calling Send.
+     agent-shell-viewport-reply-yes agent-shell-viewport-reply-again
+     agent-shell-viewport-reply-more agent-shell-viewport-reply-continue
+     agent-shell-viewport-reply-1 agent-shell-viewport-reply-2 agent-shell-viewport-reply-3
+     agent-shell-viewport-reply-4 agent-shell-viewport-reply-5 agent-shell-viewport-reply-6
+     agent-shell-viewport-reply-7 agent-shell-viewport-reply-8 agent-shell-viewport-reply-9))
+  "Input boundaries that commit text or change compose mode before submitting.")
+
+(defvar agent-shell-studio-compat--stop-reap-timer nil
+  "One-shot check after a protected transcript closes or changes mode.")
+
+(defun agent-shell-studio-compat--sync-stop-guards (&optional unloading)
+  "Protect surviving stopped transcripts, or detach all callbacks if UNLOADING."
+  (when agent-shell-studio-compat--stop-reap-timer
+    (cancel-timer agent-shell-studio-compat--stop-reap-timer)
+    (setq agent-shell-studio-compat--stop-reap-timer nil))
+  (let (needed)
+    (dolist (buffer (buffer-list))
+      (when-let* ((stopped (agent-shell-studio-compat--stopped buffer)))
+        (with-current-buffer buffer
+          (when (processp stopped) (setq agent-shell-studio-agent--stop-process stopped))
+          (dolist (hook '(kill-buffer-hook change-major-mode-hook))
+            (if unloading
+                (remove-hook hook #'agent-shell-studio-compat--schedule-stop-reap t)
+              (add-hook hook #'agent-shell-studio-compat--schedule-stop-reap nil t)
+              (setq needed t))))))
+    (pcase-dolist (`(,guard . ,commands) agent-shell-studio-compat--stop-guards)
+      (dolist (command commands)
+        (if needed
+            (when (and (fboundp command) (not (advice-member-p guard command)))
+              (advice-add command :before guard))
+          (advice-remove command guard))))))
+
+(defun agent-shell-studio-compat--schedule-stop-reap ()
+  "Recheck after teardown since a later kill hook can still veto it."
+  (unless agent-shell-studio-compat--stop-reap-timer
+    (setq agent-shell-studio-compat--stop-reap-timer
+          (run-at-time 0 nil #'agent-shell-studio-compat--sync-stop-guards))))
+
 (defun agent-shell-studio-compat--shutdown ()
-  "Shut down the current shell's ACP client without closing its transcript."
-  (agent-shell--shutdown))
+  "Shut down this client and retain its session and editable drafts, not input.
+Only this state's lazy client factory is revoked.  A fresh constructor
+still gets the original factory from the unmodified agent configuration."
+  (unless (and (derived-mode-p 'agent-shell-mode) agent-shell--state)
+    (user-error "Not an Agent Shell transcript"))
+  (let ((worker (map-nested-elt agent-shell--state '(:client :process))))
+    (setf (map-elt agent-shell--state :studio-stopped)
+          (or (and (processp worker) worker) (agent-shell-studio-compat--stopped) t)
+          (map-elt agent-shell--state :client-maker) agent-shell-studio-compat--refuse-input)
+    ;; These guards belong to retained buffers, not global tracking: input
+    ;; from them must remain safe after the sidebar or Studio is disabled.
+    (agent-shell-studio-compat--sync-stop-guards)
+    (agent-shell--shutdown)))
+
+(defun agent-shell-studio-compat-unload-function ()
+  "Detach stopped-transcript protections before unloading the compatibility layer."
+  (agent-shell-studio-compat--sync-stop-guards t)
+  nil)
 
 (defvar agent-shell-studio-compat--constructing nil
   "Provider/session pair whose synchronous relocation constructor is active.")
