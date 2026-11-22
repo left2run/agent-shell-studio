@@ -259,6 +259,7 @@ class HarnessTest(unittest.TestCase):
                 ("agent-shell--emit-event", "(fmakunbound 'agent-shell--emit-event)"),
                 ("agent-shell--send-request",
                  "(cl-defun agent-shell--send-request (&key state request) (list state request))"),
+                ("agent-shell--display-buffer", "(defun agent-shell--display-buffer (buf extra) buf)"),
                 ("agent-shell-viewport--buffer",
                  "(cl-defun agent-shell-viewport--buffer (&key shell-buffer existing-only) shell-buffer)"),
                 ("agent-shell--project-files", "(defun agent-shell--project-files (dir) dir)"),

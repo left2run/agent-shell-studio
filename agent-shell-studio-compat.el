@@ -282,14 +282,23 @@ Report a conflict through the normal failed-load path, without sending it."
             (call-interactively command))
         (call-interactively command)))))
 
-(defun agent-shell-studio-compat--send (command target shell-context)
+(defun agent-shell-studio-compat--send (command target shell-context &optional display-target)
   "Run COMMAND with TARGET as its destination.
 Keep the source current during context gathering.  If SHELL-CONTEXT is
-non-nil, run in TARGET instead.  Upstream owns formatting and queueing."
-  (if (or (eq command 'agent-shell-send-other-file)
-          (and (eq command 'agent-shell-send-file) current-prefix-arg))
-      (agent-shell-studio-compat--pick-file target)
-    (agent-shell-studio-compat--call-with-target command target shell-context)))
+non-nil, run in TARGET instead.  Upstream owns formatting and queueing.
+DISPLAY-TARGET may handle a requested buffer display and return its window."
+  (cond
+   ((or (eq command 'agent-shell-send-other-file)
+        (and (eq command 'agent-shell-send-file) current-prefix-arg))
+    (agent-shell-studio-compat--pick-file target))
+   (display-target
+    ;; Upstream selects an already visible buffer before consulting its
+    ;; display action.  Intercept the display request, not region gathering.
+    (let ((display (symbol-function 'agent-shell--display-buffer)))
+      (cl-letf (((symbol-function 'agent-shell--display-buffer)
+                 (lambda (buffer) (or (funcall display-target buffer) (funcall display buffer)))))
+        (agent-shell-studio-compat--call-with-target command target shell-context))))
+   (t (agent-shell-studio-compat--call-with-target command target shell-context))))
 
 (provide 'agent-shell-studio-compat)
 ;;; agent-shell-studio-compat.el ends here

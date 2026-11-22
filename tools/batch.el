@@ -118,6 +118,11 @@
     (let* ((target (current-buffer))
            (file (locate-library "agent-shell"))
            (mention (concat "@" (file-name-nondirectory file))))
+      (save-window-excursion
+        (set-window-buffer (selected-window) target)
+        (let ((window (agent-shell--display-buffer target)))
+          (unless (and (window-live-p window) (eq (window-buffer window) target))
+            (error "agent-shell--display-buffer did not return the target window"))))
       (with-temp-buffer
         (let ((agent-shell-prefer-viewport-interaction nil)
               (text (agent-shell--get-files-context :files (list file)

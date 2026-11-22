@@ -280,6 +280,11 @@ can differ from its launch directory and does not establish a workspace."
      (eq (window-parameter window 'agent-shell-studio-layout-role) role))
    (window-list (selected-frame) 'no-minibuf)))
 
+(defun agent-shell-studio-state--agent-pane-p (window)
+  "Return non-nil for a non-side WINDOW tagged as an Agent Shell pane."
+  (and (not (window-parameter window 'window-side))
+       (eq (window-parameter window 'agent-shell-studio-layout-role) :agent-shell)))
+
 (defun agent-shell-studio-state--layout-agent-shell-buffer ()
   "Return the sole Agent Shell displayed by the selected frame's layout.
 Only non-side windows tagged with the `:agent-shell' layout role count.
@@ -287,9 +292,7 @@ Repeated role windows showing the same buffer are unambiguous; zero or
 multiple distinct live Agent Shell buffers return nil."
   (let (buffers)
     (dolist (window (window-list (selected-frame) 'no-minibuf))
-      (when (and (not (window-parameter window 'window-side))
-                 (eq (window-parameter window 'agent-shell-studio-layout-role)
-                     :agent-shell))
+      (when (agent-shell-studio-state--agent-pane-p window)
         (when-let* ((owner (with-current-buffer (window-buffer window)
                              (agent-shell-studio-compat--current-shell)))
                     ((buffer-live-p owner)))
@@ -378,10 +381,28 @@ Never create a new shell while resolving a menu command's target."
                   (or (map-nested-elt result '(:acp-error message))
                       "agent rejected the change")))))))
 
+(declare-function agent-shell-studio--replace-pane-buffer "agent-shell-studio" (window buffer))
+
+(defun agent-shell-studio-state--display-region-target (frame target buffer)
+  "Show BUFFER in TARGET's agent pane on the originating FRAME, if any."
+  (when (and (eq frame (selected-frame)) (buffer-live-p target))
+    (let* ((views (list target (agent-shell-studio-compat--viewport target)))
+           (panes (and (memq buffer views)
+                       (seq-filter #'agent-shell-studio-state--agent-pane-p
+                                   (window-list frame 'no-minibuf))))
+           (window (or (seq-find (lambda (w) (eq (window-buffer w) buffer)) panes)
+                       (seq-find (lambda (w) (memq (window-buffer w) views)) panes))))
+      (when window
+        (unless (eq (window-buffer window) buffer)
+          (display-buffer-record-window 'reuse window buffer)
+          (agent-shell-studio--replace-pane-buffer window buffer))
+        (select-window window)))))
+
 (defun agent-shell-studio-state--send-to-layout-agent-shell (command &optional shell-context)
   "Send COMMAND to the sole layout agent or ask the upstream chooser.
 With SHELL-CONTEXT, run COMMAND in that shell, rather than the source."
-  (let ((target (or (agent-shell-studio-state--layout-agent-shell-buffer)
+  (let ((frame (selected-frame))
+        (target (or (agent-shell-studio-state--layout-agent-shell-buffer)
                     (agent-shell-studio-compat--choose-target))))
     (unless (buffer-live-p target) (user-error "No live Agent Shell selected"))
     (when (and (eq command 'agent-shell-insert-shell-command-output)
@@ -389,7 +410,10 @@ With SHELL-CONTEXT, run COMMAND in that shell, rather than the source."
                (not (agent-shell-studio-compat--remote-output-p)))
       (user-error "Remote command output requires Agent Shell 0.98.2 or newer"))
     (agent-shell-studio--ensure-enabled)
-    (agent-shell-studio-compat--send command target shell-context)))
+    (agent-shell-studio-compat--send
+     command target shell-context
+     (when (eq command 'agent-shell-send-region-to)
+       (lambda (buffer) (agent-shell-studio-state--display-region-target frame target buffer))))))
 
 ;;;###autoload
 (defun agent-shell-studio-state-send-file-to-layout-agent-shell ()
