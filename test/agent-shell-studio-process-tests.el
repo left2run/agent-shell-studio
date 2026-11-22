@@ -301,10 +301,11 @@
                                    (agent-shell-buffers))
                        (list owner)))))))
 
-(ert-deftest agent-shell-studio-process/stopping-worker-keeps-its-session-after-buffer-kill ()
-  ;; The older ACP client kills the process synchronously.
-  (skip-unless (fboundp 'agent-shell-initialized-p))
-  (agent-shell-studio-process-tests--with-worker
+(defmacro agent-shell-studio-process-tests--close-with-live-worker (stop-first)
+  "Check that closing a shell protects its worker, using sidebar Stop if STOP-FIRST."
+  `(agent-shell-studio-process-tests--with-worker
+    ;; The older ACP client kills the process synchronously.
+    (skip-unless (fboundp 'agent-shell-initialized-p))
     (write-region "" nil (expand-file-name "hold-on-stop" wmt-root) nil 'silent)
     (let* ((owner (agent-shell-studio-process-tests--start wmt-root config))
            (worker (agent-shell-studio-state--live-client (agent-shell-studio-compat--state owner)))
@@ -312,8 +313,9 @@
       (unwind-protect
           (progn
             (agent-shell-studio-state-save "stopping")
-            (cl-letf (((symbol-function 'yes-or-no-p) (lambda (&rest _) t)))
-              (agent-shell-studio-process-tests--sidebar-key wmt-root owner "k"))
+            (when ,stop-first
+              (cl-letf (((symbol-function 'yes-or-no-p) (lambda (&rest _) t)))
+                (agent-shell-studio-process-tests--sidebar-key wmt-root owner "k")))
             (kill-buffer owner)
             (should (process-live-p worker))
             (should (agent-shell-studio-process-tests--restore "stopping"))
@@ -323,6 +325,12 @@
       (should-not (agent-shell-studio-process-tests--restore "stopping"))
       (should (seq-find (lambda (b) (equal sid (agent-shell-session-id :shell-buffer b)))
                         (agent-shell-buffers))))))
+
+(ert-deftest agent-shell-studio-process/stopping-worker-keeps-its-session-after-buffer-kill ()
+  (agent-shell-studio-process-tests--close-with-live-worker t))
+
+(ert-deftest agent-shell-studio-process/direct-buffer-kill-keeps-its-worker-claim-until-exit ()
+  (agent-shell-studio-process-tests--close-with-live-worker nil))
 
 (ert-deftest agent-shell-studio-process/stopping-a-failed-handshake-does-not-lock-its-requested-id ()
   (skip-unless (fboundp 'agent-shell-initialized-p))

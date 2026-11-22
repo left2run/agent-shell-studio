@@ -1825,7 +1825,9 @@ Open the sidebar if necessary and start browsing workspace headers."
   "Hook registrations owned by the global mode.")
 
 (defun agent-shell-studio--observe-agent-event (&rest args)
-  "Update timing and restore readiness before Agent Shell delivers event ARGS."
+  "Track worker ownership, timing and readiness before dispatching event ARGS."
+  (when (and (eq (plist-get args :event) 'clean-up) (derived-mode-p 'agent-shell-mode))
+    (agent-shell-studio-agent--claim-exiting-worker))
   (apply #'agent-shell-studio-agent--watch-initialization args)
   (apply #'agent-shell-studio-state--track-agent-initialization args))
 
