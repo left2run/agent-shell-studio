@@ -701,18 +701,10 @@ Return nil to search the registered overrides and Agent Shell configs."
               (map-elt state :initialized) (map-elt state :init-finished))))))
 
 (defun agent-shell-studio-state--reusable-agent-p (buffer state)
-  "Return non-nil when BUFFER's STATE has a session or a resume in flight.
-Both upstream versions retain the resume ID even after a failed handshake."
+  "Whether BUFFER has a usable display and a live session owner in STATE."
   (and (agent-shell-studio-state--usable-display-p buffer)
        (agent-shell-studio-state--live-client state)
-       (or (map-nested-elt state '(:session :id))
-           (when-let* ((sid (map-elt state :resume-session-id)))
-             (seq-some (lambda (request)
-                         (pcase (map-elt request :method)
-                           ((or "initialize" "authenticate") t)
-                           ((or "session/load" "session/resume")
-                            (equal sid (map-nested-elt request '(:params sessionId))))))
-                       (map-elt state :active-requests))))))
+       (agent-shell-studio-compat--writer-session-id state)))
 
 (defun agent-shell-studio-state--track-agent-initialization (&rest args)
   "Observe initialisation lifecycle ARGS before Agent Shell subscribers run."
@@ -776,7 +768,7 @@ A nil session ID never identifies an existing buffer."
                      (equal target (agent-shell-studio-state--buffer-dir buf))
                      (or (null config-id)
                          (eq config-id (map-nested-elt state '(:agent-config :identifier))))
-                     (equal session-id (agent-shell-studio-compat--session-id state))))))
+                     (equal session-id (agent-shell-studio-compat--writer-session-id state))))))
        (and (fboundp 'agent-shell-buffers) (agent-shell-buffers))))))
 
 (defun agent-shell-studio-state--check-resume-writer (session-id config-id &optional reusing)
@@ -788,7 +780,7 @@ REUSING may be the healthy buffer this restore will use without starting one."
       (when-let* (((buffer-live-p buffer))
                   (state (agent-shell-studio-compat--state buffer))
                   ((eq config-id (map-nested-elt state '(:agent-config :identifier))))
-                  ((equal session-id (agent-shell-studio-compat--session-id state))))
+                  ((equal session-id (agent-shell-studio-compat--writer-session-id state))))
         (cond
          ((and (not (eq buffer reusing)) (agent-shell-studio-state--reusable-agent-p buffer state))
           (user-error "%s session %s is already open in %s" config-id session-id

@@ -33,12 +33,28 @@
 
 (define-error 'agent-shell-studio--session-conflict "Session already in use" 'user-error)
 
+(defun agent-shell-studio-compat--writer-session-id (state)
+  "Return the established or actively opening session ID in STATE.
+An implicit selection, such as `latest', carries its ID in the ACP
+request, not in the original startup options.  A failed handshake's
+remembered option is not an owner."
+  (let ((requests (map-elt state :active-requests)))
+    (or (map-nested-elt state '(:session :id))
+        (seq-some (lambda (request)
+                    (when (member (map-elt request :method) '("session/load" "session/resume"))
+                      (map-nested-elt request '(:params sessionId))))
+                  requests)
+        (and (seq-some (lambda (request)
+                         (member (map-elt request :method) '("initialize" "authenticate")))
+                       requests)
+             (map-elt state :resume-session-id)))))
+
 (defun agent-shell-studio-compat--session-id (state)
   "Return STATE's established session ID, or its pending resume ID.
 Agent Shell keeps the requested resume ID after startup.  Prefer an
 established ID, and ignore the pending ID while a failed resume is
 falling back to listing or creating another session."
-  (or (map-nested-elt state '(:session :id))
+  (or (agent-shell-studio-compat--writer-session-id state)
       (and (not (seq-some
                  (lambda (request)
                    (member (map-elt request :method) '("session/new" "session/list")))

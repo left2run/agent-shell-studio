@@ -264,6 +264,43 @@
                         (agent-shell-buffers)))
       (should-not (agent-shell-studio-process-tests--restore "owner")))))
 
+(ert-deftest agent-shell-studio-process/restore-cannot-duplicate-an-implicit-resume ()
+  (agent-shell-studio-process-tests--with-worker
+    (let* ((default-directory wmt-root)
+           (agent-shell-session-strategy 'latest)
+           (other (expand-file-name "other/" wmt-root))
+           (hold (expand-file-name "hold-resume" wmt-root))
+           (sid "fixture-latest")
+           (entry (list :config-id 'studio-local-test :session-id sid :directory other)))
+      (make-directory other)
+      (write-region "" nil (expand-file-name "offer-latest" wmt-root) nil 'silent)
+      (write-region "" nil hold nil 'silent)
+      (agent-shell-studio-state--write
+       "other" (wmt--workspace-state
+                (list (wmt--workspace-record other other :magit-directories nil :agent-shells (list entry)))))
+      (let ((owner (agent-shell-studio-compat--start :config config :session-strategy 'latest
+                                                    :new-session t :no-focus t)))
+        (unwind-protect
+            (progn
+              (agent-shell-studio-process-tests--wait
+               (lambda ()
+                 (seq-some (lambda (request)
+                             (and (member (map-elt request :method) '("session/load" "session/resume"))
+                                  (equal sid (map-nested-elt request '(:params sessionId)))))
+                           (map-elt (agent-shell-studio-compat--state owner) :active-requests))))
+              (should-not (map-elt (agent-shell-studio-compat--state owner) :resume-session-id))
+              (let ((failures (agent-shell-studio-process-tests--restore "other")))
+                (should (= 1 (length failures)))
+                (should (string-match-p "already open" (plist-get (car failures) :reason))))
+              (should (eq owner (agent-shell-studio-state--existing-agent-shell
+                                 wmt-root sid 'studio-local-test))))
+          (delete-file hold))
+        (agent-shell-studio-process-tests--wait
+         (lambda () (agent-shell-studio-state--agent-shell-ready-p owner)))
+        (should (equal (seq-filter (lambda (buffer) (equal sid (agent-shell-session-id :shell-buffer buffer)))
+                                   (agent-shell-buffers))
+                       (list owner)))))))
+
 (ert-deftest agent-shell-studio-process/stopping-worker-keeps-its-session-after-buffer-kill ()
   ;; The older ACP client kills the process synchronously.
   (skip-unless (fboundp 'agent-shell-initialized-p))

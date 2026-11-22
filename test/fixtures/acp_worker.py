@@ -30,7 +30,11 @@ def main():
             result = {"protocolVersion": 1, "authMethods": [], "agentCapabilities": {
                 "loadSession": True, "sessionCapabilities": {"resume": {}, "list": {}}}}
         elif method == "session/list":
-            result = {"sessions": []}
+            sessions = []
+            if os.path.isfile("offer-latest"):
+                sessions.append({"sessionId": "fixture-latest", "cwd": os.getcwd(),
+                                 "updatedAt": "2026-01-01T00:00:00Z"})
+            result = {"sessions": sessions}
         elif method == "session/new":
             result = {"sessionId": str(os.getpid())}
         elif method == "session/prompt":
@@ -45,6 +49,9 @@ def main():
         with open(trace, "a", encoding="utf-8") as log:
             print(json.dumps({"method": method, "pid": os.getpid(), "directory": os.getcwd(),
                               "cwd": params.get("cwd"), "session": params.get("sessionId")}), file=log)
+        if method in ("session/load", "session/resume"):
+            while os.path.isfile("hold-resume"):
+                time.sleep(0.01)
         print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
         if method in ("session/load", "session/resume") and os.path.isfile("exit-on-resume"):
             time.sleep(0.025)
