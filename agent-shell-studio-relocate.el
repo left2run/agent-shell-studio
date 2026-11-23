@@ -472,6 +472,7 @@ failure, try once in the original directory.  If a draft appears or the
 old worker does not exit before timeout, stop and retain the transcript."
   (interactive
    (progn (agent-shell-studio-compat--check-relocation)
+          (with-current-buffer (agent-shell-studio-relocate--source) (agent-shell-studio-compat--check-stopped))
           (list (read-directory-name "Relocate agent session to: " nil nil t))))
   (agent-shell-studio-compat--check-relocation)
   (agent-shell-studio-relocate--check-available)
@@ -485,6 +486,7 @@ old worker does not exit before timeout, stop and retain the transcript."
          (claim (cons (agent-shell-studio-compat--provider-key config) sid))
          (worker (agent-shell-studio-relocate--live-worker old))
          (viewport (agent-shell-studio-compat--viewport old)))
+    (with-current-buffer old (agent-shell-studio-compat--check-stopped))
     (when (file-equal-p source directory) (user-error "Session is already in that directory"))
     (unless (and worker
                  (agent-shell-initialized-p :shell-buffer old)

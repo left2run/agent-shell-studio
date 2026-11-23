@@ -33,7 +33,9 @@ Keep this marker with the upstream state so it survives unloading Studio."
   (map-elt (agent-shell-studio-compat--state buffer) :studio-stopped))
 
 (defconst agent-shell-studio-compat--refuse-input
-  (lambda (&rest _) (user-error "Stopped transcript; restore a slot or reload the session in a fresh shell"))
+  (lambda (&rest _)
+    (interactive)
+    (user-error "Stopped transcript: switch to its live shell, or restore the slot or resume the session if free"))
   "Inert client factory, independent of Studio even after package unload.")
 
 (defun agent-shell-studio-compat--check-stopped (&rest _)
@@ -57,11 +59,17 @@ Keep this marker with the upstream state so it survives unloading Studio."
   (when (plist-get args :submit)
     (apply #'agent-shell-studio-compat--check-input-target args)))
 
+(defun agent-shell-studio-compat--check-permission (&rest args)
+  "Check the original shell recorded in permission action ARGS."
+  (when-let* ((buffer (map-elt (plist-get args :state) :buffer)) ((buffer-live-p buffer)))
+    (with-current-buffer buffer (agent-shell-studio-compat--check-stopped))))
+
 (defconst agent-shell-studio-compat--stop-guards
   '((agent-shell-studio-compat--check-stopped
-     agent-shell-submit shell-maker-submit agent-shell--busy-submit
+     agent-shell-submit shell-maker-submit agent-shell--busy-submit agent-shell-interrupt
      agent-shell--prompt-queue-enqueue agent-shell--prompt-queue-process-next)
-    (agent-shell-studio-compat--check-input-target agent-shell--handle)
+    (agent-shell-studio-compat--check-input-target agent-shell--handle agent-shell-prompt-queue-resume)
+    (agent-shell-studio-compat--check-permission agent-shell--send-permission-response)
     (agent-shell-studio-compat--check-submit-target
      agent-shell--insert-to-shell-buffer agent-shell-viewport--show-buffer)
     (agent-shell-studio-compat--check-compose-send

@@ -41,6 +41,12 @@
               (should-error (agent-shell-insert :text "not a prompt" :submit t
                                               :shell-buffer old :no-focus t) :type 'user-error)
               (should-error (agent-shell-prompt-queue "do not queue this") :type 'user-error)
+              (dolist (action (list #'agent-shell-prompt-queue-resume
+                                    (lambda () (agent-shell-interrupt t))
+                                    (lambda () (agent-shell--send-permission-response
+                                                :state agent-shell--state :request-id 42 :option-id "once"))))
+                (should (string-match-p "Stopped transcript"
+                                        (error-message-string (should-error (funcall action) :type 'user-error)))))
               (should (equal-including-properties before (buffer-string)))
               (should-not (map-elt (agent-shell-studio-compat--state) :pending-prompts))
               (should-not (agent-shell-studio-state--live-client (agent-shell-studio-compat--state)))
