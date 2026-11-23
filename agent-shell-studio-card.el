@@ -605,9 +605,9 @@ to bring it into view.
 
 FORCE: bypass the diff-skip check (always re-render).
 
-The buffer is sized to exactly `(window-body-height)' lines.  Native
-Emacs scrolling is therefore inert; all scrolling goes through our
-own commands which adjust `agent-shell-studio-card--viewport-offset'."
+Scroll the shared rows for the shortest visible sidebar, but fill the
+tallest window when help is hidden.  Navigation changes the shared
+`agent-shell-studio-card--viewport-offset'."
   (when agent-shell-studio-card--spec
     (let* ((spec agent-shell-studio-card--spec)
            (manager-side (agent-shell-studio-card-spec-side spec))
@@ -771,12 +771,12 @@ callback and scroll the new selection into view."
   "Toggle inline help, or open scrollable help when the list cannot fit."
   (interactive)
   (let ((keys (agent-shell-studio-card-spec-help-keys agent-shell-studio-card--spec))
-        (window (get-buffer-window (current-buffer))))
-    (if (and window (not agent-shell-studio-card--show-help)
-             (or (> (+ 2 (length keys)) (window-body-height window))
+        (width (agent-shell-studio-card--current-width)))
+    (if (and (agent-shell-studio-card--visible-windows) (not agent-shell-studio-card--show-help)
+             (or (> (+ 2 (length keys)) (agent-shell-studio-card--current-height))
                  (seq-some (lambda (pair)
                              (> (+ 7 (string-width (car pair)) (string-width (cdr pair)))
-                                (window-body-width window)))
+                                width))
                            keys)))
         (let ((help-window-select t))
           (with-help-window "*Agent Shell Studio Help*"

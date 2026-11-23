@@ -63,7 +63,16 @@
                       (with-current-buffer manager
                         (should (= (agent-shell-studio-card--current-height) (window-body-height narrow-window)))
                         (should (>= (count-lines (point-min) (point-max)) (window-body-height wide-window))))
-                      (agent-shell-studio-shared-width-tests--check-rows manager narrow-width)))
+                      (agent-shell-studio-shared-width-tests--check-rows manager narrow-width))
+                    (with-selected-window wide-window
+                      (save-window-excursion
+                        (let ((agent-shell-studio-card--spec
+                               (copy-agent-shell-studio-card-spec agent-shell-studio-card--spec)))
+                          (setf (agent-shell-studio-card-spec-help-keys agent-shell-studio-card--spec)
+                                (make-list (window-body-height narrow-window) '("a" . "example")))
+                          (call-interactively (key-binding "?"))
+                          (should (get-buffer-window "*Agent Shell Studio Help*" wide))
+                          (should-not (buffer-local-value 'agent-shell-studio-card--show-help manager))))))
                   (with-selected-frame narrow (agent-shell-studio-toggle))
                   (with-selected-frame wide (agent-shell-studio-refresh))
                   (agent-shell-studio-shared-width-tests--check-rows manager wide-width)))
