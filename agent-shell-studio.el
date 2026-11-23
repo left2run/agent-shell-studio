@@ -414,10 +414,15 @@ Remember BUFFER if it was the selected agent in the saved record."
                         ;; Only successful restore memberships have a saved rank.
                         (cl-loop for row in (agent-shell-studio--workspace-row-shells fields) for buf = (agent-shell-studio--shell-row-buffer row)
                                  when (and ranks (gethash buf ranks) (buffer-live-p buf)) return buf))))
-          (when magit (puthash id (agent-shell-studio--git-row-buffer magit) agent-shell-studio--last-magit))
-          (when agent
-            (puthash id agent agent-shell-studio--restore-selected-agents)
-            (puthash id agent agent-shell-studio--last-shell)))))))
+          (cond ((and (plist-member record :selected-magit-directory) (not (plist-get record :selected-magit-directory)))
+                 (puthash id nil agent-shell-studio--last-magit))
+                (magit (puthash id (agent-shell-studio--git-row-buffer magit) agent-shell-studio--last-magit)))
+          (if (and (plist-member record :selected-agent-ordinal) (not (plist-get record :selected-agent-ordinal)))
+              (progn (puthash id nil agent-shell-studio--restore-selected-agents)
+                     (puthash id nil agent-shell-studio--last-shell))
+            (when agent
+              (puthash id agent agent-shell-studio--restore-selected-agents)
+              (puthash id agent agent-shell-studio--last-shell))))))))
 
 (defun agent-shell-studio-remember-selections (workspaces &optional entries)
   "Remember saved selections for WORKSPACES without displaying anything.

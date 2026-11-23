@@ -161,5 +161,25 @@
         (should-not (agent-shell-studio-state--layout-window-for-role :agent-shell))
         (should (get-buffer-window c second))))))
 
+(ert-deftest agent-shell-studio-restore-selection/empty-agent-and-git-survive-second-slot ()
+  (agent-shell-studio-process-tests--with-worker
+    (let* ((agent-shell-studio-state-restore-applies-layout t)
+           (shell (agent-shell-studio-process-tests--start wmt-root config))
+           (record (wmt--workspace-record wmt-root wmt-root
+                     :agent-shells (list (list :config-id 'studio-local-test
+                                               :session-id (agent-shell-session-id :shell-buffer shell)))
+                     :selected-agent-ordinal nil :selected-magit-directory nil)))
+      (agent-shell-studio-state--write "empty" (wmt--workspace-state (list record)))
+      (agent-shell-studio-state-restore "empty")
+      (agent-shell-studio-process-tests--wait (lambda () (not agent-shell-studio-state--restore-job)))
+      (agent-shell-studio-state-save "again")
+      (let ((ws (car (plist-get (agent-shell-studio-state--read "again") :workspaces))))
+        (should (plist-get ws :agent-keys))
+        (should (plist-get ws :magit-directories))
+        (should-not (plist-get ws :selected-agent-key))
+        (should-not (plist-get ws :selected-magit-directory)))
+      (should-not (agent-shell-studio-state--layout-window-for-role :agent-shell))
+      (should-not (agent-shell-studio-state--layout-window-for-role :magit)))))
+
 (provide 'agent-shell-studio-restore-selection-tests)
 ;;; agent-shell-studio-restore-selection-tests.el ends here
