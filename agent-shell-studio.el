@@ -791,7 +791,7 @@ Recover missing family or child cursors without activating a layout."
     (when-let* ((range (agent-shell-studio--navigation-range
                        (agent-shell-studio-card--cards-data))))
       (let* ((win (get-buffer-window (current-buffer)))
-             (height (if win (window-body-height win) 40))
+             (height (agent-shell-studio-card--current-height))
              (help-lines (if agent-shell-studio-card--show-help
                              (+ 2 (length (agent-shell-studio-card-spec-help-keys
                                            agent-shell-studio-card--spec)))
@@ -810,8 +810,7 @@ Recover missing family or child cursors without activating a layout."
   (when agent-shell-studio-card--spec
     (let* ((data (agent-shell-studio-card--cards-data))
            (range (agent-shell-studio--navigation-range data))
-           (win (get-buffer-window (current-buffer)))
-           (height (if win (window-body-height win) 40))
+           (height (agent-shell-studio-card--current-height))
            (help-lines (if agent-shell-studio-card--show-help
                            (+ 2 (length (agent-shell-studio-card-spec-help-keys
                                          agent-shell-studio-card--spec)))

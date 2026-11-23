@@ -394,13 +394,20 @@ determines which side of the box faces the frame edge."
       (funcall agent-shell-studio-card-display-selected-id-function)
     agent-shell-studio-card--selected-id))
 
+(defun agent-shell-studio-card--visible-windows ()
+  "Return all windows displaying this sidebar on visible frames."
+  ;; The buffer is shared even across terminals; 'visible searches only one.
+  (seq-filter (lambda (window) (eq t (frame-visible-p (window-frame window))))
+              (get-buffer-window-list (current-buffer) 'no-minibuf t)))
+
+(defun agent-shell-studio-card--current-height ()
+  "Return the shortest visible sidebar body height, or the hidden default."
+  (let ((heights (mapcar #'window-body-height (agent-shell-studio-card--visible-windows))))
+    (if heights (apply #'min heights) 40)))
+
 (defun agent-shell-studio-card--current-width ()
   "Return the narrowest visible card window's body width, or the hidden default."
-  ;; The buffer is shared even across terminals; 'visible searches only one.
-  (let ((widths (seq-keep (lambda (window)
-                            (when (eq t (frame-visible-p (window-frame window)))
-                              (window-body-width window)))
-                          (get-buffer-window-list (current-buffer) 'no-minibuf t)))
+  (let ((widths (mapcar #'window-body-width (agent-shell-studio-card--visible-windows)))
         (spec agent-shell-studio-card--spec))
     (if widths
         (apply #'min widths)
@@ -607,11 +614,14 @@ own commands which adjust `agent-shell-studio-card--viewport-offset'."
            (width (agent-shell-studio-card--current-width))
            (entries agent-shell-studio-card--entries)
            (win (get-buffer-window (current-buffer)))
-           (win-height (if win (window-body-height win) 40))
+           (heights (mapcar #'window-body-height (agent-shell-studio-card--visible-windows)))
+           (win-height (if heights (apply #'min heights) 40))
            (help-active agent-shell-studio-card--show-help)
            (help-keys (agent-shell-studio-card-spec-help-keys spec))
            (help-lines (if help-active (+ 2 (length help-keys)) 0))
-           (visible-rows (max 0 (- win-height help-lines))))
+           (visible-rows (max 0 (- win-height help-lines)))
+           ;; Scroll for the shortest sidebar, but fill taller windows too.
+           (paint-rows (if (and heights (not help-active)) (apply #'max heights) visible-rows)))
       (agent-shell-studio-card--ensure-selected entries)
       (let* ((selected-id (agent-shell-studio-card--display-selected-id))
              (data (agent-shell-studio-card--cards-data))
@@ -629,7 +639,7 @@ own commands which adjust `agent-shell-studio-card--viewport-offset'."
         (setq agent-shell-studio-card--viewport-offset offset)
         (let ((key (agent-shell-studio-card--compute-render-key
                     entries selected-id
-                    help-active width offset win-height)))
+                    help-active width offset (cons win-height paint-rows))))
           (when (or force user-nav
                     (not (equal key agent-shell-studio-card--last-rendered-key)))
             (setq agent-shell-studio-card--last-rendered-key key)
@@ -638,7 +648,7 @@ own commands which adjust `agent-shell-studio-card--viewport-offset'."
                   (sel-pos (and selected-id
                                 (cdr (assoc selected-id positions)))))
               (erase-buffer)
-              (dotimes (i visible-rows)
+              (dotimes (i paint-rows)
                 (let* ((virtual (+ offset i))
                        (line-start (point))
                        (str (cond

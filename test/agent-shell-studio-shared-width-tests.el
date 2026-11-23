@@ -46,6 +46,7 @@
           (unwind-protect
               (progn
                 (set-frame-width wide 144)
+                (set-frame-height wide 90)
                 (should (= (frame-width wide) 144))
                 (should (= (frame-width narrow) 80))
                 (with-selected-frame wide (agent-shell-studio))
@@ -59,6 +60,9 @@
                     (should (< narrow-width wide-width))
                     (dolist (frame (list narrow wide narrow))
                       (with-selected-frame frame (agent-shell-studio-refresh-full))
+                      (with-current-buffer manager
+                        (should (= (agent-shell-studio-card--current-height) (window-body-height narrow-window)))
+                        (should (>= (count-lines (point-min) (point-max)) (window-body-height wide-window))))
                       (agent-shell-studio-shared-width-tests--check-rows manager narrow-width)))
                   (with-selected-frame narrow (agent-shell-studio-toggle))
                   (with-selected-frame wide (agent-shell-studio-refresh))
