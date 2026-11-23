@@ -38,10 +38,12 @@ can reorder workspaces with =M-n= / =M-p= and Git tabs with =C-M-S-n= /
 =C-M-S-p=. =N= names a conversation and =n= names the workspace.
 
 Use =c= for a fresh conversation in the selected checkout, even if your
-usual Agent Shell session strategy is =latest=. Use =k= to stop an agent
-without closing its transcript. A stopped transcript is for reading and
-copying drafts, not for sending another prompt, even if you disable
-Studio. To continue, switch to the buffer that already owns the session.
+usual Agent Shell session strategy is =latest=. In a workspace layout,
+the new conversation becomes the target of sends from that frame's editor.
+Use =k= to stop an agent without closing its transcript. Its permission
+buttons and queued prompts no longer act on the session. Pressing Return
+there leaves both transcript and Compose drafts editable, even after
+unloading Studio. To continue, switch to the buffer that owns the session.
 If none does, restore its saved slot or use =M-x agent-shell-resume-session=
 with its session ID.
 
@@ -92,7 +94,8 @@ The sidebar width is a preference. At 80 columns the default of 55 opens
 a 30-column sidebar; wider frames allow up to one third of the frame
 until the preference is reached. Studio draws to the actual text area,
 excluding the window divider and fringes. When several frames show the
-sidebar, its shared rows fit the narrowest visible sidebar.
+sidebar, its shared rows fit the narrowest one. Navigation keeps the
+selected row visible in the shortest one.
 
 The jump picker (=/=) uses Helm automatically if installed; otherwise it
 uses ordinary Emacs completion. Set =agent-shell-studio-jump-use-helm= to
@@ -126,14 +129,20 @@ instead of resuming the saved one, Studio keeps it open and reports it as
 selection. Restoring Git on a card does not make a skipped favourite its
 active agent. A matching conversation already open in another checkout is
 left there, and the restore report names its directory.
+Saving uses the invoking frame's Agent and Git selections on its active
+card. A deliberately empty selection stays empty across saves and restores.
 
 While Studio is enabled, it checks Agent Shell workers in this Emacs
 instance before opening a provider session. Studio matches configurations
 without an =:identifier= by their buffer name and client factory. Give a
 custom agent a stable identifier to save it in slots. If a pending =latest= lookup
 picks a conversation that a slot has already resumed, Agent Shell follows
-its normal failed-load path instead of opening a second writer. Other
-conversations are unaffected.
+its normal failed-load path instead of opening a second writer. If the
+provider lists a new session before acknowledging its creation and
+another worker has already opened it, Studio requests a fresh ID for the
+creator once. An explicit reload waits for its own departing worker and
+refuses if another worker already owns the session. Other conversations
+are unaffected. These checks do not coordinate separate Emacs instances.
 
 You cannot overwrite or delete the slot currently being restored. Wait
 for relocation or recovery to finish before saving: during that handoff,
@@ -144,8 +153,11 @@ Agent and Magit selections without rearranging your windows.
 An agent can be listed on more than one card. Studio stores one agent record
 per live buffer and references it from each card. Restore starts it once.
 Two separately started buffers are not collapsed just because their labels
-or working directories match. Temporary shells are never saved, including
-ones also shown by a provider. Downloads sessions are persistent; use
+or working directories match. With Studio enabled, Agent Shell's Temporary
+command runs in its allocated scratch directory, even inside a Git checkout
+or with a custom Agent Shell directory resolver. Temporary shells and their
+scratch terminals are not saved; terminals in other directories are not
+excluded with them. Downloads sessions are persistent; use
 =M-x agent-shell-studio-new-downloads-shell= to honour a customised directory.
 
 A slot records each terminal's launch directory, not its running process
@@ -194,8 +206,8 @@ Restoration uses the backend configured on the restoring machine.
 * Send to an agent
 
 From an editor buffer, send a region or file to the agent shown in the
-current frame's layout. Sending a region to a visible agent uses its own
-pane rather than replacing the editor with the transcript. If the layout
+current frame's layout. Send Region, Send File and Send DWIM use the
+visible agent's pane rather than replacing the editor. If the layout
 does not identify a single agent, Studio asks which shell to use. For
 example, to put both commands on keys:
 
@@ -215,7 +227,10 @@ transcript if it cannot establish a usable replacement. If the replacement
 display disconnects, its worker is stopped before recovery. The disconnected
 buffer stays open so any text typed there can be recovered. If a cleanup
 hook writes a draft into the failed replacement or its compose buffer,
-Studio leaves those buffers open rather than discarding the draft.
+Studio leaves those buffers open rather than discarding the draft. If two
+Compose buffers compete for the same name during rollback, the current
+Compose stays attached. Find the other draft with =C-x b= under
+=*Recovered Agent draft: ...*= and edit or copy it there.
 
 Relocation, traffic export, and the Codex planning toggle require features
 that Agent Shell 0.84.1 does not provide.
