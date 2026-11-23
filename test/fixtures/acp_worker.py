@@ -9,6 +9,8 @@ import time
 
 def main():
     trace, = sys.argv[1:]
+    created = 0
+    attachment = None
     if os.path.isfile("hold-on-stop"):
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
     for line in sys.stdin:
@@ -41,8 +43,19 @@ def main():
                                  "updatedAt": "2026-01-01T00:00:00Z"})
             result = {"sessions": sessions}
         elif method == "session/new":
-            result = {"sessionId": str(os.getpid())}
+            created += 1
+            attachment = str(os.getpid()) if created == 1 else f"{os.getpid()}-{created}"
+            if os.path.isfile("hold-new") and created == 1:
+                with open("published-id", "w", encoding="utf-8") as f:
+                    f.write(attachment)
+                while os.path.isfile("hold-new"):
+                    time.sleep(0.01)
+            result = {"sessionId": attachment}
+        elif method in ("session/load", "session/resume"):
+            attachment = params["sessionId"]
         elif method == "session/prompt":
+            if os.path.isfile("published-id") and attachment != params["sessionId"]:
+                raise ValueError("Prompt does not belong to this worker")
             if os.path.isfile("request-permission"):
                 print(json.dumps({"jsonrpc": "2.0", "id": 42, "method": "session/request_permission",
                                   "params": {"sessionId": params["sessionId"],

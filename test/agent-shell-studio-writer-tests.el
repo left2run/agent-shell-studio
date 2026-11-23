@@ -122,5 +122,32 @@
             (forward-line 1))
           (should (= 1 resumed)))))))
 
+(ert-deftest agent-shell-studio-writer/early-published-id-has-one-writer ()
+  (agent-shell-studio-process-tests--with-worker
+    (let* ((default-directory wmt-root)
+           (gate (expand-file-name "hold-new" wmt-root))
+           (published (expand-file-name "published-id" wmt-root))
+           sid first second independent)
+      (write-region "" nil gate nil 'silent)
+      (unwind-protect
+          (progn
+            (setq first (agent-shell-studio-compat--new-shell wmt-root config t))
+            (agent-shell-studio-process-tests--wait
+             (lambda () (and (file-readable-p published) (> (file-attribute-size (file-attributes published)) 0))))
+            (setq sid (with-temp-buffer (insert-file-contents published) (buffer-string)))
+            (cl-flet ((resume (id)
+                        (let ((buffer (agent-shell-studio-compat--start :config config :session-id id
+                                                                       :new-session t :no-focus t)))
+                          (agent-shell-studio-process-tests--wait
+                           (lambda () (agent-shell-studio-state--agent-shell-ready-p buffer)))
+                          buffer)))
+              (setq second (resume sid) independent (resume "unrelated"))
+              (agent-shell-studio-process-tests--confirm-turn independent trace)))
+        (delete-file gate))
+      (agent-shell-studio-process-tests--wait (lambda () (agent-shell-studio-state--agent-shell-ready-p first)))
+      (should (equal sid (agent-shell-session-id :shell-buffer second)))
+      (should-not (equal sid (agent-shell-session-id :shell-buffer first)))
+      (dolist (shell (list first second)) (agent-shell-studio-process-tests--confirm-turn shell trace)))))
+
 (provide 'agent-shell-studio-writer-tests)
 ;;; agent-shell-studio-writer-tests.el ends here

@@ -191,34 +191,56 @@ An exiting process keeps its claim even if its buffer or relocation is gone."
 (declare-function agent-shell-studio-state--check-resume-writer "agent-shell-studio-state"
                   (session-id provider &optional reusing own-worker))
 
+(defun agent-shell-studio-compat--open-conflict (state sid)
+  "Return a competing claim for SID from STATE, or nil."
+  (let ((provider (agent-shell-studio-compat--provider-key (map-elt state :agent-config)))
+        (shell (map-elt state :buffer))
+        agent-shell-studio-compat--constructing)
+    (when (and sid provider (buffer-live-p shell))
+      (condition-case err
+          (progn (agent-shell-studio-state--check-resume-writer
+                  sid provider shell (map-nested-elt state '(:client :process)))
+                 nil)
+        (agent-shell-studio--session-conflict err)))))
+
+(defun agent-shell-studio-compat--reject-open (conflict args)
+  "Deliver CONFLICT to the failed ACP request in ARGS."
+  (let ((reason (cadr conflict)))
+    (message "Agent Shell Studio: %s" reason)
+    (if-let* ((failed (plist-get args :on-failure)))
+        (with-current-buffer (or (plist-get args :buffer) (map-elt (plist-get args :state) :buffer))
+          (funcall failed (acp-make-error :code -32000 :message reason) nil))
+      (signal (car conflict) (cdr conflict)))))
+
+(defun agent-shell-studio-compat--guard-create (send args &optional retried)
+  "Run SEND with ARGS, checking the newly allocated ID before publishing it.
+If a provider listed it early and a different worker already opened it,
+request a fresh ID once.  RETRIED prevents a misbehaving provider looping."
+  (let* ((state (plist-get args :state))
+         (success (plist-get args :on-success))
+         (client (plist-get args :client))
+         (reply
+          (lambda (response)
+            (when (and (buffer-live-p (map-elt state :buffer))
+                       (eq client (map-elt state :client)))
+              (let ((conflict (and (bound-and-true-p agent-shell-studio-global-mode)
+                                   (agent-shell-studio-compat--open-conflict state (map-elt response 'sessionId)))))
+                (cond ((not conflict) (when success (funcall success response)))
+                      (retried (agent-shell-studio-compat--reject-open conflict args))
+                      (t (agent-shell-studio-compat--guard-create send args t))))))))
+    (apply send (plist-put (copy-sequence args) :on-success reply))))
+
 (defun agent-shell-studio-compat--guard-open (send &rest args)
-  "Check ownership immediately before SEND opens a session identified by ARGS.
-In particular, an implicit startup did not know its ID during session/list.
-Report a conflict through the normal failed-load path, without sending it."
-  (let* ((request (plist-get args :request))
-         (sid (and (member (map-elt request :method) '("session/load" "session/resume"))
-                   (map-nested-elt request '(:params sessionId))))
-         (state (and sid (plist-get args :state)))
-         (shell (map-elt state :buffer))
-         (provider (agent-shell-studio-compat--provider-key (map-elt state :agent-config)))
-         (conflict
-          (when (and provider (buffer-live-p shell))
-            ;; The synchronous constructor guard protects new allocations;
-            ;; here the request already belongs to an allocated buffer.
-            (let (agent-shell-studio-compat--constructing)
-              (condition-case err
-                  (progn (agent-shell-studio-state--check-resume-writer
-                          sid provider shell (map-nested-elt state '(:client :process)))
-                         nil)
-                (agent-shell-studio--session-conflict err))))))
-    (if (not conflict)
-        (apply send args)
-      (let ((reason (error-message-string conflict)))
-        (message "Agent Shell Studio: %s" reason)
-        (if-let* ((failed (plist-get args :on-failure)))
-            (with-current-buffer (or (plist-get args :buffer) shell)
-              (funcall failed (acp-make-error :code -32000 :message reason) nil))
-          (signal (car conflict) (cdr conflict)))))))
+  "Guard SEND with ARGS where a history's ID first becomes known."
+  (let ((request (plist-get args :request)))
+    (pcase (map-elt request :method)
+      ("session/new" (agent-shell-studio-compat--guard-create send args))
+      ((or "session/load" "session/resume")
+       (if-let* ((conflict (agent-shell-studio-compat--open-conflict
+                            (plist-get args :state) (map-nested-elt request '(:params sessionId)))))
+           (agent-shell-studio-compat--reject-open conflict args)
+         (apply send args)))
+      (_ (apply send args)))))
 
 (defun agent-shell-studio-compat--guard-opens (enable)
   "Install the session-open guard when ENABLE is non-nil, or remove it."
