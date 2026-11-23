@@ -50,5 +50,19 @@
             (should (eq :absent (gethash main agent-shell-studio--layout-overrides :absent))))
         (unless was-enabled (agent-shell-studio-global-mode -1))))))
 
+(ert-deftest agent-shell-studio-preset-rollback/global-default-survives-error-and-quit ()
+  (let* ((previous (cdr (assoc "Compact" agent-shell-studio-state-layout-presets)))
+         (agent-shell-studio-state-layout previous)
+         (agent-shell-studio-state--layout-preset-index 8)
+         (agent-shell-studio-state-selection-function (lambda () '(:directory "/test/"))))
+    (dolist (reason '(error quit))
+      (cl-letf (((symbol-function 'agent-shell-studio--ensure-enabled) #'ignore)
+                ((symbol-function 'agent-shell-studio-state--apply-context)
+                 (lambda (&rest _) (signal reason nil))))
+        (should (eq reason (condition-case e (agent-shell-studio-state-layout-set 1)
+                             ((error quit) (car e)))))
+        (should (eq previous agent-shell-studio-state-layout))
+        (should (= 8 agent-shell-studio-state--layout-preset-index))))))
+
 (provide 'agent-shell-studio-preset-rollback-tests)
 ;;; agent-shell-studio-preset-rollback-tests.el ends here

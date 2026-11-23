@@ -203,16 +203,17 @@ Interactively, prompts with completion."
     (unless preset
       (user-error "No layout preset at index %d" index))
     (agent-shell-studio--ensure-enabled)
-    (setq agent-shell-studio-state-layout (cdr preset))
-    (setq agent-shell-studio-state--layout-preset-index index)
     ;; Re-apply with the currently-selected agent-shell (if any) so the
     ;; user's active tab doesn't jump to the first entry.
-    (let ((context (when agent-shell-studio-state-selection-function
-                     (funcall agent-shell-studio-state-selection-function))))
+    (let* ((agent-shell-studio-state-layout (cdr preset))
+           (context (when agent-shell-studio-state-selection-function
+                      (funcall agent-shell-studio-state-selection-function))))
       (if (plist-get context :directory)
           (agent-shell-studio-state--apply-context context)
         (when (agent-shell-studio-state--unique-session-dirs)
           (agent-shell-studio-state-apply-layout))))
+    (setq agent-shell-studio-state-layout (cdr preset)
+          agent-shell-studio-state--layout-preset-index index)
     (message "Default layout → %s" (car preset))))
 
 ;;;###autoload
