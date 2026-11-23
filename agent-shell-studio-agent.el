@@ -267,7 +267,7 @@ Only transfer metadata to a replacement shell with the original name."
                                          (or (not (eq field 'agent-shell-studio-agent--label))
                                              (agent-shell-studio-agent--get-label buffer)))
                                collect (cons field (buffer-local-value field buffer))))))
-    (prog1 (apply original args)
+    (prog1 (agent-shell-studio-compat--restart original buffer args)
       (when (and name (not (buffer-live-p buffer)))
         (when-let* ((replacement (get-buffer name)))
           (with-current-buffer replacement

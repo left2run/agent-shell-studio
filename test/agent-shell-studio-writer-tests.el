@@ -149,5 +149,33 @@
       (should-not (equal sid (agent-shell-session-id :shell-buffer first)))
       (dolist (shell (list first second)) (agent-shell-studio-process-tests--confirm-turn shell trace)))))
 
+(ert-deftest agent-shell-studio-writer/explicit-reload-waits-for-its-own-worker ()
+  (agent-shell-studio-process-tests--with-worker
+    (let ((acp--shutdown-grace-period 0.25))
+      (write-region "" nil (expand-file-name "hold-on-stop" wmt-root) nil 'silent)
+      (let* ((shell (agent-shell-studio-process-tests--start wmt-root config))
+             (old (agent-shell-studio-state--live-client (agent-shell-studio-compat--state shell)))
+             (name (buffer-name shell)) (sid (agent-shell-session-id :shell-buffer shell)))
+        (with-current-buffer shell (call-interactively #'agent-shell-reload))
+        (let ((reloaded (get-buffer name)))
+          (agent-shell-studio-process-tests--wait (lambda () (agent-shell-studio-state--agent-shell-ready-p reloaded)))
+          (should-not (process-live-p old))
+          (should (equal sid (agent-shell-session-id :shell-buffer reloaded)))
+          (agent-shell-studio-process-tests--confirm-turn reloaded trace))))))
+
+(ert-deftest agent-shell-studio-writer/reload-from-stopped-transcript-refuses-before-killing ()
+  (agent-shell-studio-process-tests--with-worker
+    (let* ((old (agent-shell-studio-process-tests--start wmt-root config))
+           (proc (agent-shell-studio-state--live-client (agent-shell-studio-compat--state old))))
+      (agent-shell-studio-state-save "before-stop")
+      (with-current-buffer old (agent-shell-studio-agent--stop))
+      (agent-shell-studio-process-tests--wait (lambda () (not (process-live-p proc))))
+      (should-not (agent-shell-studio-process-tests--restore "before-stop"))
+      (with-current-buffer old
+        (goto-char (point-max))
+        (insert "a draft to retain")
+        (should-error (call-interactively #'agent-shell-reload) :type 'user-error)
+        (should (string-suffix-p "a draft to retain" (buffer-string)))))))
+
 (provide 'agent-shell-studio-writer-tests)
 ;;; agent-shell-studio-writer-tests.el ends here

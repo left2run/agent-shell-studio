@@ -191,6 +191,34 @@ An exiting process keeps its claim even if its buffer or relocation is gone."
 (declare-function agent-shell-studio-state--check-resume-writer "agent-shell-studio-state"
                   (session-id provider &optional reusing own-worker))
 
+(defun agent-shell-studio-compat--restart (restart shell args)
+  "Call RESTART with ARGS, protecting an explicit reload of SHELL."
+  (let* ((sid (plist-get args :session-id))
+         (state (and sid shell (agent-shell-studio-compat--state shell)))
+         (old (map-nested-elt state '(:client :process)))
+         (provider (agent-shell-studio-compat--provider-key (map-elt state :agent-config))))
+    (if (not (and sid provider)) (apply restart args)
+      ;; Refuse another owner before upstream closes the transcript or its draft.
+      (agent-shell-studio-state--check-resume-writer sid provider shell old)
+      (let ((wait (lambda ()
+                    ;; Upstream's earlier kill hook has requested shutdown.  A
+                    ;; failed-load callback would silently switch conversations.
+                    (when (and (processp old) (process-live-p old))
+                      (message "Waiting for the previous agent worker to exit...")
+                      (let ((limit (+ (float-time) 8)))
+                        (while (and (process-live-p old) (< (float-time) limit))
+                          (accept-process-output nil 0.05)))
+                      (when (process-live-p old)
+                        (agent-shell-studio-compat--shutdown)
+                        (user-error "Previous agent worker is still exiting; retry when it stops")))))
+            (scratch (agent-shell-studio-compat--temporary-p shell)))
+        (with-current-buffer shell (add-hook 'kill-buffer-hook wait 95 t))
+        (unwind-protect (apply restart args)
+          (when (buffer-live-p shell)
+            (with-current-buffer shell
+              (remove-hook 'kill-buffer-hook wait t)
+              (when scratch (setq-local agent-shell--pending-directory-cleanup scratch)))))))))
+
 (defun agent-shell-studio-compat--open-conflict (state sid)
   "Return a competing claim for SID from STATE, or nil."
   (let ((provider (agent-shell-studio-compat--provider-key (map-elt state :agent-config)))
