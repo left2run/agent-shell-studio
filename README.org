@@ -38,8 +38,10 @@ can reorder workspaces with =M-n= / =M-p= and Git tabs with =C-M-S-n= /
 =C-M-S-p=. =N= names a conversation and =n= names the workspace.
 
 Use =c= for a fresh conversation in the selected checkout, even if your
-usual Agent Shell session strategy is =latest=. In a workspace layout,
-the new conversation becomes the target of sends from that frame's editor.
+usual Agent Shell session strategy is =latest=. In the frame's active
+workspace, the new conversation becomes the target of sends from its editor.
+Creating one for a different workspace through the shared sidebar leaves
+the frame's current workspace in place.
 Use =k= to stop an agent without closing its transcript. Its permission
 buttons and queued prompts no longer act on the session. Pressing Return
 there leaves both transcript and Compose drafts editable, even after

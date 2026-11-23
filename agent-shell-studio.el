@@ -1358,9 +1358,14 @@ Virtual workspaces use their corresponding Agent Shell constructor."
     ;; Upstream's default display action is not aware of Studio's editor pane.
     (when (buffer-live-p new)
       (with-current-buffer (agent-shell-studio--buffer)
-        (agent-shell-studio--resync)
-        (agent-shell-studio--select id new)
-        (agent-shell-studio--goto id :visit t))
+        (if (and sidebar frame-id (not (equal frame-id id)))
+            ;; Another frame entered this card in the shared sidebar.
+            ;; Remember its new shell without switching this frame's editor.
+            (progn (puthash id new agent-shell-studio--last-shell)
+                   (agent-shell-studio--resync))
+          (agent-shell-studio--resync)
+          (agent-shell-studio--select id new)
+          (agent-shell-studio--goto id :visit t)))
       (when (and agent-shell-prefer-viewport-interaction
                  (eq new (window-buffer (selected-window))))
         (agent-shell-studio-compat--show-new-viewport new))))
