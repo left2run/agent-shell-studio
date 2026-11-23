@@ -412,7 +412,7 @@ With SHELL-CONTEXT, run COMMAND in that shell, rather than the source."
     (agent-shell-studio--ensure-enabled)
     (agent-shell-studio-compat--send
      command target shell-context
-     (when (eq command 'agent-shell-send-region-to)
+     (when (memq command '(agent-shell-send-region-to agent-shell-send-file agent-shell-send-dwim))
        (lambda (buffer) (agent-shell-studio-state--display-region-target frame target buffer))))))
 
 ;;;###autoload

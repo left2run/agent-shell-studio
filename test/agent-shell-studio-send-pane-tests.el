@@ -55,6 +55,23 @@
             (should (eq (window-dedicated-p pane) t)))
         (when (window-live-p pane) (set-window-dedicated-p pane nil))))))
 
+(ert-deftest agent-shell-studio-send-pane/file-and-dwim-preserve-editor ()
+  (agent-shell-studio-process-tests--with-worker
+    (let* ((agent-shell-studio-state-side-panels nil)
+           (editor (agent-shell-studio-send-pane-tests--editor wmt-root))
+           (shell (agent-shell-studio-process-tests--start wmt-root config))
+           (pane (agent-shell-studio-send-pane-tests--compact shell editor))
+           (edit (get-buffer-window editor)))
+      (dolist (cmd '(agent-shell-studio-state-send-file-to-layout-agent-shell
+                     agent-shell-studio-state-send-dwim-to-layout-agent-shell))
+        (agent-shell-studio-send-pane-tests--viewport pane)
+        (with-selected-window edit
+          (goto-char (point-min))
+          (push-mark (line-end-position) t t)
+          (let ((transient-mark-mode t)) (call-interactively cmd)))
+        (should (eq (window-buffer edit) editor))
+        (should (eq (window-buffer pane) shell))))))
+
 (ert-deftest agent-shell-studio-send-pane/unique-owner-on-each-frame ()
   (agent-shell-studio-process-tests--with-worker
     (let* ((agent-shell-studio-state-side-panels nil)
