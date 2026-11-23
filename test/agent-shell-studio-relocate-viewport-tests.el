@@ -16,7 +16,7 @@
 
 (ert-deftest agent-shell-studio-relocate/aborted-cleanup-keeps-visible-viewport-associated ()
   (skip-unless (fboundp 'agent-shell-initialized-p))
-  (dolist (where '(transcript compose both-viewports))
+  (dolist (where '(transcript compose both-viewports parked))
     (ert-info ((format "Cleanup writes to %s" where))
       (agent-shell-studio-process-tests--with-worker
         (let* ((old (agent-shell-studio-process-tests--start wmt-root config))
@@ -53,6 +53,10 @@
                        (setq written (map-elt (agent-shell-insert
                                               :shell-buffer old :text note :no-focus (eq where 'transcript))
                                              :buffer)))))
+                 (when (eq where 'parked)
+                   (with-current-buffer viewport
+                     (agent-shell-viewport-view-mode)
+                     (setq-local agent-shell-viewport--compose-snapshot (list (cons :content original-note)))))
                  (when (eq where 'both-viewports)
                    (with-current-buffer viewport
                      (let ((inhibit-read-only t)) (goto-char (point-max)) (insert original-note)))))))
@@ -71,7 +75,9 @@
             (should (eq win (selected-window)))
             (should (window-dedicated-p mirror))
             (dolist (entry (cons (cons written note)
-                                 (when (eq where 'both-viewports) (list (cons viewport original-note)))))
+                                 (when (memq where '(both-viewports parked))
+                                   (should (with-current-buffer viewport (derived-mode-p 'text-mode)))
+                                   (list (cons viewport original-note)))))
               (with-current-buffer (car entry)
                 (goto-char (point-max))
                 (should (search-backward (cdr entry) nil t))

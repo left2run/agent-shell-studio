@@ -341,6 +341,32 @@ request a fresh ID once.  RETRIED prevents a misbehaving provider looping."
   (or (and (derived-mode-p 'agent-shell-viewport-edit-mode) (not (string-blank-p (buffer-string))))
       (not (string-blank-p (or (map-elt agent-shell-viewport--compose-snapshot :content) "")))))
 
+(defun agent-shell-studio-compat--recover-viewport (shell)
+  "Make this displaced viewport's draft editable without an owner named SHELL."
+  (save-restriction
+    (widen)
+    (let* ((text (buffer-substring-no-properties (point-min) (point-max)))
+           (parked (map-elt agent-shell-viewport--compose-snapshot :content))
+           (parked (and (stringp parked) (not (string-blank-p parked))
+                        (substring-no-properties parked)))
+           (editing (and (derived-mode-p 'agent-shell-viewport-edit-mode) (not (string-blank-p text))))
+           (name (format "*Recovered Agent draft: %s*" (buffer-name shell))))
+      (when (and editing parked (not (equal text parked)))
+        (with-current-buffer (generate-new-buffer name)
+          (text-mode)
+          (insert parked)
+          (setq buffer-offer-save t)))
+      (rename-buffer name t)
+      (remove-hook 'kill-buffer-hook #'agent-shell-viewport--clean-up t)
+      (text-mode)
+      (setq buffer-read-only nil)
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert (if (and parked (not editing)) parked text)))
+      (setq buffer-offer-save (and (or parked editing) t))
+      (set-buffer-modified-p buffer-offer-save)
+      (message "Previous Agent view retained as editable text in %s" (buffer-name)))))
+
 (defun agent-shell-studio-compat--shell-draft-p ()
   "Whether unsent input could be lost by closing the current shell."
   (or (map-elt (agent-shell-studio-compat--state) :pending-prompts)

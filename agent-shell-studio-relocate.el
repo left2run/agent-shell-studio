@@ -392,6 +392,7 @@ If STOP, retain the source without attempting a recovery."
             ;; A cleanup subscriber's new compose owns the canonical name.
             ;; Keep both buffers, but do not leave a detached viewport on screen.
             (when late
+              (with-current-buffer viewport (agent-shell-studio-compat--recover-viewport old))
               (dolist (win (get-buffer-window-list viewport nil t))
                 (agent-shell-studio-relocate--set-window-buffer win late)))))
         (dolist (win moved)
