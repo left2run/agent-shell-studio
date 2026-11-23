@@ -169,12 +169,16 @@
 
 (ert-deftest agent-shell-studio-terminal/temporary-worker-in-checkout-does-not-hide-its-terminal ()
   (wmtt--with-terminals
-    (let ((scratch (make-temp-file (concat root "scratch-") t))
-          (records (list (list :id main :directory main :magit-buffer g))))
-      (with-current-buffer a (setq-local agent-shell--pending-directory-cleanup scratch))
+    (let ((records (list (list :id main :directory main :magit-buffers (list g))
+                         (list :id wt :directory wt :magit-buffers (list h)))))
+      ;; An already registered transcript can predate Studio's directory cache.
+      (with-current-buffer a
+        (setq-local agent-shell--pending-directory-cleanup wt)
+        (setq-local agent-shell-studio--registered-workspace-id agent-shell-studio--temporary-workspace-id))
       (should (file-equal-p main (buffer-local-value 'default-directory a)))
-      (should (member main (plist-get (car (agent-shell-studio--assign-terminal-owners records))
-                                      :terminal-directories))))))
+      (let ((owned (agent-shell-studio--assign-terminal-owners records)))
+        (should (member main (plist-get (car owned) :terminal-directories)))
+        (should-not (plist-get (cadr owned) :terminal-directories))))))
 
 (ert-deftest agent-shell-studio-terminal/case-alias-capture-and-exclusion ()
   (wmtt--with-terminals

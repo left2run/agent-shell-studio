@@ -188,9 +188,9 @@ Magit workspace, then the containing repository family."
                                copy))
                            workspaces))
   (let ((excluded (cl-loop for buffer in (agent-shell-buffers)
-                           when (agent-shell-studio--temporary-shell-p buffer)
-                           collect (agent-shell-studio--terminal-directory-key
-                                    (buffer-local-value 'agent-shell-studio--temporary-directory buffer))))
+                           for scratch = (and (agent-shell-studio--temporary-shell-p buffer)
+                                              (agent-shell-studio-compat--scratch-directory buffer))
+                           when scratch collect (agent-shell-studio--terminal-directory-key scratch)))
         (roots (make-hash-table :test #'eq)) directories)
     (dolist (workspace workspaces)
       (puthash workspace (agent-shell-studio--terminal-directory-key

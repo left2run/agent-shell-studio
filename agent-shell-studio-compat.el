@@ -425,6 +425,12 @@ request a fresh ID once.  RETRIED prevents a misbehaving provider looping."
   (and (boundp 'agent-shell--pending-directory-cleanup)
        (buffer-local-value 'agent-shell--pending-directory-cleanup buffer)))
 
+(defun agent-shell-studio-compat--scratch-directory (buffer)
+  "Return the known scratch directory of BUFFER, not the worker's cwd."
+  (or (agent-shell-studio-compat--temporary-p buffer)
+      (and (local-variable-p 'agent-shell-studio--temporary-directory buffer)
+           (buffer-local-value 'agent-shell-studio--temporary-directory buffer))))
+
 (defun agent-shell-studio-compat--launch-temporary (start &rest args)
   "Run temporary constructor START with ARGS in its allocated directory."
   (let ((shell (let ((agent-shell-cwd-function (lambda () (file-name-as-directory default-directory))))
