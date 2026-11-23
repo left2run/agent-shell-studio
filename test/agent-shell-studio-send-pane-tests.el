@@ -137,5 +137,18 @@
       (should (eq (window-buffer other) two))
       (should (eq (selected-window) other)))))
 
+(ert-deftest agent-shell-studio-send-pane/toggle-hides-visible-viewport-immediately ()
+  (agent-shell-studio-process-tests--with-worker
+    (let* ((agent-shell-studio-state-side-panels nil)
+           (editor (agent-shell-studio-send-pane-tests--editor wmt-root))
+           (shell (agent-shell-studio-process-tests--start wmt-root config))
+           (pane (agent-shell-studio-send-pane-tests--compact shell editor))
+           (viewport (agent-shell-studio-send-pane-tests--viewport pane)))
+      (select-window pane)
+      (call-interactively #'agent-shell-studio-toggle-agent-shell)
+      (should-not (get-buffer-window viewport))
+      (should-not (agent-shell-studio-state--layout-window-for-role :agent-shell))
+      (should (buffer-live-p shell)))))
+
 (provide 'agent-shell-studio-send-pane-tests)
 ;;; agent-shell-studio-send-pane-tests.el ends here
