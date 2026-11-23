@@ -176,8 +176,12 @@
   (agent-shell-studio-process-tests--with-worker
     (let* ((shell (agent-shell-studio-process-tests--start wmt-root config))
            (state (agent-shell-studio-compat--state shell))
-           (worker (agent-shell-studio-state--live-client state)))
+           (worker (agent-shell-studio-state--live-client state))
+           (view (save-window-excursion
+                   (map-elt (agent-shell-viewport--show-buffer :shell-buffer shell :append "separate compose draft")
+                            :buffer))))
       (with-current-buffer shell (agent-shell-studio-agent--stop))
+      (with-current-buffer shell (goto-char (point-max)) (insert "independent transcript draft"))
       (agent-shell-studio-process-tests--wait (lambda () (not (process-live-p worker))))
       (unwind-protect
           (progn
@@ -186,7 +190,14 @@
             (should-not (advice-member-p 'agent-shell-studio-compat--check-stopped 'shell-maker-submit))
             (with-current-buffer shell
               (should-not (memq 'agent-shell-studio-compat--schedule-stop-reap kill-buffer-hook))
-              (should-error (funcall (map-elt state :client-maker) shell) :type 'user-error)))
+              (should-error (funcall (map-elt state :client-maker) shell) :type 'user-error)
+              (let ((before (buffer-string)))
+                (should-error (call-interactively (key-binding (kbd "RET"))) :type 'user-error)
+                (should (equal-including-properties before (buffer-string))))
+              (should-error (shell-maker-submit) :type 'user-error))
+            (with-current-buffer view
+              (should (derived-mode-p 'agent-shell-viewport-edit-mode))
+              (should (string-search "separate compose draft" (buffer-string)))))
         (require 'agent-shell-studio-compat)
         (require 'agent-shell-studio))
       ;; Loading/enabling the controller again must recognise the survivor.

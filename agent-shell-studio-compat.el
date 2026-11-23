@@ -85,6 +85,21 @@ Keep this marker with the upstream state so it survives unloading Studio."
 (defvar agent-shell-studio-compat--stop-reap-timer nil
   "One-shot check after a protected transcript closes or changes mode.")
 
+(defun agent-shell-studio-compat--protect-retained-input ()
+  "Keep submission inert in this one transcript even after Studio is unloaded."
+  (let ((refuse (map-elt agent-shell--state :client-maker)))
+    (unless (memq refuse comint-input-filter-functions)
+      (let ((map (make-sparse-keymap)))
+        (define-key map (kbd "RET") refuse)
+        (define-key map (kbd "<return>") refuse)
+        (dolist (submit '(agent-shell-submit shell-maker-submit))
+          (define-key map (vector 'remap submit) refuse))
+        (use-local-map (make-composed-keymap map (current-local-map))))
+      ;; Direct Shell Maker submission bypasses the local map.  Reject at
+      ;; the Comint boundary before upstream resets the separate compose.
+      ;; The revoked factory is a standalone closure even after unload.
+      (add-hook 'comint-input-filter-functions refuse -90 t))))
+
 (defun agent-shell-studio-compat--sync-stop-guards (&optional unloading)
   "Protect surviving stopped transcripts, or detach all callbacks if UNLOADING."
   (when agent-shell-studio-compat--stop-reap-timer
@@ -94,6 +109,7 @@ Keep this marker with the upstream state so it survives unloading Studio."
     (dolist (buffer (buffer-list))
       (when-let* ((stopped (agent-shell-studio-compat--stopped buffer)))
         (with-current-buffer buffer
+          (agent-shell-studio-compat--protect-retained-input)
           (when (processp stopped) (setq agent-shell-studio-agent--stop-process stopped))
           (dolist (hook '(kill-buffer-hook change-major-mode-hook))
             (if unloading
