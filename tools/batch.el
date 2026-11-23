@@ -99,12 +99,15 @@
   (dolist (fn '(agent-shell--start agent-shell--new-shell agent-shell--read-shell-buffer
                 agent-shell--shell-buffer agent-shell--get-files-context agent-shell--project-files
                 agent-shell-insert agent-shell--current-shell agent-shell-viewport--buffer
+                agent-shell-viewport--clean-up
                 agent-shell--emit-event agent-shell--shutdown agent-shell-get-mode-name))
     (unless (fboundp fn) (error "Unavailable Agent Shell API: %s" fn)))
   ;; Do not start a process or prompt for a provider just to test launch keywords.
   (dolist (spec '((agent-shell--start "CONFIG" "SESSION-ID" "SESSION-STRATEGY" "NEW-SESSION" "NO-FOCUS")
                   (agent-shell--new-shell "LOCATION" "CONFIG" "NO-DISPLAY")
-                  (agent-shell--send-request "STATE" "REQUEST" "BUFFER" "ON-FAILURE")
+                  (agent-shell--send-request "STATE" "REQUEST" "BUFFER" "CLIENT" "ON-SUCCESS" "ON-FAILURE")
+                  (agent-shell--send-permission-response "STATE")
+                  (agent-shell-viewport--show-buffer "SHELL-BUFFER" "SUBMIT" "NO-FOCUS")
                   (agent-shell--read-shell-buffer "PROMPT")))
     (unless (studio-build-keywords-p (car spec) (cdr spec))
       (error "%s lacks required keywords: %s" (car spec) (cdr spec))))
