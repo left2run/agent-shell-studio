@@ -152,7 +152,11 @@
         (agent-shell-studio-set-layout :default)
         (with-selected-frame second
           (agent-shell-studio-restore-selection-tests--visit-child main c)
-          (should (eq c (window-buffer (selected-window)))))
+          (should (eq c (window-buffer (selected-window))))
+          (should (eq c (plist-get (car (agent-shell-studio-capture-workspaces)) :selected-agent))))
+        (let ((captured (car (agent-shell-studio-capture-workspaces))))
+          (should-not (plist-get captured :selected-agent))
+          (should (eq h (plist-get captured :selected-magit))))
         (agent-shell-studio-set-layout :default)
         (agent-shell-studio-refresh)
         (let ((selection (agent-shell-studio-current-selection)))

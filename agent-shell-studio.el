@@ -229,6 +229,15 @@ Magit workspace, then the containing repository family."
                                   (string< a b))))))))
     workspaces))
 
+(defun agent-shell-studio--capture-child (id key children table)
+  "Pick ID's child from the invoking frame's KEY, else from CHILDREN and TABLE."
+  (let* ((frame (frame-parameter nil 'agent-shell-studio-selection))
+         (value (plist-get frame key)))
+    (if (and (equal id (plist-get frame :workspace-id)) (plist-member frame key)
+             (or (null value) (memq value children)))
+        value
+      (agent-shell-studio--preferred-child id children table))))
+
 (defun agent-shell-studio-capture-workspaces ()
   "Capture every live family, its real checkout buffers and both selections."
   (agent-shell-studio--assign-terminal-owners
@@ -238,8 +247,8 @@ Magit workspace, then the containing repository family."
              (agents (seq-remove #'agent-shell-studio--temporary-shell-p
                                  (mapcar #'agent-shell-studio--shell-row-buffer (agent-shell-studio--workspace-row-shells fields))))
              (magits (mapcar #'agent-shell-studio--git-row-buffer (agent-shell-studio--workspace-row-magits fields)))
-             (agent (agent-shell-studio--preferred-child id agents agent-shell-studio--last-shell))
-             (magit (agent-shell-studio--default-magit (list entry) id))
+             (agent (agent-shell-studio--capture-child id :agent-buffer agents agent-shell-studio--last-shell))
+             (magit (agent-shell-studio--capture-child id :magit-buffer magits agent-shell-studio--last-magit))
              (dir (agent-shell-studio--selection-dir id agent)))
         (when (and dir (not (equal id agent-shell-studio--temporary-workspace-id)))
           (append
