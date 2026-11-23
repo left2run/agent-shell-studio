@@ -325,6 +325,15 @@ Report a conflict through the normal failed-load path, without sending it."
   (and (boundp 'agent-shell--pending-directory-cleanup)
        (buffer-local-value 'agent-shell--pending-directory-cleanup buffer)))
 
+(defun agent-shell-studio-compat--launch-temporary (start &rest args)
+  "Run temporary constructor START with ARGS in its allocated directory."
+  (let ((shell (let ((agent-shell-cwd-function (lambda () (file-name-as-directory default-directory))))
+                 (apply start args))))
+    (when-let* ((dir (agent-shell-studio-compat--temporary-p shell)))
+      ;; The older handshake calls the resolver after the constructor returns.
+      (with-current-buffer shell (setq-local agent-shell-cwd-function (lambda () dir))))
+    shell))
+
 (defun agent-shell-studio-compat--observe-events (observer enable)
   "Install OBSERVER before upstream event delivery, or remove it unless ENABLE."
   (if enable

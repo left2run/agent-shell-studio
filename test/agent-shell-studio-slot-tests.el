@@ -249,7 +249,8 @@
         (cl-letf (((symbol-function 'agent-shell-studio--temporary-shell-p)
                    (lambda (buf) (eq buf temp))))
           (with-current-buffer temp
-            (setq-local default-directory "/temporary/")
+            (setq-local default-directory "/main/")
+            (setq-local agent-shell--pending-directory-cleanup "/temporary/")
             (setq-local agent-shell--state '((:agent-config . ((:identifier . local))))))
           (with-current-buffer git (setq-local default-directory "/main/"))
           (let ((state (agent-shell-studio-state-capture)))

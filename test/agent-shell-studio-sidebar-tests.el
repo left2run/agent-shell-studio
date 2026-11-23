@@ -1431,11 +1431,11 @@
       (progn
         (agent-shell-studio--install-temporary-shell-registration)
         (should
-         (advice-member-p #'agent-shell-studio--register-temporary-shell
+         (advice-member-p #'agent-shell-studio--launch-temporary-shell
                           'agent-shell-new-temp-shell))
         (should-not (agent-shell-studio-unload-function))
         (should-not
-         (advice-member-p #'agent-shell-studio--register-temporary-shell
+         (advice-member-p #'agent-shell-studio--launch-temporary-shell
                           'agent-shell-new-temp-shell)))
     (agent-shell-studio--install-temporary-shell-registration)))
 

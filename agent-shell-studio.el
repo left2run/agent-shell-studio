@@ -190,7 +190,7 @@ Magit workspace, then the containing repository family."
   (let ((excluded (cl-loop for buffer in (agent-shell-buffers)
                            when (agent-shell-studio--temporary-shell-p buffer)
                            collect (agent-shell-studio--terminal-directory-key
-                                    (agent-shell-studio--buffer-dir buffer))))
+                                    (buffer-local-value 'agent-shell-studio--temporary-directory buffer))))
         (roots (make-hash-table :test #'eq)) directories)
     (dolist (workspace workspaces)
       (puthash workspace (agent-shell-studio--terminal-directory-key
@@ -1920,7 +1920,7 @@ Open the sidebar if necessary and start browsing workspace headers."
           (when (buffer-live-p buf) (agent-shell-studio-agent--ensure-turn-timing buf)))
         (agent-shell-studio--sync-visibility))
     (dolist (entry agent-shell-studio--hooks) (remove-hook (car entry) (cdr entry)))
-    (advice-remove 'agent-shell-new-temp-shell #'agent-shell-studio--register-temporary-shell)
+    (advice-remove 'agent-shell-new-temp-shell #'agent-shell-studio--launch-temporary-shell)
     (advice-remove 'agent-shell-restart #'agent-shell-studio-agent--preserve-label-on-restart)
     (agent-shell-studio-compat--observe-events #'agent-shell-studio--observe-agent-event nil)
     (agent-shell-studio-compat--guard-opens nil)

@@ -336,19 +336,29 @@ Never replace a linked shell's launch directory with its own family ID."
       (setq-local agent-shell-studio--registered-workspace-id workspace-id)))
   buf)
 
+(defvar-local agent-shell-studio--temporary-directory nil
+  "Original scratch directory, independent of the worker's effective cwd.")
+
 (defun agent-shell-studio--register-temporary-shell (buf)
-  "Register Agent Shell BUF as temporary and return BUF.
-Suitable as `:filter-return' advice for the public
-`agent-shell-new-temp-shell' constructor."
+  "Register Agent Shell BUF and its scratch directory, and return BUF."
+  (with-current-buffer buf
+    (setq agent-shell-studio--temporary-directory
+          (or (agent-shell-studio-compat--temporary-p buf)
+              agent-shell-studio--temporary-directory default-directory)))
   (agent-shell-studio--register-shell-workspace
    buf agent-shell-studio--temporary-workspace-id))
 
+(defun agent-shell-studio--launch-temporary-shell (start &rest args)
+  "Run START with ARGS in its scratch directory and register the result."
+  (agent-shell-studio--register-temporary-shell
+   (apply #'agent-shell-studio-compat--launch-temporary start args)))
+
 (defun agent-shell-studio--install-temporary-shell-registration ()
   "Install public-constructor registration exactly once."
-  (unless (advice-member-p #'agent-shell-studio--register-temporary-shell
+  (unless (advice-member-p #'agent-shell-studio--launch-temporary-shell
                            'agent-shell-new-temp-shell)
-    (advice-add 'agent-shell-new-temp-shell :filter-return
-                #'agent-shell-studio--register-temporary-shell)))
+    (advice-add 'agent-shell-new-temp-shell :around
+                #'agent-shell-studio--launch-temporary-shell)))
 
 (defun agent-shell-studio--agent-shell-temporary-marker-p (buf)
   "Return non-nil if BUF has a private Agent Shell temporary marker.

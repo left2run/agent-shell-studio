@@ -141,5 +141,15 @@
             (call-interactively #'agent-shell-studio-new-shell))
           (should (equal (nreverse launched) (list other wt))))))))
 
+(ert-deftest agent-shell-studio-launch/temporary-keeps-allocated-directory ()
+  (agent-shell-studio-process-tests--with-worker
+    (let ((temporary-file-directory wmt-root))
+      (dolist (resolver (list nil (lambda () wmt-root)))
+        (let* ((agent-shell-cwd-function resolver)
+               (shell (agent-shell-new-temp-shell :config config :no-display t))
+               (scratch (agent-shell-studio-compat--temporary-p shell)))
+          (should (and scratch (not (file-equal-p scratch wmt-root))))
+          (agent-shell-studio-launch-tests--confirm-cwd shell scratch trace))))))
+
 (provide 'agent-shell-studio-launch-tests)
 ;;; agent-shell-studio-launch-tests.el ends here
