@@ -1325,21 +1325,30 @@ Virtual workspaces use their corresponding Agent Shell constructor."
          (target (and sidebar (agent-shell-studio--navigation-target)))
          (frame-context (agent-shell-studio-current-selection))
          (frame-id (plist-get frame-context :workspace-id))
-         (id (or (if sidebar (car target) frame-id) (user-error "No project selected"))))
-    (cond
-     ((equal id agent-shell-studio--temporary-workspace-id) (agent-shell-new-temp-shell))
-     ((equal id agent-shell-studio--downloads-workspace-id) (agent-shell-studio-new-downloads-shell))
-     (t
-      (agent-shell-studio-compat--new-shell
-       (if-let* ((child (cdr target)) ((buffer-live-p child)))
-           (agent-shell-studio--buffer-dir child id)
-         (let* ((context (if (equal id frame-id) frame-context (agent-shell-studio--selection-context id)))
-                (git (alist-get :magit (plist-get context :role-buffers)))
-                (agent (plist-get context :agent-buffer)))
-           (cond ((buffer-live-p git) (agent-shell-studio--checkout git))
-                 ((buffer-live-p agent) (agent-shell-studio--buffer-dir agent id))
-                 (t (plist-get context :directory)))))
-       nil nil))))
+         (id (or (if sidebar (car target) frame-id) (user-error "No project selected")))
+         (new (cond
+               ((equal id agent-shell-studio--temporary-workspace-id) (agent-shell-new-temp-shell :no-display t))
+               ((equal id agent-shell-studio--downloads-workspace-id) (agent-shell-studio-new-downloads-shell t))
+               (t
+                (agent-shell-studio-compat--new-shell
+                 (if-let* ((child (cdr target)) ((buffer-live-p child)))
+                     (agent-shell-studio--buffer-dir child id)
+                   (let* ((context (if (equal id frame-id) frame-context (agent-shell-studio--selection-context id)))
+                          (git (alist-get :magit (plist-get context :role-buffers)))
+                          (agent (plist-get context :agent-buffer)))
+                     (cond ((buffer-live-p git) (agent-shell-studio--checkout git))
+                           ((buffer-live-p agent) (agent-shell-studio--buffer-dir agent id))
+                           (t (plist-get context :directory)))))
+                 nil t)))))
+    ;; Upstream's default display action is not aware of Studio's editor pane.
+    (when (buffer-live-p new)
+      (with-current-buffer (agent-shell-studio--buffer)
+        (agent-shell-studio--resync)
+        (agent-shell-studio--select id new)
+        (agent-shell-studio--goto id :visit t))
+      (when (and agent-shell-prefer-viewport-interaction
+                 (eq new (window-buffer (selected-window))))
+        (agent-shell-studio-compat--show-new-viewport new))))
   (agent-shell-studio--schedule-refresh 0.5))
 
 (defvar agent-shell-studio-relocate--handoff)

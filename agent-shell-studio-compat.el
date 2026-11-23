@@ -263,6 +263,17 @@ Report a conflict through the normal failed-load path, without sending it."
   "Return SHELL's existing viewport, without creating one."
   (agent-shell-viewport--buffer :shell-buffer shell :existing-only t))
 
+(declare-function agent-shell-studio--replace-pane-buffer "agent-shell-studio" (window buffer))
+
+(defun agent-shell-studio-compat--show-new-viewport (shell)
+  "Show SHELL's preferred viewport in the selected Studio pane."
+  (let ((window (selected-window)))
+    (cl-letf (((symbol-function 'agent-shell--display-buffer)
+               (lambda (buffer)
+                 (agent-shell-studio--replace-pane-buffer window buffer)
+                 window)))
+      (agent-shell-viewport--show-buffer :shell-buffer shell))))
+
 (defun agent-shell-studio-compat--viewport-name (shell)
   "Return the upstream name for SHELL's associated viewport."
   (concat (buffer-name shell) agent-shell-viewport--suffix))

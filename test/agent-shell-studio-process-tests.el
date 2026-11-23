@@ -27,8 +27,8 @@
      (lambda () (agent-shell-studio-state--agent-shell-ready-p buf)))
     buf))
 
-(defun agent-shell-studio-process-tests--confirm-turn (buffer trace)
-  "Check that BUFFER finishes a turn on its own process and session in TRACE."
+(defun agent-shell-studio-process-tests--confirm-turn (buffer trace &optional draft)
+  "Confirm a turn by BUFFER in TRACE, submitting its pending input if DRAFT."
   (with-current-buffer buffer
     (let* ((pid (process-id (agent-shell-studio-state--live-client (agent-shell-studio-compat--state))))
            (sid (agent-shell-session-id :shell-buffer buffer))
@@ -39,7 +39,7 @@
                    :on-event (lambda (event) (setq reason (map-nested-elt event '(:data :stop-reason)))))))
       (unwind-protect
           (progn
-            (shell-maker-submit :input "Confirm session ownership")
+            (if draft (shell-maker-submit) (shell-maker-submit :input "Confirm session ownership"))
             (agent-shell-studio-process-tests--wait (lambda () reason))
             (should (equal reason "end_turn"))
             (with-temp-buffer
@@ -49,7 +49,8 @@
                                do (forward-line 1)
                                thereis (and (equal (plist-get row :method) "session/prompt")
                                             (equal (plist-get row :pid) pid)
-                                            (equal (plist-get row :session) sid))))))
+                                            (equal (plist-get row :session) sid)
+                                            (or (not draft) (string-search draft (plist-get row :text))))))))
         (agent-shell-unsubscribe :subscription token)))))
 
 (defmacro agent-shell-studio-process-tests--with-worker (&rest body)

@@ -61,13 +61,27 @@
           (agent-shell-studio-refresh)
           (setq agent-shell-studio--navigation-level 'shells)
           (agent-shell-studio--select store git t)
+          (agent-shell-studio--apply-layout store old)
           (let ((context (agent-shell-studio-current-selection)))
             (should (eq old (plist-get context :agent-buffer)))
             (should (file-equal-p two (plist-get context :directory))))
           (call-interactively (key-binding (kbd "c"))))
         (let ((new (car (delq old (copy-sequence (agent-shell-buffers))))))
           (should new)
-          (agent-shell-studio-launch-tests--confirm-cwd new two trace))))))
+          (agent-shell-studio-launch-tests--confirm-cwd new two trace)
+          (should (eq new (agent-shell-studio-state--layout-agent-shell-buffer)))
+          (let ((editor (agent-shell-studio-state--layout-window-for-role :editor)))
+            (should (window-live-p editor))
+            (should-not (eq new (window-buffer editor)))
+            (with-selected-window editor
+              (with-temp-buffer
+                (insert "only the new checkout should receive this")
+                (set-mark (point-min))
+                (let ((mark-active t) (transient-mark-mode t))
+                  (agent-shell-studio-state-send-region-to-layout-agent-shell)))))
+          (should (string-match-p "only the new checkout" (with-current-buffer new (buffer-string))))
+          (should-not (string-match-p "only the new checkout" (with-current-buffer old (buffer-string))))
+          (agent-shell-studio-process-tests--confirm-turn new trace "only the new checkout"))))))
 
 (ert-deftest agent-shell-studio-launch/header-without-magit-uses-agents-linked-checkout ()
   (agent-shell-studio-process-tests--with-worker
