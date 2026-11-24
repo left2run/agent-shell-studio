@@ -78,7 +78,8 @@ Agent Shell, Magit UI or terminal buffers, and disabling Studio removes it.
 * Configure
 
 See =M-x customize-group RET agent-shell-studio=. The following example
-puts the sidebar on the left and adds optional global shortcuts:
+puts the sidebar on the left and adds optional global shortcuts. Use =M-G=
+for the Git pane, which currently uses Magit:
 
 #+begin_src emacs-lisp
 (setq agent-shell-studio-side 'left
@@ -89,7 +90,7 @@ puts the sidebar on the left and adds optional global shortcuts:
 (keymap-global-set "M-J" #'agent-shell-studio-jump)
 (keymap-global-set "M-A" #'agent-shell-studio-toggle-agent-shell)
 (keymap-global-set "M-E" #'agent-shell-studio-toggle-editor)
-(keymap-global-set "M-M" #'agent-shell-studio-toggle-magit)
+(keymap-global-set "M-G" #'agent-shell-studio-toggle-magit)
 (keymap-global-set "M-T" #'agent-shell-studio-toggle-terminal)
 #+end_src
 
@@ -127,7 +128,7 @@ Press =M-C= with the example bindings, =z= in the sidebar, or run
 to give one pane the entire area beside the sidebar. For example, press
 =M-T= to show the terminal, then click an Agent tab to replace it with
 that conversation. Clicking a Git tab shows that checkout's Magit status.
-=M-A=, =M-E=, =M-M= and =M-T= switch panes in place; repeating the
+=M-A=, =M-E=, =M-G= and =M-T= switch panes in place; repeating the
 active shortcut focuses the pane instead of hiding it.
 
 Compact stays on in this frame as you switch workspaces. Press =M-C= again
