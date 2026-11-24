@@ -84,13 +84,19 @@ puts the sidebar on the left and adds optional global shortcuts:
 (setq agent-shell-studio-side 'left
       agent-shell-studio-width 55
       agent-shell-studio-downloads-directory "~/Downloads/")
-(keymap-global-set "M-U" #'agent-shell-studio)
+(keymap-global-set "M-S" #'agent-shell-studio)
 (keymap-global-set "M-J" #'agent-shell-studio-jump)
 (keymap-global-set "M-A" #'agent-shell-studio-toggle-agent-shell)
 (keymap-global-set "M-E" #'agent-shell-studio-toggle-editor)
 (keymap-global-set "M-M" #'agent-shell-studio-toggle-magit)
 (keymap-global-set "M-T" #'agent-shell-studio-toggle-terminal)
 #+end_src
+
+With these bindings, =M-S= focuses the sidebar, hides it if already
+focused, or opens and focuses it if closed. The four pane shortcuts work
+the same way in a normal layout: press once to focus a visible pane,
+again to hide it, and again to show and focus it. Hiding a pane does
+not kill its buffer or process. Lowercase =M-s= remains the search prefix.
 
 The sidebar width is a preference. At 80 columns the default of 55 opens
 a 30-column sidebar; wider frames allow up to one third of the frame
@@ -110,11 +116,23 @@ applicable. Ordinary completion puts the workspace headers first.
 
 Nerd Icons and graphical images are optional. Use =v= in the sidebar to
 cycle styles; =C-u v= chooses one. =L= changes one workspace's layout.
-On a narrow terminal, choose =Compact= to stack the agent and editor at
-full available width without closing Magit or the terminal. Choose =Rows=
-if you want all four panes stacked. Resizing never changes your preset.
-A preset that does not fit is not saved.
-Hiding a pane is independent of whether its buffer currently exists.
+Choose =Rows= to stack all four panes vertically. Resizing never changes
+your preset. In a normal view, a preset that does not fit is not applied.
+
+* Compact view
+
+Press =z= in the sidebar or run =M-x agent-shell-studio-toggle-compact=
+to give one pane the entire area beside the sidebar. For example, press
+=M-T= to show the terminal, then click an Agent tab to replace it with
+that conversation. Clicking a Git tab shows that checkout's Magit status.
+=M-A=, =M-E=, =M-M= and =M-T= switch panes in place; repeating the
+active shortcut focuses the pane instead of hiding it.
+
+Compact stays on in this frame as you switch workspaces. Press =z= again
+to restore the current workspace's layout and its normal hidden panes.
+=L= still chooses the underlying layout. If it no longer fits, Studio
+stays in Compact so you can choose another layout or resize the frame.
+Other frames are unaffected, and slots do not save Compact.
 
 * Slots and virtual workspaces
 
