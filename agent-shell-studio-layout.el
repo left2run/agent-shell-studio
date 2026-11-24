@@ -664,8 +664,9 @@ role overrides directory lookup, including an explicit nil buffer.
 With RESTORED, keep those restore results in this frame's selection
 when reapplying a preset, independently of other frames' choices.
 
-VIEW is a role to show alone, `normal' to leave Compact, or nil to
-keep the frame's current view.  This does not change layout preferences.
+VIEW is a role to show alone, `normal' to leave Compact, or nil to keep
+the frame's current view.  A (ROLE . BUFFER) pair zooms an existing pane
+without replacing its contents, such as an Agent compose buffer.
 
 DIR defaults to the first live session directory.  Interactively,
 prompt with completion."
@@ -700,8 +701,10 @@ LAYOUT overrides its effective layout.  VIEW selects a compact role or
                               workspace-id dir agent-buf))
                 (agent-shell-studio-state--canonical-directory dir)))
            (hidden (agent-shell-studio-state-hidden-roles visibility-id))
+           (exact (and (consp view) (cdr view)))
            (compact (unless (eq view 'normal)
-                      (or view (frame-parameter nil 'agent-shell-studio-compact-role))))
+                      (or (if (consp view) (car view) view)
+                          (frame-parameter nil 'agent-shell-studio-compact-role))))
            (effective-layout
             (or layout
                 (and agent-shell-studio-state-layout-resolver-function
@@ -735,17 +738,18 @@ LAYOUT overrides its effective layout.  VIEW selects a compact role or
                      (cons :terminal (if (assq :terminal role-buffers)
                                          (alist-get :terminal role-buffers)
                                        (agent-shell-studio-terminal-for-directory dir))))))
-             (shown (and compact
-                         (seq-find (lambda (role) (alist-get role buffers))
-                                   (list compact :agent-shell :editor)))))
-        (prog1 (agent-shell-studio-state--render-frame (or shown effective-layout) buffers)
+             (shown (and compact (if (buffer-live-p exact) compact
+                                   (seq-find (lambda (role) (alist-get role buffers))
+                                             (list compact :agent-shell :editor)))))
+             (display (if (buffer-live-p exact) (list (cons shown exact)) buffers)))
+        (prog1 (agent-shell-studio-state--render-frame (or shown effective-layout) display)
           (set-frame-parameter nil 'agent-shell-studio-compact-role shown)
           ;; Keep the identities even when their panes are intentionally hidden.
           (set-frame-parameter nil 'agent-shell-studio-selection
                                (append (list :workspace-id visibility-id :directory dir
                                              :agent-buffer agent-buf :magit-buffer git
                                              :role-buffers role-buffers :restored (plist-get context :restored))
-                                       (when shown (list :compact-buffer (alist-get shown buffers))))))))))
+                                       (when shown (list :compact-buffer (alist-get shown display))))))))))
 
 ;;; --- Slot prompts ---------------------------------------------------
 

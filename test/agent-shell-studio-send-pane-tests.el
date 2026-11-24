@@ -153,5 +153,25 @@
       (should-not (agent-shell-studio-state--layout-window-for-role :agent-shell))
       (should (buffer-live-p shell)))))
 
+(ert-deftest agent-shell-studio-send-pane/compact-keeps-focused-compose-and-its-owner ()
+  (agent-shell-studio-process-tests--with-worker
+    (agent-shell-studio-test--with-second-frame frame
+      (with-selected-frame frame
+        (let* ((agent-shell-studio-state-side-panels nil)
+               (editor (agent-shell-studio-send-pane-tests--editor wmt-root))
+               (shell (agent-shell-studio-process-tests--start wmt-root config))
+               (pane (agent-shell-studio-send-pane-tests--compact shell editor))
+               (compose (agent-shell-studio-send-pane-tests--viewport pane)))
+          (select-window pane)
+          (goto-char (point-max))
+          (insert "unfinished draft")
+          (agent-shell-studio-toggle-compact)
+          (should (eq compose (window-buffer (selected-window))))
+          (should (eq shell (plist-get (frame-parameter frame 'agent-shell-studio-selection)
+                                       :agent-buffer)))
+          (agent-shell-studio-toggle-agent-shell)
+          (should (eq compose (window-buffer (selected-window))))
+          (should (agent-shell-studio-send-pane-tests--contains compose "unfinished draft")))))))
+
 (provide 'agent-shell-studio-send-pane-tests)
 ;;; agent-shell-studio-send-pane-tests.el ends here
