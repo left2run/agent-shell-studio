@@ -74,6 +74,7 @@
     (define-key map (kbd "s") #'agent-shell-studio-magit-status)
     (define-key map (kbd "o") #'agent-shell-studio-new-project)
     (define-key map (kbd "L") #'agent-shell-studio-set-layout)
+    (define-key map (kbd "z") #'agent-shell-studio-toggle-compact)
     (define-key map (kbd "S") #'agent-shell-studio-state-save)
     (define-key map (kbd "R") #'agent-shell-studio-state-restore)
     (define-key map (kbd "D") #'agent-shell-studio-state-delete)
@@ -133,6 +134,7 @@ Inherits refresh/help/scroll keys from `agent-shell-studio-card-mode-map'.")
                               ("b"   . "Branch")
                               ("s"   . "Magit status")
                               ("L"   . "Set tab layout")
+                              ("z"   . "Toggle Compact")
                               ("q"   . "Quit"))
                             agent-shell-studio-card-extra-help-keys)
          :on-select-changed #'agent-shell-studio--on-card-select
@@ -1182,9 +1184,29 @@ visibility preferences."
         (when (assoc id agent-shell-studio-card--entries)
           (agent-shell-studio--select id shell t))))))
 
-(cl-defun agent-shell-studio--toggle-role (role)
+;;;###autoload
+(defun agent-shell-studio-toggle-compact ()
+  "Show one Studio pane beside the sidebar, or restore this workspace's layout.
+Compact belongs to the selected frame.  It does not change the workspace's
+hidden panes or start processes.  Use the pane commands to switch roles."
+  (interactive)
+  (agent-shell-studio--ensure-enabled)
+  (agent-shell-studio--require-active-workspace)
+  (let* ((context (agent-shell-studio--toggle-context))
+         (window (selected-window))
+         (child (and (eq (window-buffer window) (agent-shell-studio--buffer))
+                     (with-current-buffer (window-buffer window)
+                       (and (eq agent-shell-studio--navigation-level 'shells)
+                            (cdr (agent-shell-studio--navigation-target))))))
+         (view (cond ((frame-parameter nil 'agent-shell-studio-compact-role) 'normal)
+                     ((window-parameter window 'agent-shell-studio-layout-role))
+                     ((agent-shell-studio--magit-child-p child) :magit)
+                     (t :agent-shell))))
+    (agent-shell-studio-state--apply-context context :view view)))
+
+(cl-defun agent-shell-studio--toggle-role (role &optional target)
   "Focus ROLE, hide it when already focused, or show and focus it.
-Create a missing buffer only when explicitly showing its pane."
+In Compact, show TARGET or the role's current buffer without hiding it."
   (agent-shell-studio--require-active-workspace)
   (require 'agent-shell-studio-state)
   (let* ((workspace-selected (agent-shell-studio-current-selection))
@@ -1193,7 +1215,8 @@ Create a missing buffer only when explicitly showing its pane."
          (dir (plist-get context :directory))
          (agent (agent-shell-studio--role-buffer :agent-shell context))
          (layout (agent-shell-studio--effective-layout id dir agent))
-         (buffer (agent-shell-studio--role-buffer role context))
+         (compact (frame-parameter nil 'agent-shell-studio-compact-role))
+         (buffer (or target (agent-shell-studio--role-buffer role context)))
          (pane (agent-shell-studio-state--layout-window-for-role role))
          (visible (and pane (buffer-live-p buffer)
                        (or (eq (window-buffer pane) buffer)
@@ -1205,9 +1228,9 @@ Create a missing buffer only when explicitly showing its pane."
          (selected-buffer (window-buffer selected))
          (selected-role (window-parameter selected 'agent-shell-studio-layout-role))
          (was-hidden (memq role (agent-shell-studio-state-hidden-roles id))))
-    (unless (agent-shell-studio-state--layout-has-leaf-p layout role)
+    (unless (or compact (agent-shell-studio-state--layout-has-leaf-p layout role))
       (user-error "The workspace layout has no %s pane" (substring (symbol-name role) 1)))
-    (when (and visible (not (eq pane selected)))
+    (when (and visible (or compact (not (eq pane selected))))
       (cl-return-from agent-shell-studio--toggle-role (select-window pane)))
     (unless (buffer-live-p buffer)
       (setq buffer (agent-shell-studio--create-role-buffer role context)))
@@ -1221,11 +1244,11 @@ Create a missing buffer only when explicitly showing its pane."
     (setq context (copy-sequence context))
     (setq context (plist-put context :directory dir)
           context (plist-put context :agent-buffer agent))
-    (when (plist-member context :role-buffers)
+    (when (or compact (plist-member context :role-buffers))
       (let ((roles (copy-tree (plist-get context :role-buffers))))
         (setf (alist-get role roles) buffer)
         (setq context (plist-put context :role-buffers roles))))
-    (agent-shell-studio-state-set-role-hidden id role visible)
+    (unless compact (agent-shell-studio-state-set-role-hidden id role visible))
     (condition-case err
         (progn
           ;; Before the sidebar has a selection, a terminal/editor alone
@@ -1233,7 +1256,7 @@ Create a missing buffer only when explicitly showing its pane."
           ;; an unrelated existing card and retarget the very next toggle.
           (let ((agent-shell-studio-state-side-panels
                  (and workspace-selected agent-shell-studio-state-side-panels)))
-            (agent-shell-studio-state--apply-context context :layout layout))
+            (agent-shell-studio-state--apply-context context :layout layout :view (and compact role)))
           (unless workspace-selected
             (setq agent-shell-studio--fallback-context context)
             (set-frame-parameter nil 'agent-shell-studio-fallback context))
@@ -1250,7 +1273,7 @@ Create a missing buffer only when explicitly showing its pane."
                          (agent-shell-studio-state--layout-window-for-role role))))
             (select-window focus)))
       ((error quit)
-       (agent-shell-studio-state-set-role-hidden id role was-hidden)
+       (unless compact (agent-shell-studio-state-set-role-hidden id role was-hidden))
        (set-window-configuration configuration)
        (signal (car err) (cdr err))))))
 
@@ -1969,6 +1992,7 @@ Open the sidebar if necessary and start browsing workspace headers."
                       (set-window-parameter window 'agent-shell-studio-layout-role nil)))
                   'no-minibuf t)
     (dolist (frame (frame-list))
+      (set-frame-parameter frame 'agent-shell-studio-compact-role nil)
       (set-frame-parameter frame 'agent-shell-studio-selection nil)
       (set-frame-parameter frame 'agent-shell-studio-fallback nil))
     (setq agent-shell-studio--fallback-context nil))

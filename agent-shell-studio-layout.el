@@ -129,8 +129,7 @@ Examples:
                                     (left-right 50 :agent-shell :editor)
                                     (top-bottom 30 :magit :terminal)))
     ("Quadrants"     . (left-right (top-bottom :agent-shell :editor)
-                                    (top-bottom :magit :terminal)))
-    ("Compact"       . (top-bottom :agent-shell :editor)))
+                                   (top-bottom :magit :terminal))))
   "Named layout presets for `agent-shell-studio-state-layout-set'.
 Each entry is (NAME . SPEC).  Extend or reorder to taste; the
 number keys 1–9 and n/p cycling follow the list order.")
@@ -581,6 +580,7 @@ nodes controls the percentage allocated to the first child."
    ((keywordp spec)
     (when-let* ((b (alist-get spec buffers)))
       (set-window-parameter window 'agent-shell-studio-layout-role spec)
+      (unless (eq (window-buffer window) b) (set-window-dedicated-p window nil))
       (set-window-buffer window b)))
    ((and (consp spec) (memq (car spec) '(left-right top-bottom)))
     (cl-destructuring-bind (kind ratio a b)
@@ -640,7 +640,7 @@ nodes controls the percentage allocated to the first child."
          (signal (car err) (cdr err)))))))
 
 ;;;###autoload
-(defun agent-shell-studio-state-apply-layout (&optional dir agent-buf layout workspace-id role-buffers restored)
+(defun agent-shell-studio-state-apply-layout (&optional dir agent-buf layout workspace-id role-buffers restored view)
   "Arrange windows for DIR's workspace using its effective layout.
 Configured side windows reopen if closed.  In the main area,
 project buffers and the global editor are placed according
@@ -664,6 +664,9 @@ role overrides directory lookup, including an explicit nil buffer.
 With RESTORED, keep those restore results in this frame's selection
 when reapplying a preset, independently of other frames' choices.
 
+VIEW is a role to show alone, `normal' to leave Compact, or nil to
+keep the frame's current view.  This does not change layout preferences.
+
 DIR defaults to the first live session directory.  Interactively,
 prompt with completion."
   (interactive
@@ -673,10 +676,12 @@ prompt with completion."
   (agent-shell-studio-state--apply-context
    (list :directory dir :agent-buffer agent-buf :workspace-id workspace-id
          :role-buffers role-buffers :restored restored)
-   :layout layout))
+   :layout layout :view view))
 
-(cl-defun agent-shell-studio-state--apply-context (context &key layout)
-  "Arrange the frame for the selection in CONTEXT using its effective layout or LAYOUT."
+(cl-defun agent-shell-studio-state--apply-context (context &key layout view)
+  "Arrange the frame for the selection in CONTEXT.
+LAYOUT overrides its effective layout.  VIEW selects a compact role or
+`normal', as in `agent-shell-studio-state-apply-layout'."
   (let ((dir (or (plist-get context :directory)
                  (car (agent-shell-studio-state--unique-session-dirs))))
         (role-buffers (plist-get context :role-buffers))
@@ -695,6 +700,8 @@ prompt with completion."
                               workspace-id dir agent-buf))
                 (agent-shell-studio-state--canonical-directory dir)))
            (hidden (agent-shell-studio-state-hidden-roles visibility-id))
+           (compact (unless (eq view 'normal)
+                      (or view (frame-parameter nil 'agent-shell-studio-compact-role))))
            (effective-layout
             (or layout
                 (and agent-shell-studio-state-layout-resolver-function
@@ -712,27 +719,32 @@ prompt with completion."
              (buffers
               (seq-filter
                (lambda (entry)
-                 (and (not (memq (car entry) hidden))
+                 (and (or compact (not (memq (car entry) hidden)))
                       (buffer-live-p (cdr entry))))
                (list (cons :agent-shell agent-buf)
                      (cons :editor
-                           (if (assq :editor role-buffers)
-                               (alist-get :editor role-buffers)
-                             (when (and (not (memq :editor hidden))
+                           (cond (compact (or (and (buffer-live-p (alist-get :editor role-buffers))
+                                                   (alist-get :editor role-buffers))
+                                              (agent-shell-studio-state--editor-buffer)))
+                                 ((assq :editor role-buffers) (alist-get :editor role-buffers))
+                                 ((and (not (memq :editor hidden))
                                         (agent-shell-studio-state--layout-has-leaf-p
                                          effective-layout :editor))
                                (agent-shell-studio-state--editor-buffer))))
                      (cons :magit git)
                      (cons :terminal (if (assq :terminal role-buffers)
                                          (alist-get :terminal role-buffers)
-                                       (agent-shell-studio-terminal-for-directory dir)))))))
-        (prog1 (agent-shell-studio-state--render-frame effective-layout buffers)
+                                       (agent-shell-studio-terminal-for-directory dir))))))
+             (shown (and compact
+                         (seq-find (lambda (role) (alist-get role buffers))
+                                   (list compact :agent-shell :editor)))))
+        (prog1 (agent-shell-studio-state--render-frame (or shown effective-layout) buffers)
+          (set-frame-parameter nil 'agent-shell-studio-compact-role shown)
           ;; Keep the identities even when their panes are intentionally hidden.
           (set-frame-parameter nil 'agent-shell-studio-selection
                                (list :workspace-id visibility-id :directory dir
                                      :agent-buffer agent-buf :magit-buffer git
-                                     :role-buffers role-buffers :restored (and (plist-member context :role-buffers)
-                                     (plist-get context :restored)))))))))
+                                     :role-buffers role-buffers :restored (plist-get context :restored))))))))
 
 ;;; --- Slot prompts ---------------------------------------------------
 

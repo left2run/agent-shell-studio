@@ -14,7 +14,7 @@
           (unwind-protect
               (progn
                 (agent-shell-studio)
-                (agent-shell-studio-set-layout "Compact")
+                (agent-shell-studio-set-layout "Rows")
                 (let* ((window-min-width 22)
                        (before (agent-shell-studio-test--window-views))
                        (failure (should-error (agent-shell-studio-set-layout "Columns")
@@ -25,15 +25,15 @@
                   (let* ((slot (agent-shell-studio-state--read "after-rejection"))
                          (workspace (seq-find (lambda (ws) (equal (plist-get ws :id) main))
                                               (plist-get slot :workspaces))))
-                    (should (equal (plist-get workspace :layout) "Compact")))
+                    (should (equal (plist-get workspace :layout) "Rows")))
                   (agent-shell-studio-navigate-up)
                   (agent-shell-studio-activate)
                   (should (eq (window-buffer (agent-shell-studio-state--layout-window-for-role :editor))
                               editor))
                   (should (eq (window-buffer (agent-shell-studio-state--layout-window-for-role :agent-shell))
                               a))
-                  (should-not (get-buffer-window g frame))
-                  (should-not (get-buffer-window terminal frame))))
+                  (should (get-buffer-window g frame))
+                  (should (get-buffer-window terminal frame))))
             (with-current-buffer manager (agent-shell-studio--stop-refresh))
             (unless was-enabled (agent-shell-studio-global-mode -1))))))))
 
@@ -45,15 +45,15 @@
           (progn
             (agent-shell-studio-set-layout :default)
             (cl-letf (((symbol-function 'split-window) (lambda (&rest _) (signal 'quit nil))))
-              (should (eq 'quit (condition-case nil (agent-shell-studio-set-layout "Compact")
+              (should (eq 'quit (condition-case nil (agent-shell-studio-set-layout "Rows")
                                   (quit 'quit)))))
             (should (eq :absent (gethash main agent-shell-studio--layout-overrides :absent))))
         (unless was-enabled (agent-shell-studio-global-mode -1))))))
 
 (ert-deftest agent-shell-studio-preset-rollback/global-default-survives-error-and-quit ()
-  (let* ((previous (cdr (assoc "Compact" agent-shell-studio-state-layout-presets)))
+  (let* ((previous (cdr (assoc "Rows" agent-shell-studio-state-layout-presets)))
          (agent-shell-studio-state-layout previous)
-         (agent-shell-studio-state--layout-preset-index 8)
+         (agent-shell-studio-state--layout-preset-index 2)
          (agent-shell-studio-state-selection-function (lambda () '(:directory "/test/"))))
     (dolist (reason '(error quit))
       (cl-letf (((symbol-function 'agent-shell-studio--ensure-enabled) #'ignore)
@@ -62,7 +62,7 @@
         (should (eq reason (condition-case e (agent-shell-studio-state-layout-set 1)
                              ((error quit) (car e)))))
         (should (eq previous agent-shell-studio-state-layout))
-        (should (= 8 agent-shell-studio-state--layout-preset-index))))))
+        (should (= 2 agent-shell-studio-state--layout-preset-index))))))
 
 (provide 'agent-shell-studio-preset-rollback-tests)
 ;;; agent-shell-studio-preset-rollback-tests.el ends here

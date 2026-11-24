@@ -108,21 +108,19 @@
           (dolist (role roles)
             (should (get-buffer-window (cdr role) frame))))))))
 
-(ert-deftest agent-shell-studio-frame-layout/compact-preset-keeps-agent-and-editor-full-width ()
+(ert-deftest agent-shell-studio-frame-layout/single-pane-fills-narrow-frame-beside-sidebar ()
   (wmft--with-family
     (agent-shell-studio-test--with-second-frame frame
       (with-selected-frame frame
-        (let* ((preset (assoc "Compact" agent-shell-studio-state-layout-presets))
-               (roles (list (cons :agent-shell a) (cons :magit g)
+        (let ((roles (list (cons :agent-shell a) (cons :magit g)
                             (cons :terminal terminal) (cons :editor editor))))
-          (should preset)
+          (should-not (assoc "Compact" agent-shell-studio-state-layout-presets))
           (agent-shell-studio-toggle)
-          (agent-shell-studio-state-apply-layout main a (cdr preset) main roles)
-          (let ((agent (get-buffer-window a frame)) (edit (get-buffer-window editor frame)))
-            (should (and agent edit))
-            (should (= (window-total-width agent) (window-total-width edit)))
-            (should (>= (window-total-width agent) 45)))
-          (dolist (buf (list g terminal))
+          (agent-shell-studio-state-apply-layout main a nil main roles nil :agent-shell)
+          (let ((agent (get-buffer-window a frame)) (sidebar (get-buffer-window manager frame)))
+            (should (= (+ (window-total-width agent) (window-total-width sidebar)) (frame-width)))
+            (should (= (window-total-height agent) (window-total-height sidebar))))
+          (dolist (buf (list editor g terminal))
             (should (buffer-live-p buf))
             (should-not (get-buffer-window buf frame))))))))
 

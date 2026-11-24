@@ -684,6 +684,7 @@
     (agent-shell-studio--select main g t)
     (agent-shell-studio--apply-layout main c)
     (dolist (command '(agent-shell-studio-toggle-magit agent-shell-studio-toggle-agent-shell))
+      (select-window (get-buffer-window (if (eq command 'agent-shell-studio-toggle-magit) g c)))
       (funcall command)
       (funcall command)
       (should (eq (window-buffer (agent-shell-studio-state--layout-window-for-role :agent-shell)) c))
