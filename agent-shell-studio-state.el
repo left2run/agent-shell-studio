@@ -7,6 +7,8 @@
 
 ;; A slot is one data form.  The :agents table contains one record per
 ;; buffer; :agent-keys and :selected-agent-key are local to this file.
+;; A top-level :compact-role records the saving frame's Compact pane.
+;; Slots without a Compact role use the normal workspace view.
 ;; Only launch directories are saved for terminals, never a backend name.
 ;; At the sidebar boundary, records instead contain ordered :agent-shells
 ;; and a :selected-agent-ordinal.  These records are not a disk schema.
@@ -223,17 +225,20 @@ Duplicate keys are rejected."
                                       owners id))))
 
 (defun agent-shell-studio-state--validate-presentation (state)
-  "Check the default layout and status style of STATE."
+  "Check the default layout, status style and Compact role of STATE."
   (unless (agent-shell-studio-state--layout-valid-p (plist-get state :default-layout))
     (error "Invalid default workspace layout: %S" (plist-get state :default-layout)))
   (when (and (plist-member state :status-style)
              (not (assq (plist-get state :status-style) agent-shell-studio-state-status-styles)))
-    (error "Invalid workspace status style: %S" (plist-get state :status-style))))
+    (error "Invalid workspace status style: %S" (plist-get state :status-style)))
+  (when-let* ((role (plist-get state :compact-role))
+              ((not (memq role agent-shell-studio-state--roles))))
+    (error "Invalid Compact role: %S" role)))
 
 (defun agent-shell-studio-state-validate (state)
   "Return validated native slot STATE, or signal before changing live state."
   (unless (and (agent-shell-studio-state--exact-plist-p
-                state '(:schema :version :default-layout :agents :workspaces) '(:status-style))
+                state '(:schema :version :default-layout :agents :workspaces) '(:status-style :compact-role))
                (eq (plist-get state :schema) agent-shell-studio-state--schema)
                (equal (plist-get state :version) agent-shell-studio-state--version))
     (error "Unsupported Studio slot format"))
@@ -277,8 +282,8 @@ Duplicate keys are rejected."
   (cl-loop for key in '(:id :directory :layout :title :hidden)
            when (plist-member record key) append (list key (plist-get record key))))
 
-(defun agent-shell-studio-state--slot-from-records (records layout &optional style)
-  "Pack sidebar RECORDS into a slot using LAYOUT and optional STYLE.
+(defun agent-shell-studio-state--slot-from-records (records layout &optional style compact-role)
+  "Pack sidebar RECORDS with LAYOUT, optional STYLE and frame COMPACT-ROLE.
 The same agent entry object denotes one buffer.  Distinct objects stay
 distinct even if their directories and config or session IDs are equal."
   (let ((keys (make-hash-table :test #'eq)) agents workspaces)
@@ -307,7 +312,8 @@ distinct even if their directories and config or session IDs are equal."
               workspaces)))
     (append (list :schema agent-shell-studio-state--schema :version agent-shell-studio-state--version
                   :default-layout layout :agents (nreverse agents) :workspaces (nreverse workspaces))
-            (when style (list :status-style style)))))
+            (when style (list :status-style style))
+            (when compact-role (list :compact-role compact-role)))))
 
 (defun agent-shell-studio-state--restore-records (state)
   "Expand validated STATE into the record-shaped lists consumed by the sidebar."
@@ -508,19 +514,20 @@ distinct even if their directories and config or session IDs are equal."
     records))
 
 (defun agent-shell-studio-state-capture ()
-  "Return a validated native slot for the current workspace descriptors."
+  "Return a validated native slot for the workspaces and invoking frame's view."
   (when (and (fboundp 'agent-shell-studio-relocate--active-p) (agent-shell-studio-relocate--active-p))
     (user-error "Cannot capture while agent relocation or recovery is active"))
-  (when (eq agent-shell-studio-state-capture-workspaces-function #'agent-shell-studio-capture-workspaces)
-    (agent-shell-studio--ensure-enabled))
-  (let ((descriptors (if agent-shell-studio-state-capture-workspaces-function
-                         (funcall agent-shell-studio-state-capture-workspaces-function)
-                       (agent-shell-studio-state--default-workspace-descriptors))))
-    (unless (proper-list-p descriptors) (error "Workspace capture did not return a list"))
-    (agent-shell-studio-state-validate
-     (agent-shell-studio-state--slot-from-records
-      (agent-shell-studio-state--serialize-workspaces descriptors)
-      (copy-tree agent-shell-studio-state-layout) agent-shell-studio-state-status-style))))
+  (let ((compact-role (frame-parameter nil 'agent-shell-studio-compact-role)))
+    (when (eq agent-shell-studio-state-capture-workspaces-function #'agent-shell-studio-capture-workspaces)
+      (agent-shell-studio--ensure-enabled))
+    (let ((descriptors (if agent-shell-studio-state-capture-workspaces-function
+                           (funcall agent-shell-studio-state-capture-workspaces-function)
+                         (agent-shell-studio-state--default-workspace-descriptors))))
+      (unless (proper-list-p descriptors) (error "Workspace capture did not return a list"))
+      (agent-shell-studio-state-validate
+       (agent-shell-studio-state--slot-from-records
+        (agent-shell-studio-state--serialize-workspaces descriptors)
+        (copy-tree agent-shell-studio-state-layout) agent-shell-studio-state-status-style compact-role)))))
 
 (defun agent-shell-studio-state--slot-file (slot)
   "Return the local file for the exact SLOT key; never silently rewrite it."
@@ -1116,7 +1123,8 @@ An Agent Shell already starting is allowed to finish."
   "Finish JOB and apply the saved initial workspace selection."
   (agent-shell-studio-state--restore-clear-wait job)
   (when (eq job agent-shell-studio-state--restore-job)
-    (let* ((select agent-shell-studio-state-restore-selection-function)
+    (let* ((frame (or (plist-get job :frame) (selected-frame)))
+           (select agent-shell-studio-state-restore-selection-function)
            (sidebar (eq select #'agent-shell-studio-restore-selection))
            (records (plist-get job :workspaces))
            ;; Custom callbacks retain their original one-argument contract.
@@ -1135,7 +1143,9 @@ An Agent Shell already starting is allowed to finish."
         (let ((context (if select (funcall select records)
                          (agent-shell-studio-state--default-restore-selection records))))
           (when (and (eq job agent-shell-studio-state--restore-job) (plist-get context :directory))
-            (agent-shell-studio-state--apply-context context))))))
+            ;; Selection callbacks can switch or close the invoking frame.
+            (with-selected-frame frame
+              (agent-shell-studio-state--apply-context context :view (plist-get job :view))))))))
   (when (eq job agent-shell-studio-state--restore-job) (setq agent-shell-studio-state--restore-job nil))
   (message "agent-shell-studio-state: finished restoring [%s] (%d steps%s%s)"
            (plist-get job :slot) (plist-get job :total)
@@ -1296,7 +1306,8 @@ An Agent Shell already starting is allowed to finish."
                   (agent-shell-studio-state--restore-tasks workspaces))))
     (when (eq job agent-shell-studio-state--restore-job)
       (agent-shell-studio-state--check-not-relocating)
-      (setf (plist-get job :workspaces) workspaces (plist-get job :tasks) tasks
+      (setf (plist-get job :view) (or (plist-get state :compact-role) 'normal)
+            (plist-get job :workspaces) workspaces (plist-get job :tasks) tasks
             (plist-get job :total) (length tasks))
       (agent-shell-studio--ensure-enabled))
     (when (eq job agent-shell-studio-state--restore-job)
@@ -1322,7 +1333,7 @@ already opened buffers stay alive."
     (user-error "Already restoring [%s]; cancel it first" (plist-get agent-shell-studio-state--restore-job :slot)))
   (agent-shell-studio-state--check-not-relocating)
   ;; Publish the claim before reading the file: even validation can yield.
-  (let ((job (list :slot slot :file nil :total 0 :completed 0 :frame (selected-frame)
+  (let ((job (list :slot slot :file nil :total 0 :completed 0 :frame (selected-frame) :view nil
                    :workspaces nil :tasks nil :current nil :buffer nil :subscription nil :timer nil
                    :started nil :last-progress nil :error nil :failures nil :fresh-starts nil
                    :restored (make-hash-table :test #'eq) :claimed (make-hash-table :test #'eq)
