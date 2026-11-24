@@ -1235,7 +1235,12 @@ In Compact, show TARGET or the role's current buffer without hiding it."
                                 (eq buffer (with-current-buffer (window-buffer pane)
                                              (agent-shell-studio-compat--current-shell)))))))
          (selected (selected-window))
-         (configuration (current-window-configuration))
+         (selection (frame-parameter nil 'agent-shell-studio-selection))
+         (fallback (frame-parameter nil 'agent-shell-studio-fallback))
+         (previous-fallback agent-shell-studio--fallback-context)
+         (window-persistent-parameters
+          (cons '(agent-shell-studio-layout-role . t) window-persistent-parameters))
+         configuration
          (selected-buffer (window-buffer selected))
          (selected-role (window-parameter selected 'agent-shell-studio-layout-role))
          (was-hidden (memq role (agent-shell-studio-state-hidden-roles id))))
@@ -1243,6 +1248,7 @@ In Compact, show TARGET or the role's current buffer without hiding it."
       (user-error "The workspace layout has no %s pane" (substring (symbol-name role) 1)))
     (when (and visible (or compact (not (eq pane selected))))
       (cl-return-from agent-shell-studio--toggle-role (select-window pane)))
+    (setq configuration (current-window-configuration))
     (unless (buffer-live-p buffer)
       (setq buffer (agent-shell-studio--create-role-buffer role context)))
     (unless (buffer-live-p buffer)
@@ -1285,6 +1291,10 @@ In Compact, show TARGET or the role's current buffer without hiding it."
             (select-window focus)))
       ((error quit)
        (unless compact (agent-shell-studio-state-set-role-hidden id role was-hidden))
+       (set-frame-parameter nil 'agent-shell-studio-selection selection)
+       (set-frame-parameter nil 'agent-shell-studio-compact-role compact)
+       (set-frame-parameter nil 'agent-shell-studio-fallback fallback)
+       (setq agent-shell-studio--fallback-context previous-fallback)
        (set-window-configuration configuration)
        (signal (car err) (cdr err))))))
 

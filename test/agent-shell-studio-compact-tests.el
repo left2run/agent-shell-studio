@@ -97,6 +97,22 @@
           (agent-shell-studio-test--compact-pane :editor editor)
           (should (equal before (agent-shell-studio-test--window-views))))))))
 
+(ert-deftest agent-shell-studio-compact/sidebar-error-does-not-commit-a-role-switch ()
+  (wmtt--with-terminals
+    (agent-shell-studio-test--with-second-frame frame
+      (with-selected-frame frame
+        (agent-shell-studio)
+        (agent-shell-studio--jump-activate manager (cons main b))
+        (agent-shell-studio-toggle-compact)
+        (let ((selection (frame-parameter frame 'agent-shell-studio-selection))
+              (before (agent-shell-studio-test--window-views)))
+          (cl-letf (((symbol-function 'agent-shell-studio--resync)
+                     (lambda () (error "Sidebar refresh failed"))))
+            (should-error (agent-shell-studio-toggle-terminal)))
+          (should (eq selection (frame-parameter frame 'agent-shell-studio-selection)))
+          (agent-shell-studio-test--compact-pane :agent-shell b)
+          (should (equal before (agent-shell-studio-test--window-views))))))))
+
 (defun agent-shell-studio-test--click-child (panel property child)
   "Send a mouse click to CHILD's rendered PROPERTY in PANEL."
   (let ((pos (with-current-buffer (window-buffer panel)
