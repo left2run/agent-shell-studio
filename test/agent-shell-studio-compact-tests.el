@@ -198,6 +198,25 @@
         (call-interactively (key-binding (kbd "z")))
         (agent-shell-studio-test--compact-pane :magit h)))))
 
+(ert-deftest agent-shell-studio-compact/reselect-shown-magit-keeps-log-but-tab-visits-status ()
+  (wmtt--with-terminals
+    (agent-shell-studio-test--with-second-frame frame
+      (with-selected-frame frame
+        (agent-shell-studio)
+        (agent-shell-studio--jump-activate manager (cons main g))
+        (let ((magit-display-buffer-function #'magit-display-buffer-same-window-except-diff-v1))
+          (magit-log-current))
+        (select-window (agent-shell-studio-state--layout-window-for-role :magit))
+        (let ((log (window-buffer (selected-window))))
+          (push log buffers)
+          (should (provided-mode-derived-p (buffer-local-value 'major-mode log) 'magit-log-mode))
+          (agent-shell-studio-toggle-compact)
+          (agent-shell-studio-test--compact-pane :magit log)
+          (agent-shell-studio-toggle-magit)
+          (agent-shell-studio-test--compact-pane :magit log)
+          (agent-shell-studio--jump-activate manager (cons main g))
+          (agent-shell-studio-test--compact-pane :magit g))))))
+
 (ert-deftest agent-shell-studio-compact/browsing-does-not-visit-or-retarget-shortcuts ()
   (wmtt--with-terminals
     (agent-shell-studio-test--with-second-frame frame

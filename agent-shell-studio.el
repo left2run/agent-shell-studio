@@ -1233,6 +1233,23 @@ hidden panes or start processes.  Use the pane commands to switch roles."
                      (t :agent-shell))))
     (agent-shell-studio-state--apply-context context :view view)))
 
+(defun agent-shell-studio--visible-role-window (role buffer compact exact)
+  "Return ROLE's usable window for BUFFER, or nil if it must be shown.
+An EXACT tab visit requests its buffer, not a related log or compose view."
+  (when-let* ((pane (agent-shell-studio-state--layout-window-for-role role)))
+    (with-current-buffer (window-buffer pane)
+      (when (cond ((eq (current-buffer) buffer) t)
+                  (exact nil)
+                  ((not compact) (or (buffer-live-p buffer)
+                                     (and (eq role :magit) (derived-mode-p 'magit-mode))))
+                  ((eq role :agent-shell)
+                   (and (buffer-live-p buffer) (eq buffer (agent-shell-studio-compat--current-shell))))
+                  ((eq role :magit)
+                   (and (derived-mode-p 'magit-mode)
+                        (eq buffer (plist-get (frame-parameter nil 'agent-shell-studio-selection)
+                                              :magit-buffer)))))
+        pane))))
+
 (cl-defun agent-shell-studio--toggle-role (role &optional target)
   "Focus ROLE, hide it when already focused, or show and focus it.
 In Compact, show TARGET or the role's current buffer without hiding it."
@@ -1246,20 +1263,7 @@ In Compact, show TARGET or the role's current buffer without hiding it."
          (layout (agent-shell-studio--effective-layout id dir agent))
          (compact (frame-parameter nil 'agent-shell-studio-compact-role))
          (buffer (or target (agent-shell-studio--role-buffer role context)))
-         (pane (agent-shell-studio-state--layout-window-for-role role))
-         (visible
-          (and pane
-               (if compact
-                   (and (buffer-live-p buffer)
-                        (or (eq (window-buffer pane) buffer)
-                            (and (not target) (eq role :agent-shell)
-                                 (eq buffer (with-current-buffer (window-buffer pane)
-                                              (agent-shell-studio-compat--current-shell))))))
-                 ;; Focus the pane, not its canonical buffer.  In particular,
-                 ;; a Magit log or diff is a view to preserve, not a missing status.
-                 (or (buffer-live-p buffer)
-                     (and (eq role :magit)
-                          (with-current-buffer (window-buffer pane) (derived-mode-p 'magit-mode)))))))
+         (visible (agent-shell-studio--visible-role-window role buffer compact target))
          (selected (selected-window))
          (selection (frame-parameter nil 'agent-shell-studio-selection))
          (fallback (frame-parameter nil 'agent-shell-studio-fallback))
@@ -1272,8 +1276,8 @@ In Compact, show TARGET or the role's current buffer without hiding it."
          (was-hidden (memq role (agent-shell-studio-state-hidden-roles id))))
     (unless (or compact (agent-shell-studio-state--layout-has-leaf-p layout role))
       (user-error "The workspace layout has no %s pane" (substring (symbol-name role) 1)))
-    (when (and visible (or compact (not (eq pane selected))))
-      (cl-return-from agent-shell-studio--toggle-role (select-window pane)))
+    (when (and visible (or compact (not (eq visible selected))))
+      (cl-return-from agent-shell-studio--toggle-role (select-window visible)))
     (setq configuration (current-window-configuration))
     (unless (or visible (buffer-live-p buffer))
       (setq buffer (agent-shell-studio--create-role-buffer role context)))
