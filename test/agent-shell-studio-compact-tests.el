@@ -182,5 +182,54 @@
         (call-interactively (key-binding (kbd "z")))
         (agent-shell-studio-test--compact-pane :magit h)))))
 
+(ert-deftest agent-shell-studio-compact/dead-terminal-falls-back-with-sidebar-closed ()
+  (wmtt--with-terminals
+    (agent-shell-studio-test--with-second-frame frame
+      (with-selected-frame frame
+        (agent-shell-studio)
+        (agent-shell-studio--jump-activate manager (cons main b))
+        (agent-shell-studio-toggle-compact)
+        (agent-shell-studio-toggle-terminal)
+        (let ((pane (agent-shell-studio-test--compact-pane :terminal terminal)))
+          (agent-shell-studio-toggle)
+          (should-not (get-buffer-window manager frame))
+          (kill-buffer terminal)
+          (let ((deadline (+ (float-time) 1)))
+            (while (and (not (eq (window-buffer pane) b)) (< (float-time) deadline))
+              (accept-process-output nil 0.02)))
+          (should (eq pane (agent-shell-studio-test--compact-pane :agent-shell b)))
+          (should-not (get-buffer-window manager frame))
+          (should-not (agent-shell-studio-state-hidden-roles main)))))))
+
+(ert-deftest agent-shell-studio-compact/dead-checkout-never-leaves-a-tagged-empty-pane ()
+  (wmtt--with-terminals
+    (agent-shell-studio-test--with-second-frame frame
+      (with-selected-frame frame
+        (agent-shell-studio)
+        (agent-shell-studio--jump-activate manager (cons main h))
+        (agent-shell-studio-toggle-compact)
+        (let ((pane (agent-shell-studio-test--compact-pane :magit h)))
+          (kill-buffer g)
+          (kill-buffer h)
+          (agent-shell-studio-refresh)
+          (should (eq pane (agent-shell-studio-test--compact-pane :agent-shell a))))))))
+
+(ert-deftest agent-shell-studio-compact/dead-agent-uses-next-live-tab-without-opening-sidebar ()
+  (wmtt--with-terminals
+    (agent-shell-studio-test--with-second-frame frame
+      (with-selected-frame frame
+        (agent-shell-studio)
+        (agent-shell-studio--jump-activate manager (cons main a))
+        (agent-shell-studio-toggle-compact)
+        (agent-shell-studio-toggle)
+        (kill-buffer a)
+        (let ((deadline (+ (float-time) 2)))
+          (while (and (not (eq (plist-get (frame-parameter frame 'agent-shell-studio-selection)
+                                          :agent-buffer) b))
+                      (< (float-time) deadline))
+            (accept-process-output nil 0.02)))
+        (agent-shell-studio-test--compact-pane :agent-shell b)
+        (should-not (get-buffer-window manager frame))))))
+
 (provide 'agent-shell-studio-compact-tests)
 ;;; agent-shell-studio-compact-tests.el ends here

@@ -602,12 +602,14 @@ unchanged panes and restore focus when possible."
                (directory (if git (agent-shell-studio--checkout git) (plist-get selection :directory)))
                (agent-shell-studio--selecting t))
           (with-selected-frame frame
-            (agent-shell-studio--reconcile-pane :magit git)
-            (when (agent-shell-studio-state--layout-window-for-role :terminal)
-              (agent-shell-studio--reconcile-pane
-               :terminal (and directory (agent-shell-studio-terminal-for-directory directory)))))
-          (set-frame-parameter frame 'agent-shell-studio-selection
-                               (plist-put selection :magit-buffer git)))))))
+            (if (frame-parameter frame 'agent-shell-studio-compact-role)
+                (agent-shell-studio--reapply-compact selection)
+              (agent-shell-studio--reconcile-pane :magit git)
+              (when (agent-shell-studio-state--layout-window-for-role :terminal)
+                (agent-shell-studio--reconcile-pane
+                 :terminal (and directory (agent-shell-studio-terminal-for-directory directory))))
+              (set-frame-parameter frame 'agent-shell-studio-selection
+                                   (plist-put selection :magit-buffer git)))))))))
 
 (defun agent-shell-studio--sync-terminal (id agent)
   "Update the terminal pane for workspace ID and selected AGENT.
@@ -1109,7 +1111,8 @@ visibility preferences."
                     (equal (plist-get fallback :workspace-id) (plist-get layout :workspace-id)))
                fallback)
               ((and layout
-                    (or (buffer-live-p (plist-get layout :agent-buffer))
+                    (or (frame-parameter nil 'agent-shell-studio-compact-role)
+                        (buffer-live-p (plist-get layout :agent-buffer))
                         (buffer-live-p (plist-get layout :magit-buffer))
                         (seq-some (lambda (entry) (buffer-live-p (cdr entry)))
                                   (plist-get layout :role-buffers))))
@@ -1880,6 +1883,26 @@ Open the sidebar if necessary and start browsing workspace headers."
 (defvar agent-shell-studio--pending-refresh nil
   "Coalesced refresh scheduled after a repository or shell changes.")
 
+(defvar agent-shell-studio--pending-compact-repairs nil
+  "Frames awaiting the outcome of killing their displayed Compact buffer.")
+
+(defun agent-shell-studio--reapply-compact (selection &optional collect)
+  "Repair Compact SELECTION without reopening its sidebar.
+With COLLECT, resolve it against live buffers even if the sidebar is closed."
+  (let* ((id (plist-get selection :workspace-id))
+         (panel (agent-shell-studio--buffer))
+         (context
+          (when panel
+            (with-current-buffer panel
+              (let ((agent-shell-studio-card--entries
+                     (if collect (agent-shell-studio--entries) agent-shell-studio-card--entries)))
+                (when (assoc id agent-shell-studio-card--entries)
+                  (agent-shell-studio--frame-layout-context selection t))))))
+         (agent-shell-studio-state-side-panels nil))
+    (unless (plist-get context :directory)
+      (setq context (agent-shell-studio--frame-layout-context selection)))
+    (agent-shell-studio--apply-layout id (plist-get context :agent-buffer) context)))
+
 (defun agent-shell-studio--stop-refresh ()
   "Cancel the refresh timer owned by the current sidebar."
   (when agent-shell-studio--refresh-timer
@@ -1895,13 +1918,22 @@ Open the sidebar if necessary and start browsing workspace headers."
 (defun agent-shell-studio--run-pending-refresh ()
   "Consume a coalesced refresh request."
   (setq agent-shell-studio--pending-refresh nil)
+  (let ((repairs agent-shell-studio--pending-compact-repairs))
+    (setq agent-shell-studio--pending-compact-repairs nil)
+    (pcase-dolist (`(,frame ,selection ,role ,buffer) repairs)
+      ;; A kill hook can veto, or a later user action can supersede this view.
+      (when (and (not (buffer-live-p buffer)) (frame-live-p frame)
+                 (eq role (frame-parameter frame 'agent-shell-studio-compact-role))
+                 (eq selection (frame-parameter frame 'agent-shell-studio-selection)))
+        (with-selected-frame frame (agent-shell-studio--reapply-compact selection t)))))
   (agent-shell-studio--refresh-visible))
 
 (defun agent-shell-studio--schedule-refresh (delay)
-  "Schedule one visible refresh after DELAY seconds."
+  "Schedule one refresh or pending Compact repair after DELAY seconds."
   (when (and agent-shell-studio-global-mode
              (not agent-shell-studio--pending-refresh)
-             (get-buffer-window agent-shell-studio-buffer-name t))
+             (or agent-shell-studio--pending-compact-repairs
+                 (get-buffer-window agent-shell-studio-buffer-name t)))
     (setq agent-shell-studio--pending-refresh
           (run-at-time delay nil #'agent-shell-studio--run-pending-refresh))))
 
@@ -1918,8 +1950,15 @@ Open the sidebar if necessary and start browsing workspace headers."
                     (run-at-time delay delay #'agent-shell-studio--refresh-visible))))
         (agent-shell-studio--stop-refresh)))))
 
-(defun agent-shell-studio--magit-buffer-killed ()
-  "Invalidate status when a Magit status buffer is killed."
+(defun agent-shell-studio--buffer-killed ()
+  "Schedule repair for Compact panes showing this buffer; invalidate Git status."
+  (dolist (frame (frame-list))
+    (when-let* ((role (frame-parameter frame 'agent-shell-studio-compact-role))
+                (window (get-buffer-window (current-buffer) frame))
+                ((eq role (window-parameter window 'agent-shell-studio-layout-role))))
+      (push (list frame (frame-parameter frame 'agent-shell-studio-selection) role (current-buffer))
+            agent-shell-studio--pending-compact-repairs)
+      (agent-shell-studio--schedule-refresh 0)))
   (when (derived-mode-p 'magit-status-mode)
     (agent-shell-studio--invalidate-magit-cache)))
 
@@ -1943,7 +1982,7 @@ Open the sidebar if necessary and start browsing workspace headers."
     (window-state-change-hook . agent-shell-studio--track-visible-selection)
     (magit-status-mode-hook . agent-shell-studio--invalidate-magit-cache)
     (magit-post-refresh-hook . agent-shell-studio--invalidate-magit-cache)
-    (kill-buffer-hook . agent-shell-studio--magit-buffer-killed)
+    (kill-buffer-hook . agent-shell-studio--buffer-killed)
     (agent-shell-mode-hook . agent-shell-studio-agent--ensure-turn-timing)
     (agent-shell-studio-agent--restarted-hook . agent-shell-studio--adopt-restarted-shell)
     (agent-shell-studio-agent-prompt-submitted-hook . agent-shell-studio--record-prompt)
@@ -1983,6 +2022,7 @@ Open the sidebar if necessary and start browsing workspace headers."
     (when agent-shell-studio--pending-refresh
       (cancel-timer agent-shell-studio--pending-refresh)
       (setq agent-shell-studio--pending-refresh nil))
+    (setq agent-shell-studio--pending-compact-repairs nil)
     (when agent-shell-studio-state--restore-job (agent-shell-studio-state-restore-cancel))
     (when (fboundp 'agent-shell-studio-relocate-cancel-all)
       (agent-shell-studio-relocate-cancel-all))

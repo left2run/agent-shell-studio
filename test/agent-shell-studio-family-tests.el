@@ -77,7 +77,7 @@
        (dolist (buffer buffers)
          (when (buffer-live-p buffer)
            (with-current-buffer buffer
-             (setq kill-buffer-hook nil kill-buffer-query-functions nil)
+             (setq-local kill-buffer-hook nil kill-buffer-query-functions nil)
              (set-buffer-modified-p nil))
            (kill-buffer buffer)))
        (when (buffer-live-p manager) (kill-buffer manager))
@@ -93,6 +93,11 @@
             (set-window-parameter window 'agent-shell-studio-layout-role :agent-shell))
           (should (eq before (window-parameter window 'agent-shell-studio-layout-role))))
       (set-window-parameter window 'agent-shell-studio-layout-role original))))
+
+(ert-deftest agent-shell-studio-family/fixture-preserves-global-kill-hooks ()
+  (let ((kill-buffer-hook (cons #'ignore kill-buffer-hook)))
+    (wmft--with-family nil)
+    (should (memq #'ignore kill-buffer-hook))))
 
 (ert-deftest workspace-family/groups-real-worktrees-main-first ()
   "Splitting linked checkouts into separate cards loses family identity."
