@@ -193,6 +193,9 @@ or scrollback.
 
 Ghostel is the default; install it separately to create Ghostel terminals.
 Set =agent-shell-studio-terminal-backend= to nil for no terminal pane.
+If Ghostel sends a Studio shortcut such as =M-C= to the shell, add the
+key to =ghostel-keymap-exceptions=. For Ghostel's char mode, also bind
+the same command in =ghostel-char-mode-map= after loading Ghostel.
 Selecting a checkout looks up its existing terminal; it never creates one.
 Use =M-x agent-shell-studio-toggle-terminal= or =agent-shell-studio-ensure-terminal=
 to create one. Lookup uses the /launch/ directory, not the buffer's current
