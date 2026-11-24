@@ -1245,11 +1245,19 @@ In Compact, show TARGET or the role's current buffer without hiding it."
          (compact (frame-parameter nil 'agent-shell-studio-compact-role))
          (buffer (or target (agent-shell-studio--role-buffer role context)))
          (pane (agent-shell-studio-state--layout-window-for-role role))
-         (visible (and pane (buffer-live-p buffer)
-                       (or (eq (window-buffer pane) buffer)
-                           (and (eq role :agent-shell)
-                                (eq buffer (with-current-buffer (window-buffer pane)
-                                             (agent-shell-studio-compat--current-shell)))))))
+         (visible
+          (and pane
+               (if compact
+                   (and (buffer-live-p buffer)
+                        (or (eq (window-buffer pane) buffer)
+                            (and (not target) (eq role :agent-shell)
+                                 (eq buffer (with-current-buffer (window-buffer pane)
+                                              (agent-shell-studio-compat--current-shell))))))
+                 ;; Focus the pane, not its canonical buffer.  In particular,
+                 ;; a Magit log or diff is a view to preserve, not a missing status.
+                 (or (buffer-live-p buffer)
+                     (and (eq role :magit)
+                          (with-current-buffer (window-buffer pane) (derived-mode-p 'magit-mode)))))))
          (selected (selected-window))
          (selection (frame-parameter nil 'agent-shell-studio-selection))
          (fallback (frame-parameter nil 'agent-shell-studio-fallback))
@@ -1265,9 +1273,9 @@ In Compact, show TARGET or the role's current buffer without hiding it."
     (when (and visible (or compact (not (eq pane selected))))
       (cl-return-from agent-shell-studio--toggle-role (select-window pane)))
     (setq configuration (current-window-configuration))
-    (unless (buffer-live-p buffer)
+    (unless (or visible (buffer-live-p buffer))
       (setq buffer (agent-shell-studio--create-role-buffer role context)))
-    (unless (buffer-live-p buffer)
+    (unless (or visible (buffer-live-p buffer))
       (user-error "Could not create the workspace %s buffer" role))
     (when (eq role :agent-shell)
       (setq agent buffer)

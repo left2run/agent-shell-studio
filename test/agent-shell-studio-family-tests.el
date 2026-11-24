@@ -709,6 +709,25 @@
                (lambda (&rest _) (ert-fail "Group label moved focus"))))
       (agent-shell-studio-mouse-select nil))))
 
+(ert-deftest agent-shell-studio-family/focus-current-magit-subview-before-hiding ()
+  (wmft--with-family
+    (setq agent-shell-studio-card--entries (agent-shell-studio--entries))
+    (agent-shell-studio--apply-layout main a)
+    (let ((pane (agent-shell-studio-state--layout-window-for-role :magit)))
+      (select-window pane)
+      (let ((magit-display-buffer-function #'magit-display-buffer-same-window-except-diff-v1))
+        (magit-log-current))
+      (let ((log (window-buffer pane)))
+        (push log buffers)
+        (should (provided-mode-derived-p (buffer-local-value 'major-mode log) 'magit-log-mode))
+        (select-window (get-buffer-window editor))
+        (agent-shell-studio-toggle-magit)
+        (should (eq pane (selected-window)))
+        (should (eq log (window-buffer pane)))
+        (agent-shell-studio-toggle-magit)
+        (should-not (agent-shell-studio-state--layout-window-for-role :magit))
+        (should (buffer-live-p log))))))
+
 (ert-deftest workspace-family/focusing-another-family-restores-opposite-role ()
   "A cross-family focus switch restores that family's remembered opposite pane."
   (wmft--with-family
