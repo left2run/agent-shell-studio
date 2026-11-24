@@ -1046,6 +1046,10 @@ otherwise use `completing-read'.  In either picker,
         (cond
          ((assoc id agent-shell-studio-card--entries)
           (agent-shell-studio--frame-layout-context selection t))
+         ((and id (frame-parameter nil 'agent-shell-studio-compact-role))
+          ;; A terminal-only workspace has no card.  Opening the sidebar
+          ;; must not silently make its first unrelated card this frame's target.
+          (agent-shell-studio--frame-layout-context selection))
          ((and agent-shell-studio-card--selected-id
                (or (eq agent-shell-studio--selection-frame (selected-frame))
                    (and (not (frame-live-p agent-shell-studio--selection-frame))

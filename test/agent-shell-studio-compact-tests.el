@@ -198,6 +198,34 @@
         (call-interactively (key-binding (kbd "z")))
         (agent-shell-studio-test--compact-pane :magit h)))))
 
+(ert-deftest agent-shell-studio-compact/terminal-only-workspace-remains-the-frame-target ()
+  (wmtt--with-terminals
+    (agent-shell-studio-test--with-second-frame frame
+      (with-selected-frame frame
+        (let* ((agent-shell-studio-buffer-name " *studio-terminal-only-sidebar*")
+               (other (file-name-as-directory (expand-file-name "terminal-only" root)))
+               (term (generate-new-buffer " *studio-lone-terminal*"))
+               (file (generate-new-buffer " *studio-terminal-only-file*"))
+               (agent-shell-studio-state-side-panels
+                (list (cons agent-shell-studio-buffer-name #'agent-shell-studio-toggle))))
+          (unwind-protect
+              (progn
+                (make-directory other)
+                (push file buffers)
+                (push term buffers)
+                (with-current-buffer term (setq major-mode 'ghostel-mode default-directory other))
+                (agent-shell-studio-attach-terminal term other)
+                (switch-to-buffer file)
+                (setq default-directory other)
+                (agent-shell-studio-toggle-terminal)
+                (should (eq term (window-buffer (selected-window))))
+                (agent-shell-studio-toggle-compact)
+                (should (get-buffer-window agent-shell-studio-buffer-name frame))
+                (agent-shell-studio-toggle-terminal)
+                (agent-shell-studio-test--compact-pane :terminal term)
+                (should (equal other (plist-get (agent-shell-studio-current-selection) :workspace-id))))
+            (when-let* ((sidebar (get-buffer agent-shell-studio-buffer-name))) (kill-buffer sidebar))))))))
+
 (ert-deftest agent-shell-studio-compact/dead-terminal-falls-back-with-sidebar-closed ()
   (wmtt--with-terminals
     (agent-shell-studio-test--with-second-frame frame
