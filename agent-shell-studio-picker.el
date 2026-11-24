@@ -290,7 +290,7 @@ extends across the window without adding searchable padding."
                                   (memq child (agent-shell-studio--children (cdr entry))))))
         (user-error "The selected workspace or tab is no longer available"))
       (agent-shell-studio--select id child)
-      (agent-shell-studio--goto id :visit t))))
+      (agent-shell-studio--goto id :visit t :header (not child)))))
 
 (defun agent-shell-studio--jump-helm ()
   "Open the Helm jump picker from the current sidebar buffer.

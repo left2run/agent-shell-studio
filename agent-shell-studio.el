@@ -728,7 +728,8 @@ A RESTORED context supplies the exact Agent selection, including nil."
         ;; actual pane still shows scratch after its previous buffer died.
         (when-let* (shell (window (agent-shell-studio-state--layout-window-for-role role)))
           (agent-shell-studio--replace-pane-buffer window shell))
-        (when git-p (agent-shell-studio--sync-terminal dir agent))))
+        (when (and git-p (not (frame-parameter nil 'agent-shell-studio-compact-role)))
+          (agent-shell-studio--sync-terminal dir agent))))
     (cond ((equal dir frame-id)
            (setf (plist-get frame-selection :agent-buffer) agent)
            (when git-p (setf (plist-get frame-selection :magit-buffer) shell)))
@@ -891,14 +892,21 @@ the command again to focus the selected Agent or Magit pane if visible."
   "Spec `on-select-changed' hook — card-level selection fell back to DIR."
   (agent-shell-studio--select dir nil))
 
-(cl-defun agent-shell-studio--goto (dir &key visit)
+(cl-defun agent-shell-studio--goto (dir &key visit header)
   "Focus DIR's selected child if visible on this frame.
 With VISIT, ensure the target is displayed.  A hidden or omitted role
-can be visited without changing the workspace's visibility preferences."
+can be visited without changing the workspace's visibility preferences.
+In Compact, a child visit replaces the pane; a HEADER retains its role."
   (let* ((target (or agent-shell-studio--navigation-child agent-shell-studio--selected-shell
                      (agent-shell-studio--default-magit agent-shell-studio-card--entries dir)))
          (role (if (agent-shell-studio--magit-child-p target) :magit :agent-shell))
          (window (and (buffer-live-p target) (get-buffer-window target (selected-frame)))))
+    (when-let* ((shown (frame-parameter nil 'agent-shell-studio-compact-role)))
+      (cl-return-from agent-shell-studio--goto
+        (if (and (not header) (buffer-live-p target))
+            (agent-shell-studio--toggle-role role target)
+          (when-let* ((pane (agent-shell-studio-state--layout-window-for-role shown)))
+            (select-window pane)))))
     (when (and visit (buffer-live-p target) (not window))
       (when (and (not (memq role (agent-shell-studio-state-hidden-roles dir)))
                  (agent-shell-studio-state--layout-has-leaf-p
@@ -923,7 +931,7 @@ can be visited without changing the workspace's visibility preferences."
         (dir (get-text-property (point) 'tabulated-list-id)))
     (when (and dir (not (get-text-property (point) 'agent-shell-studio-group-label)))
       (agent-shell-studio--select dir shell)
-      (agent-shell-studio--goto dir))))
+      (agent-shell-studio--goto dir :header (not shell)))))
 
 (defun agent-shell-studio--auto-select (&rest _)
   "Synchronise the focused child.  Only a family switch rebuilds the layout."
@@ -1261,7 +1269,7 @@ In Compact, show TARGET or the role's current buffer without hiding it."
             (setq agent-shell-studio--fallback-context context)
             (set-frame-parameter nil 'agent-shell-studio-fallback context))
           ;; The layout may have opened the sidebar for the first time.
-          (agent-shell-studio--remember-toggle-context context)
+          (unless target (agent-shell-studio--remember-toggle-context context))
           (when-let* ((focus
                        (if visible
                            (or (and (window-live-p selected)
