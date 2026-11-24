@@ -1235,7 +1235,7 @@ hidden panes or start processes.  Use the pane commands to switch roles."
 
 (defun agent-shell-studio--visible-role-window (role buffer compact exact)
   "Return ROLE's usable window for BUFFER, or nil if it must be shown.
-An EXACT tab visit requests its buffer, not a related log or compose view."
+In COMPACT view, an EXACT visit requests BUFFER rather than a related subview."
   (when-let* ((pane (agent-shell-studio-state--layout-window-for-role role)))
     (with-current-buffer (window-buffer pane)
       (when (cond ((eq (current-buffer) buffer) t)

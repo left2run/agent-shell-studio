@@ -85,6 +85,7 @@ puts the sidebar on the left and adds optional global shortcuts:
       agent-shell-studio-width 55
       agent-shell-studio-downloads-directory "~/Downloads/")
 (keymap-global-set "M-S" #'agent-shell-studio)
+(keymap-global-set "M-C" #'agent-shell-studio-toggle-compact)
 (keymap-global-set "M-J" #'agent-shell-studio-jump)
 (keymap-global-set "M-A" #'agent-shell-studio-toggle-agent-shell)
 (keymap-global-set "M-E" #'agent-shell-studio-toggle-editor)
@@ -121,18 +122,23 @@ your preset. In a normal view, a preset that does not fit is not applied.
 
 * Compact view
 
-Press =z= in the sidebar or run =M-x agent-shell-studio-toggle-compact=
+Press =M-C= with the example bindings, =z= in the sidebar, or run
+=M-x agent-shell-studio-toggle-compact=
 to give one pane the entire area beside the sidebar. For example, press
 =M-T= to show the terminal, then click an Agent tab to replace it with
 that conversation. Clicking a Git tab shows that checkout's Magit status.
 =M-A=, =M-E=, =M-M= and =M-T= switch panes in place; repeating the
 active shortcut focuses the pane instead of hiding it.
 
-Compact stays on in this frame as you switch workspaces. Press =z= again
+Compact stays on in this frame as you switch workspaces. Press =M-C= again
 to restore the current workspace's layout and its normal hidden panes.
 =L= still chooses the underlying layout. If it no longer fits, Studio
 stays in Compact so you can choose another layout or resize the frame.
-Other frames are unaffected, and slots do not save Compact.
+Other frames are unaffected. A slot remembers whether its saving frame
+was in Compact and which pane it showed. Restoring it applies that view
+only to the frame doing the restore. If the saved pane is unavailable,
+Compact shows a live Agent or the editor instead. =TAB= still collapses
+cards in the sidebar, and lowercase =M-c= still capitalises a word.
 
 * Slots and virtual workspaces
 
