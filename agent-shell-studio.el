@@ -579,7 +579,12 @@ unchanged panes and restore focus when possible."
     (let ((dedicated (window-dedicated-p window)))
       (unwind-protect
           (progn (set-window-dedicated-p window nil) (set-window-buffer window buffer))
-        (set-window-dedicated-p window dedicated)))))
+        (set-window-dedicated-p window dedicated)))
+    (when-let* ((frame (window-frame window))
+                (role (frame-parameter frame 'agent-shell-studio-compact-role))
+                ((eq role (window-parameter window 'agent-shell-studio-layout-role)))
+                (selection (frame-parameter frame 'agent-shell-studio-selection)))
+      (setf (plist-get selection :compact-buffer) buffer))))
 
 (defun agent-shell-studio--reconcile-pane (role buffer)
   "Update an existing ROLE pane to BUFFER, or collapse it if unavailable."
@@ -1975,9 +1980,11 @@ With COLLECT, resolve it against live buffers even if the sidebar is closed."
   "Schedule repair for Compact panes showing this buffer; invalidate Git status."
   (dolist (frame (frame-list))
     (when-let* ((role (frame-parameter frame 'agent-shell-studio-compact-role))
-                (window (get-buffer-window (current-buffer) frame))
-                ((eq role (window-parameter window 'agent-shell-studio-layout-role))))
-      (push (list frame (frame-parameter frame 'agent-shell-studio-selection) role (current-buffer))
+                (selection (frame-parameter frame 'agent-shell-studio-selection))
+                ((or (eq (current-buffer) (plist-get selection :compact-buffer))
+                     (when-let* ((window (get-buffer-window (current-buffer) frame)))
+                       (eq role (window-parameter window 'agent-shell-studio-layout-role))))))
+      (push (list frame selection role (current-buffer))
             agent-shell-studio--pending-compact-repairs)
       (agent-shell-studio--schedule-refresh 0)))
   (when (derived-mode-p 'magit-status-mode)

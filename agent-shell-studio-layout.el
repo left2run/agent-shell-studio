@@ -742,9 +742,10 @@ LAYOUT overrides its effective layout.  VIEW selects a compact role or
           (set-frame-parameter nil 'agent-shell-studio-compact-role shown)
           ;; Keep the identities even when their panes are intentionally hidden.
           (set-frame-parameter nil 'agent-shell-studio-selection
-                               (list :workspace-id visibility-id :directory dir
-                                     :agent-buffer agent-buf :magit-buffer git
-                                     :role-buffers role-buffers :restored (plist-get context :restored))))))))
+                               (append (list :workspace-id visibility-id :directory dir
+                                             :agent-buffer agent-buf :magit-buffer git
+                                             :role-buffers role-buffers :restored (plist-get context :restored))
+                                       (when shown (list :compact-buffer (alist-get shown buffers))))))))))
 
 ;;; --- Slot prompts ---------------------------------------------------
 

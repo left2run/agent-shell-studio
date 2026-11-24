@@ -301,5 +301,24 @@
         (agent-shell-studio-test--compact-pane :agent-shell b)
         (should-not (get-buffer-window manager frame))))))
 
+(ert-deftest agent-shell-studio-compact/magit-quit-removes-buffer-before-its-kill-hook ()
+  (wmtt--with-terminals
+    (agent-shell-studio-test--with-second-frame frame
+      (with-selected-frame frame
+        (agent-shell-studio)
+        (agent-shell-studio--jump-activate manager (cons main h))
+        (agent-shell-studio-toggle-compact)
+        (agent-shell-studio-toggle)
+        (kill-buffer g)
+        (select-window (get-buffer-window h frame))
+        (magit-mode-bury-buffer '(4))
+        (should-not (buffer-live-p h))
+        (let ((deadline (+ (float-time) 2)))
+          (while (and (eq :magit (frame-parameter frame 'agent-shell-studio-compact-role))
+                      (< (float-time) deadline))
+            (accept-process-output nil 0.02)))
+        (agent-shell-studio-test--compact-pane :agent-shell a)
+        (should-not (get-buffer-window manager frame))))))
+
 (provide 'agent-shell-studio-compact-tests)
 ;;; agent-shell-studio-compact-tests.el ends here
