@@ -384,7 +384,7 @@
                                 'agent-shell--emit-event))))
 
 (ert-deftest agent-shell-studio-toggle/each-pane-retains-buffer-and-placement ()
-  "All four commands hide live buffers, then restore their layout positions."
+  "All four commands focus, then hide, then restore and focus their panes."
   (wmt--with-pane-layout
     (cl-letf (((symbol-function 'agent-shell-studio--create-role-buffer)
                (lambda (&rest _) (ert-fail "Existing pane was recreated"))))
@@ -392,8 +392,14 @@
                        (:editor . agent-shell-studio-toggle-editor)
                        (:magit . agent-shell-studio-toggle-magit)
                        (:terminal . agent-shell-studio-toggle-terminal)))
-        (let ((buffer (alist-get (car entry) wmt-role-buffers)))
-          (should (get-buffer-window buffer))
+        (let* ((buffer (alist-get (car entry) wmt-role-buffers))
+               (pane (get-buffer-window buffer)))
+          (select-window (next-window pane))
+          (cl-letf (((symbol-function 'agent-shell-studio-state--apply-context)
+                     (lambda (&rest _) (ert-fail "Focusing rebuilt the layout"))))
+            (funcall (cdr entry)))
+          (should (eq (selected-window) pane))
+          (should-not (agent-shell-studio-state-hidden-roles "wmt:panes"))
           (funcall (cdr entry))
           (should-not (get-buffer-window buffer))
           (should (buffer-live-p buffer))
@@ -401,6 +407,7 @@
                         (agent-shell-studio-state-hidden-roles "wmt:panes")))
           (should (= (length (window-list nil 'no-minibuf)) 3))
           (funcall (cdr entry))
+          (should (eq (window-buffer (selected-window)) buffer))
           (should-not (agent-shell-studio-state-hidden-roles "wmt:panes"))
           (should (eq (window-buffer
                        (agent-shell-studio-state--layout-window-for-role (car entry)))
@@ -561,13 +568,13 @@
       (push other-file wmt-cleanup)
       (with-current-buffer other-file
         (setq-local buffer-file-name "/tmp/wmt-unrelated-file.el"))
+      (select-window (agent-shell-studio-state--layout-window-for-role :editor))
       (agent-shell-studio-toggle-editor)
       ;; A more recent file buffer must not replace the hidden editor.
       (bury-buffer editor)
-      (dolist (command '(agent-shell-studio-toggle-agent-shell
-                         agent-shell-studio-toggle-magit
-                         agent-shell-studio-toggle-terminal))
-        (funcall command))
+      (dolist (role '(:agent-shell :magit :terminal))
+        (select-window (agent-shell-studio-state--layout-window-for-role role))
+        (agent-shell-studio--toggle-role role))
       (should (= (length (window-list nil 'no-minibuf)) 1))
       (should-not (window-parameter (selected-window)
                                     'agent-shell-studio-layout-role))
@@ -586,6 +593,7 @@
     (let ((notes (generate-new-buffer " *wmt-editor-notes*")))
       (push notes wmt-cleanup)
       (dolist (content (list (get-scratch-buffer-create) notes))
+        (select-window (agent-shell-studio-state--layout-window-for-role :editor))
         (set-window-buffer (agent-shell-studio-state--layout-window-for-role :editor)
                            content)
         (agent-shell-studio-toggle-editor)
@@ -705,6 +713,7 @@
 (ert-deftest agent-shell-studio-toggle/render-error-restores-layout-and-visibility ()
   "An unsuccessful layout render rolls back both windows and visibility."
   (wmt--with-pane-layout
+    (select-window (agent-shell-studio-state--layout-window-for-role :magit))
     (let ((before (current-window-configuration)))
       (cl-letf (((symbol-function 'agent-shell-studio-state--apply-context)
                  (lambda (&rest _)
@@ -723,11 +732,13 @@
     (let ((raw-id (abbreviate-file-name wmt-dir))
           (virtual-id agent-shell-studio--downloads-workspace-id))
       (plist-put wmt-context :workspace-id raw-id)
+      (select-window (agent-shell-studio-state--layout-window-for-role :magit))
       (agent-shell-studio-toggle-magit)
       (plist-put wmt-context :workspace-id virtual-id)
       (agent-shell-studio-state-apply-layout
        wmt-dir (plist-get wmt-context :agent-buffer) nil virtual-id)
       (should (get-buffer-window (alist-get :magit wmt-role-buffers)))
+      (select-window (agent-shell-studio-state--layout-window-for-role :terminal))
       (agent-shell-studio-toggle-terminal)
       (dolist (id (list raw-id virtual-id raw-id))
         (plist-put wmt-context :workspace-id id)
@@ -758,6 +769,7 @@
         (should-not (get-buffer-window shell))
         (should (memq :agent-shell (agent-shell-studio-state-hidden-roles id)))
         (setq agent-shell-studio--selected-shell nil)
+        (select-window (agent-shell-studio-state--layout-window-for-role :magit))
         (agent-shell-studio-toggle-magit)
         (agent-shell-studio--goto id)
         (should-not (get-buffer-window magit))

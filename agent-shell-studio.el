@@ -1182,10 +1182,9 @@ visibility preferences."
         (when (assoc id agent-shell-studio-card--entries)
           (agent-shell-studio--select id shell t))))))
 
-(defun agent-shell-studio--toggle-role (role)
-  "Toggle ROLE in the active workspace, creating its buffer if needed.
-Hide visible panes without killing their buffers or processes.  Show
-hidden panes at their configured position and focus the shown pane."
+(cl-defun agent-shell-studio--toggle-role (role)
+  "Focus ROLE, hide it when already focused, or show and focus it.
+Create a missing buffer only when explicitly showing its pane."
   (agent-shell-studio--require-active-workspace)
   (require 'agent-shell-studio-state)
   (let* ((workspace-selected (agent-shell-studio-current-selection))
@@ -1195,10 +1194,12 @@ hidden panes at their configured position and focus the shown pane."
          (agent (agent-shell-studio--role-buffer :agent-shell context))
          (layout (agent-shell-studio--effective-layout id dir agent))
          (buffer (agent-shell-studio--role-buffer role context))
-         (visible (and (buffer-live-p buffer)
-                       (or (get-buffer-window buffer (selected-frame))
+         (pane (agent-shell-studio-state--layout-window-for-role role))
+         (visible (and pane (buffer-live-p buffer)
+                       (or (eq (window-buffer pane) buffer)
                            (and (eq role :agent-shell)
-                                (eq buffer (agent-shell-studio-state--layout-agent-shell-buffer))))))
+                                (eq buffer (with-current-buffer (window-buffer pane)
+                                             (agent-shell-studio-compat--current-shell)))))))
          (selected (selected-window))
          (configuration (current-window-configuration))
          (selected-buffer (window-buffer selected))
@@ -1206,6 +1207,8 @@ hidden panes at their configured position and focus the shown pane."
          (was-hidden (memq role (agent-shell-studio-state-hidden-roles id))))
     (unless (agent-shell-studio-state--layout-has-leaf-p layout role)
       (user-error "The workspace layout has no %s pane" (substring (symbol-name role) 1)))
+    (when (and visible (not (eq pane selected)))
+      (cl-return-from agent-shell-studio--toggle-role (select-window pane)))
     (unless (buffer-live-p buffer)
       (setq buffer (agent-shell-studio--create-role-buffer role context)))
     (unless (buffer-live-p buffer)
@@ -1253,28 +1256,28 @@ hidden panes at their configured position and focus the shown pane."
 
 ;;;###autoload
 (defun agent-shell-studio-toggle-agent-shell ()
-  "Show or hide the active workspace's Agent Shell pane."
+  "Focus the Agent Shell pane, show it if hidden, or hide it if focused."
   (interactive)
   (agent-shell-studio--ensure-enabled)
   (agent-shell-studio--toggle-role :agent-shell))
 
 ;;;###autoload
 (defun agent-shell-studio-toggle-editor ()
-  "Show or hide the active workspace's shared editor pane."
+  "Focus the shared editor pane, show it if hidden, or hide it if focused."
   (interactive)
   (agent-shell-studio--ensure-enabled)
   (agent-shell-studio--toggle-role :editor))
 
 ;;;###autoload
 (defun agent-shell-studio-toggle-magit ()
-  "Show or hide the active workspace's Magit status pane."
+  "Focus the Magit status pane, show it if hidden, or hide it if focused."
   (interactive)
   (agent-shell-studio--ensure-enabled)
   (agent-shell-studio--toggle-role :magit))
 
 ;;;###autoload
 (defun agent-shell-studio-toggle-terminal ()
-  "Show or hide the active workspace's terminal pane."
+  "Focus the terminal pane, show it if hidden, or hide it if focused."
   (interactive)
   (agent-shell-studio--ensure-enabled)
   (agent-shell-studio--toggle-role :terminal))
