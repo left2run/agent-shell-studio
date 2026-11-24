@@ -839,7 +839,7 @@ Recover missing family or child cursors without activating a layout."
 (defun agent-shell-studio--move (delta)
   "Move DELTA headers, or shells within the entered workspace.
 Header browsing highlights and expands the tab only in the manager;
-shell browsing previews the selected shell in the active layout."
+shell browsing previews it in normal layouts, but never visits it in Compact."
   (let* ((shells-p (eq agent-shell-studio--navigation-level 'shells))
          (target (agent-shell-studio--navigation-target))
          (entry (assoc agent-shell-studio-card--selected-id agent-shell-studio-card--entries))
@@ -852,9 +852,13 @@ shell browsing previews the selected shell in the active layout."
          (new (agent-shell-studio--step positions (car target) (cdr target)
                                        delta)))
     (when (and new (not (equal new target)))
-      (if shells-p
+      (if (and shells-p (not (frame-parameter nil 'agent-shell-studio-compact-role)))
           (agent-shell-studio--select (car new) (cdr new))
         (setq agent-shell-studio--navigation-id (car new))
+        (when shells-p
+          (setq agent-shell-studio--navigation-child (cdr new)
+                agent-shell-studio--navigation-role
+                (if (agent-shell-studio--magit-child-p (cdr new)) :magit :agent-shell)))
         (agent-shell-studio--show-navigation)))))
 
 (defun agent-shell-studio-activate ()
@@ -864,7 +868,10 @@ the command again to focus the selected Agent or Magit pane if visible."
   (interactive)
   (when-let* ((target (agent-shell-studio--navigation-target)))
     (if (eq agent-shell-studio--navigation-level 'shells)
-        (agent-shell-studio--goto agent-shell-studio-card--selected-id)
+        (progn
+          (when (and (frame-parameter nil 'agent-shell-studio-compact-role) (cdr target))
+            (agent-shell-studio--select (car target) (cdr target)))
+          (agent-shell-studio--goto agent-shell-studio-card--selected-id))
       (setq agent-shell-studio--navigation-level 'shells)
       (agent-shell-studio--select (car target) nil t)
       (let ((frame (frame-parameter nil 'agent-shell-studio-selection)))

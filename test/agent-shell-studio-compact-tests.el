@@ -198,6 +198,32 @@
         (call-interactively (key-binding (kbd "z")))
         (agent-shell-studio-test--compact-pane :magit h)))))
 
+(ert-deftest agent-shell-studio-compact/browsing-does-not-visit-or-retarget-shortcuts ()
+  (wmtt--with-terminals
+    (agent-shell-studio-test--with-second-frame frame
+      (with-selected-frame frame
+        (agent-shell-studio)
+        (agent-shell-studio-activate)
+        (agent-shell-studio-toggle-compact)
+        (select-window (get-buffer-window manager frame))
+        (agent-shell-studio-next)
+        (should (eq b (cdr (agent-shell-studio--navigation-target))))
+        (agent-shell-studio-test--compact-pane :agent-shell a)
+        (should (eq a (plist-get (agent-shell-studio-current-selection) :agent-buffer)))
+        (agent-shell-studio-activate)
+        (agent-shell-studio-test--compact-pane :agent-shell b)
+        (agent-shell-studio-toggle-terminal)
+        (select-window (get-buffer-window manager frame))
+        (dotimes (_ 3) (agent-shell-studio-next))
+        (should (eq h (cdr (agent-shell-studio--navigation-target))))
+        (agent-shell-studio-toggle-terminal)
+        (agent-shell-studio-test--compact-pane :terminal terminal)
+        (select-window (get-buffer-window manager frame))
+        (agent-shell-studio-activate)
+        (agent-shell-studio-test--compact-pane :magit h)
+        (agent-shell-studio-toggle-terminal)
+        (agent-shell-studio-test--compact-pane :terminal linked-terminal)))))
+
 (ert-deftest agent-shell-studio-compact/terminal-only-workspace-remains-the-frame-target ()
   (wmtt--with-terminals
     (agent-shell-studio-test--with-second-frame frame
