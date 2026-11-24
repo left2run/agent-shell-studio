@@ -716,7 +716,7 @@
     (let ((pane (agent-shell-studio-state--layout-window-for-role :magit)))
       (select-window pane)
       (let ((magit-display-buffer-function #'magit-display-buffer-same-window-except-diff-v1))
-        (magit-log-current))
+        (call-interactively #'magit-log-current))
       (let ((log (window-buffer pane)))
         (push log buffers)
         (should (provided-mode-derived-p (buffer-local-value 'major-mode log) 'magit-log-mode))

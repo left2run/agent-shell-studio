@@ -205,7 +205,7 @@
         (agent-shell-studio)
         (agent-shell-studio--jump-activate manager (cons main g))
         (let ((magit-display-buffer-function #'magit-display-buffer-same-window-except-diff-v1))
-          (magit-log-current))
+          (call-interactively #'magit-log-current))
         (select-window (agent-shell-studio-state--layout-window-for-role :magit))
         (let ((log (window-buffer (selected-window))))
           (push log buffers)
