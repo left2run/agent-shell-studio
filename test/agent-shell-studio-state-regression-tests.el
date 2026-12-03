@@ -82,7 +82,7 @@
         (invalid
          (list
           ;; Unsupported schema and unrecognised fields must fail validation.
-          (append (wmt--workspace-state (list a)) (list :unsupported t))
+          (append (wmt--workspace-state (list a)) (list :status-style 'classic))
           '(:version 3 :layout :agent-shell :sessions nil)
           (plist-put (copy-tree (wmt--workspace-state (list a)))
                      :version 2)
@@ -692,7 +692,8 @@
 
 (ert-deftest agent-shell-studio-state-restore/shared-failed-favorite-yields-to-healthy-sibling ()
   (dolist (layout '(nil t))
-    (let ((agents '((:config-id codex :session-id "bad" :directory "/tmp/failed/") (:config-id codex :session-id "good" :directory "/tmp/"))))
+    (let ((agents '((:config-id codex :session-id "bad" :directory "/tmp/failed/")
+                    (:config-id codex :session-id "good" :directory "/tmp/"))))
       (wmt--with-paced-restore
           (cons (wmt--workspace-record "/tmp/failed/" "/tmp/failed/" :magit-directories nil
                                        :agent-shells (list (car agents)))
@@ -708,8 +709,10 @@
                context)
           (unwind-protect
               (cl-letf (((symbol-function 'agent-shell-studio--shell-fields)
-                         (lambda (buf) (vector buf (buffer-name buf) (propertize "Ready" 'face 'success)
-                                               "default" "model" "-" nil nil nil nil 0 nil nil)))
+                         (lambda (buf) (agent-shell-studio--make-shell-row :buffer buf
+                                        :name (buffer-name buf)
+                                        :status (propertize "Ready" 'face 'success) :mode "default"
+                                        :model "model" :permissions "-")))
                         ((symbol-function 'agent-shell-studio-state--apply-context)
                          (lambda (selection &rest _options) (setq context selection))))
                 (agent-shell-studio-state-restore "favorite")
@@ -1033,13 +1036,13 @@
         (should-not (plist-get job :failures))
         (should (eq successor (plist-get job :current)))))))
 
-(ert-deftest agent-shell-studio-state-restore/cancel-in-preview-cannot-install-stale-records ()
+(ert-deftest agent-shell-studio-state-restore/cancel-in-redraw-cannot-install-stale-records ()
   (wmt--with-paced-restore (list (wmt--workspace-record "old" "/tmp/" :hidden '(:editor)))
     (let* (begun
            (agent-shell-studio-state-restore-workspaces-begin-function
             (lambda (records) (push (plist-get (car records) :id) begun))))
-      (cl-letf (((symbol-function 'agent-shell-studio-preview-status-style)
-                 (lambda (_style)
+      (cl-letf (((symbol-function 'agent-shell-studio-state--restore-refresh)
+                 (lambda ()
                    (when (equal "old" (plist-get agent-shell-studio-state--restore-job :slot))
                      (agent-shell-studio-state-restore-cancel)
                      (setq wmt-state (wmt--workspace-state (list (wmt--workspace-record "new" "/tmp/"))))
@@ -1069,6 +1072,7 @@
                                                  :role) probes)
                                 (signal 'file-error '("Host unavailable")))
                        t)))
+                  ((symbol-function 'agent-shell-studio-state--family-checkout) (lambda (dir _family) dir))
                   ((symbol-function 'agent-shell-studio-state--restore-magit-for-dir)
                    (lambda (_dir) (current-buffer)))
                   ((symbol-function 'agent-shell-studio-state--apply-context)
@@ -1249,58 +1253,6 @@
       (wmt--kill-shell-buffers (list shell))
       (when (buffer-live-p magit)
         (kill-buffer magit)))))
-
-(ert-deftest agent-shell-studio-state-status-style/save-restore-all-combinations ()
-  "Real slot files retain every style, including when layout restore is disabled."
-  (let ((agent-shell-studio-state-directory (make-temp-file "wmt-status-slots-" t))
-        (agent-shell-studio-state-status-style 'classic)
-        (agent-shell-studio-state-layout agent-shell-studio-state-layout)
-        (agent-shell-studio-state--layout-preset-index 0)
-        (agent-shell-studio-state--last-slot nil)
-        (agent-shell-studio-state-capture-workspaces-function (lambda () nil))
-        (agent-shell-studio-state-restore-workspaces-begin-function nil)
-        (agent-shell-studio-state-restore-selection-function nil))
-    (unwind-protect
-        (cl-letf (((symbol-function 'agent-shell-studio--buffer) (lambda () nil))
-                  ((symbol-function 'agent-shell-studio--ensure-enabled) #'ignore)
-                  ((symbol-function 'yes-or-no-p) (lambda (_) t))
-                  ((symbol-function 'agent-shell-studio-refresh) #'ignore)
-                  ((symbol-function 'agent-shell-studio-state--apply-context)
-                   (lambda (&rest _) (ert-fail "Empty slot applied a layout"))))
-          (dolist (apply-layout '(nil t))
-            (let ((agent-shell-studio-state-restore-applies-layout apply-layout))
-              (dolist (entry agent-shell-studio-state-status-styles)
-                (setq agent-shell-studio-status-style (car entry))
-                (agent-shell-studio-state-save "test-style")
-                (should (eq (plist-get (agent-shell-studio-state--read "test-style") :status-style)
-                            (car entry)))
-                (setq agent-shell-studio-status-style 'classic)
-                (agent-shell-studio-state-restore "test-style")
-                (should (eq agent-shell-studio-status-style (car entry)))))))
-      (delete-directory agent-shell-studio-state-directory t))))
-
-(ert-deftest agent-shell-studio-state-status-style/legacy-and-invalid ()
-  "Old slots default to demure-both; invalid styles fail before any mutation."
-  (let ((agent-shell-studio-state-status-style 'agent-left)
-        (agent-shell-studio-state-layout agent-shell-studio-state-layout)
-        (agent-shell-studio-state--layout-preset-index 0)
-        (agent-shell-studio-state--last-slot "before")
-        (agent-shell-studio-state-restore-applies-layout nil)
-        (agent-shell-studio-state-restore-workspaces-begin-function nil)
-        (state (wmt--workspace-state nil)))
-    (cl-letf (((symbol-function 'agent-shell-studio-state--read) (lambda (_) state))
-              ((symbol-function 'agent-shell-studio--buffer) (lambda () nil))
-              ((symbol-function 'agent-shell-studio--ensure-enabled) #'ignore)
-              ((symbol-function 'agent-shell-studio-refresh) #'ignore))
-      (dolist (bad '(nil unknown "classic" (:agent-side sideways)))
-        (setq state (plist-put (wmt--workspace-state nil) :status-style bad))
-        (should-error (agent-shell-studio-state-restore "bad"))
-        (should (eq agent-shell-studio-state-status-style 'agent-left))
-        (should (equal agent-shell-studio-state--last-slot "before")))
-      (setq state (wmt--workspace-state nil))
-      (agent-shell-studio-state-restore "legacy")
-      (should (eq agent-shell-studio-status-style 'demure-both)))))
-
 
 (provide 'agent-shell-studio-state-regression-tests)
 ;;; agent-shell-studio-state-regression-tests.el ends here

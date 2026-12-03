@@ -27,7 +27,9 @@
              (with-current-buffer buffer (setq major-mode 'agent-shell-mode)))
            (cl-letf (((symbol-function 'agent-shell-buffers) (lambda (&rest _) (list shared ordinary)))
                      ((symbol-function 'agent-shell-studio--shell-fields)
-                      (lambda (buffer) (vector buffer (buffer-name buffer) "Ready" "default" "model" "-" nil nil nil nil 0 nil nil)))
+                      (lambda (buffer) (agent-shell-studio--make-shell-row :buffer buffer
+                                        :name (buffer-name buffer) :status "Ready" :mode "default"
+                                        :model "model" :permissions "-")))
                      ((symbol-function 'agent-shell-studio--resync) #'ignore))
              (with-current-buffer manager
                (setq agent-shell-studio-card--selected-id a agent-shell-studio--selected-shell shared

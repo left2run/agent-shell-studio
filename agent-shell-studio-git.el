@@ -53,12 +53,13 @@ Omit zero counts and return an empty string if there is no upstream."
            " "))
       "")))
 
-(defun agent-shell-studio-git--git-icon ()
-  "Return an SVG git-branch icon as an image string, or nil in terminal."
+(defun agent-shell-studio-git--git-icon (&optional face)
+  "Return an SVG git-branch icon as an image string, or nil in terminal.
+FACE supplies the colour, defaulting to `font-lock-keyword-face'."
   (when (and (display-graphic-p) (image-type-available-p 'svg))
     (let* ((w (* 2 (frame-char-width)))
            (h (frame-char-height))
-           (color (face-foreground 'font-lock-keyword-face nil t))
+           (color (face-foreground (or face 'font-lock-keyword-face) nil t))
            (svg (format
                  "<svg xmlns='http://www.w3.org/2000/svg' width='%d' height='%d' viewBox='0 0 24 24'>
                     <circle cx='12' cy='4' r='2.5' fill='none' stroke='%s' stroke-width='2'/>

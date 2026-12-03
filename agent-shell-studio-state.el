@@ -10,6 +10,9 @@
 ;; A top-level :compact-role records the saving frame's Compact pane.
 ;; Slots without a Compact role use the normal workspace view.
 ;; Only launch directories are saved for terminals, never a backend name.
+;; A workspace saves at most one Magit directory, its selected Git tab
+;; (or its first one when the selection is deliberately empty): every
+;; worktree already has a Git tab, so the others open on demand.
 ;; At the sidebar boundary, records instead contain ordered :agent-shells
 ;; and a :selected-agent-ordinal.  These records are not a disk schema.
 
@@ -24,6 +27,7 @@
 (require 'agent-shell-studio-repository)
 (require 'agent-shell-studio-terminal)
 (require 'agent-shell-studio-layout)
+(require 'agent-shell-studio-worktrees)
 
 (autoload 'agent-shell-studio--ensure-enabled "agent-shell-studio")
 (declare-function agent-shell-studio-capture-workspaces "agent-shell-studio" ())
@@ -217,6 +221,8 @@ Duplicate keys are rejected."
       (unless (agent-shell-studio-state--unique-list-p
                dirs #'agent-shell-studio-state--saved-directory-p)
         (error "Invalid or duplicate directory in workspace %s: %S" id dirs)))
+    (when (cdr magits)
+      (error "More than one saved Magit directory in workspace %s" id))
     (when (and selected (not (and (agent-shell-studio-state--saved-directory-p selected)
                                   (member selected magits))))
       (error "Invalid selected Magit directory in workspace %s: %S" id selected))
@@ -225,12 +231,9 @@ Duplicate keys are rejected."
                                       owners id))))
 
 (defun agent-shell-studio-state--validate-presentation (state)
-  "Check the default layout, status style and Compact role of STATE."
+  "Check the default layout and Compact role of STATE."
   (unless (agent-shell-studio-state--layout-valid-p (plist-get state :default-layout))
     (error "Invalid default workspace layout: %S" (plist-get state :default-layout)))
-  (when (and (plist-member state :status-style)
-             (not (assq (plist-get state :status-style) agent-shell-studio-state-status-styles)))
-    (error "Invalid workspace status style: %S" (plist-get state :status-style)))
   (when-let* ((role (plist-get state :compact-role))
               ((not (memq role agent-shell-studio-state--roles))))
     (error "Invalid Compact role: %S" role)))
@@ -238,7 +241,7 @@ Duplicate keys are rejected."
 (defun agent-shell-studio-state-validate (state)
   "Return validated native slot STATE, or signal before changing live state."
   (unless (and (agent-shell-studio-state--exact-plist-p
-                state '(:schema :version :default-layout :agents :workspaces) '(:status-style :compact-role))
+                state '(:schema :version :default-layout :agents :workspaces) '(:compact-role))
                (eq (plist-get state :schema) agent-shell-studio-state--schema)
                (equal (plist-get state :version) agent-shell-studio-state--version))
     (error "Unsupported Studio slot format"))
@@ -282,8 +285,8 @@ Duplicate keys are rejected."
   (cl-loop for key in '(:id :directory :layout :title :hidden)
            when (plist-member record key) append (list key (plist-get record key))))
 
-(defun agent-shell-studio-state--slot-from-records (records layout &optional style compact-role)
-  "Pack sidebar RECORDS with LAYOUT, optional STYLE and frame COMPACT-ROLE.
+(defun agent-shell-studio-state--slot-from-records (records layout &optional compact-role)
+  "Pack sidebar RECORDS with LAYOUT and the frame's optional COMPACT-ROLE.
 The same agent entry object denotes one buffer.  Distinct objects stay
 distinct even if their directories and config or session IDs are equal."
   (let ((keys (make-hash-table :test #'eq)) agents workspaces)
@@ -312,7 +315,6 @@ distinct even if their directories and config or session IDs are equal."
               workspaces)))
     (append (list :schema agent-shell-studio-state--schema :version agent-shell-studio-state--version
                   :default-layout layout :agents (nreverse agents) :workspaces (nreverse workspaces))
-            (when style (list :status-style style))
             (when compact-role (list :compact-role compact-role)))))
 
 (defun agent-shell-studio-state--restore-records (state)
@@ -433,7 +435,7 @@ distinct even if their directories and config or session IDs are equal."
          (selected (if (plist-member descriptor :selected-magit)
                        (plist-get descriptor :selected-magit)
                      (car magits)))
-         (git-dirs (delete-dups (mapcar #'agent-shell-studio-state--buffer-dir magits)))
+         (git-dir (when magits (agent-shell-studio-state--buffer-dir (or selected (car magits)))))
          (term-dirs (mapcar #'agent-shell-studio-state--terminal-key
                             (plist-get descriptor :terminal-directories)))
          (hidden (agent-shell-studio-state-hidden-roles id))
@@ -453,8 +455,8 @@ distinct even if their directories and config or session IDs are equal."
         (append (list :id id :directory dir :layout (plist-get descriptor :layout)
                       :agent-shells (nreverse shells) :selected-agent-ordinal
                       (if (plist-member descriptor :selected-agent) ordinal (and shells 0))
-                      :magit-directories git-dirs
-                      :selected-magit-directory (and selected (agent-shell-studio-state--buffer-dir selected))
+                      :magit-directories (and git-dir (list git-dir))
+                      :selected-magit-directory (and selected git-dir)
                       :terminal-directories term-dirs)
                 (when-let* ((title (plist-get descriptor :title)))
                   (list :title (substring-no-properties title)))
@@ -527,7 +529,7 @@ distinct even if their directories and config or session IDs are equal."
       (agent-shell-studio-state-validate
        (agent-shell-studio-state--slot-from-records
         (agent-shell-studio-state--serialize-workspaces descriptors)
-        (copy-tree agent-shell-studio-state-layout) agent-shell-studio-state-status-style compact-role)))))
+        (copy-tree agent-shell-studio-state-layout) compact-role)))))
 
 (defun agent-shell-studio-state--slot-file (slot)
   "Return the local file for the exact SLOT key; never silently rewrite it."
@@ -676,7 +678,6 @@ Return nil to search the registered overrides and Agent Shell configs."
 (defvar magit-pre-display-buffer-hook)
 (defvar magit-post-display-buffer-hook)
 (declare-function agent-shell-studio-refresh "agent-shell-studio" ())
-(declare-function agent-shell-studio-preview-status-style "agent-shell-studio" (style))
 
 (defvar-local agent-shell-studio-state--ready-agent-state nil
   "Pair of state and ACP process whose initialisation event was observed.")
@@ -927,6 +928,73 @@ is preferable to starting a second client."
               (magit-status-setup-buffer root))
           (error "No Git checkout in %s" dir)))))
 
+(defun agent-shell-studio-state--magit-candidates (workspace)
+  "Return the directories to try, in order, for WORKSPACE's Magit buffer.
+Try the saved checkout, then the workspace ID and directory in case the
+worktree has been removed."
+  (when-let* ((saved (car (plist-get workspace :magit-directories))))
+    (delete-dups
+     (seq-filter #'stringp
+                 (list saved (plist-get workspace :id) (plist-get workspace :directory))))))
+
+(defun agent-shell-studio-state--first-worktree (directory)
+  "Return the first existing worktree of the local repository at DIRECTORY.
+This finds a checkout of a repository that has no main one, such as a
+bare repository with linked worktrees."
+  (unless (file-remote-p directory)
+    (with-temp-buffer
+      (let ((default-directory (file-name-as-directory (expand-file-name directory)))
+            (process-environment (append '("GIT_DIR" "GIT_WORK_TREE" "GIT_COMMON_DIR")
+                                         process-environment)))
+        (when (eq 0 (ignore-errors (process-file "git" nil t nil "worktree" "list" "--porcelain")))
+          (car (car (agent-shell-studio-worktrees--parse (buffer-string) "\n"))))))))
+
+(defun agent-shell-studio-state--family-checkout (dir family)
+  "Return the working tree at DIR when it belongs to Git FAMILY, else nil.
+FAMILY is a saved workspace ID.  Git is asked afresh rather than the
+session's cache, because a removed worktree's path may now hold another
+repository.  A bare repository has no working tree.  A remote DIR is
+accepted as it is, without contacting its host."
+  (if (file-remote-p dir) dir
+    (let* ((agent-shell-studio-repository--cache (make-hash-table :test #'equal))
+           (agent-shell-studio-repository--collection-names nil)
+           (context (agent-shell-studio-repository-context dir))
+           (canonical (lambda (path)
+                        (and (stringp path)
+                             (agent-shell-studio-repository--canonical-directory path)))))
+      (when (and context
+                 (member (funcall canonical (plist-get context :id))
+                         (list (funcall canonical family)
+                               (funcall canonical (plist-get (agent-shell-studio-repository-context family)
+                                                             :id)))))
+        (plist-get context :checkout)))))
+
+(defun agent-shell-studio-state--restore-magit (saved live family)
+  "Return a Magit status buffer for the first of LIVE in Git FAMILY.
+LIVE lists the existing fallback directories for the SAVED one; each
+must still be a working tree of FAMILY.  When none is, use the first
+worktree of the repository at one of them, such as a bare repository.
+Report a fallback, and signal when nothing can be opened."
+  (let (failure)
+    (cl-flet ((try (dir)
+                (condition-case err
+                    (if-let* ((checkout (agent-shell-studio-state--family-checkout dir family)))
+                        (prog1 (agent-shell-studio-state--restore-magit-for-dir checkout)
+                          (unless (equal dir saved)
+                            (message "agent-shell-studio-state: %s is no longer a checkout of %s; opened Magit for %s"
+                                     saved family checkout)))
+                      (error "No checkout of %s in %s" family dir))
+                  ;; Cancellation and relocation stop the whole step.
+                  (user-error (signal (car err) (cdr err)))
+                  (error (setq failure err) nil))))
+      (or (seq-some #'try live)
+          (seq-some (lambda (dir)
+                      (when-let* ((worktree (agent-shell-studio-state--first-worktree dir)))
+                        (try worktree)))
+                    live)
+          (if failure (signal (car failure) (cdr failure))
+            (error "No Git checkout in %s" saved))))))
+
 (defun agent-shell-studio-state--restore-terminal-for-dir (dir)
   "Return the existing or newly created terminal at DIR."
   (let ((guard (agent-shell-studio-state--startup-guard)))
@@ -947,10 +1015,16 @@ Each shared agent task carries every workspace ID and ordinal."
                (push task tasks)
                task))))
       (dolist (workspace workspaces)
-        (dolist (dir (plist-get workspace :magit-directories))
-          (unless (gethash dir magits)
-            (puthash dir t magits)
-            (add workspace :magit dir)))
+        (when-let* ((candidates (agent-shell-studio-state--magit-candidates workspace))
+                    ((not (gethash (car candidates) magits)))
+                    ((or agent-shell-studio-state--defer-directory-checks
+                         (seq-some (lambda (dir) (or (file-remote-p dir)
+                                                     (agent-shell-studio-state--dir-live-p dir)))
+                                   candidates))))
+          (puthash (car candidates) t magits)
+          (push (list :workspace workspace :role :magit :directory (car candidates)
+                      :candidates candidates)
+                tasks))
         (dolist (dir (plist-get workspace :terminal-directories))
           (add workspace :terminal dir))
         (cl-loop for entry in (plist-get workspace :agent-shells) for ordinal from 0
@@ -1185,17 +1259,21 @@ An Agent Shell already starting is allowed to finish."
 
 (defun agent-shell-studio-state--restore-start-task (job task)
   "Restore TASK and wait for its agent in JOB when needed."
-  (let ((dir (plist-get task :directory)) (role (plist-get task :role)) buffer)
+  (let ((dir (plist-get task :directory)) (role (plist-get task :role)) live buffer)
     (setf (plist-get job :current) task (plist-get job :started) (float-time)
           (plist-get job :last-progress) (float-time) (plist-get job :error) nil)
     (agent-shell-studio-state--restore-progress job)
-    (unless (agent-shell-studio-state--dir-live-p dir) (error "Directory does not exist: %s" dir))
+    (setq live (seq-filter #'agent-shell-studio-state--dir-live-p
+                           (if (eq role :magit) (or (plist-get task :candidates) (list dir))
+                             (list dir))))
+    (unless live (error "Directory does not exist: %s" dir))
     (unless (and (eq job agent-shell-studio-state--restore-job) (eq task (plist-get job :current)))
       (user-error "Restore cancelled during directory check"))
     (agent-shell-studio-state--check-not-relocating)
     (save-window-excursion
       (pcase role
-        (:magit (setq buffer (agent-shell-studio-state--restore-magit-for-dir dir)))
+        (:magit (setq buffer (agent-shell-studio-state--restore-magit
+                              dir live (plist-get (plist-get task :workspace) :id))))
         (:terminal (setq buffer (agent-shell-studio-state--restore-terminal-for-dir dir)))
         (:agent-shell
          (let ((agent-shell-studio-state--claimed-agents (plist-get job :claimed)))
@@ -1269,16 +1347,12 @@ An Agent Shell already starting is allowed to finish."
 (defun agent-shell-studio-state--restore-prepare (state workspaces)
   "Install presentation from validated STATE and pass WORKSPACES to the sidebar."
   (setq agent-shell-studio-state-layout (plist-get state :default-layout)
-        agent-shell-studio-state-status-style (or (plist-get state :status-style) 'demure-both)
         agent-shell-studio-state--layout-preset-index
         (or (cl-position agent-shell-studio-state-layout agent-shell-studio-state-layout-presets
                          :key #'cdr :test #'equal) 0))
   (let ((job agent-shell-studio-state--restore-job))
-    ;; The style preview redraws cached entries; closed shells may still be in them.
+    ;; Redraw cached entries; closed shells may still be in them.
     (agent-shell-studio-state--restore-refresh)
-    (when (and (eq job agent-shell-studio-state--restore-job) (plist-get job :apply-layout)
-               (fboundp 'agent-shell-studio-preview-status-style))
-      (agent-shell-studio-preview-status-style agent-shell-studio-state-status-style))
     (when (eq job agent-shell-studio-state--restore-job)
       (dolist (workspace workspaces)
         (let ((id (plist-get workspace :id)) (hidden (plist-get workspace :hidden)))

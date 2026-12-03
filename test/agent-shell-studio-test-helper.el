@@ -3,6 +3,10 @@
 (require 'ert)
 (require 'agent-shell-studio)
 
+;; Fixtures build real repositories; tests that read their worktrees
+;; turn this on themselves and wait for Git.
+(setq agent-shell-studio-worktrees-enabled nil)
+
 (defmacro wmt--deftest-with-tracking (name doc &rest body)
   "Define ERT test NAME with DOC and run BODY with Studio tracking enabled."
   (declare (indent 2))
@@ -149,7 +153,6 @@ subscriptions use the real public APIs.  No agents or terminals are spawned."
           (agent-shell-studio-state--restore-job nil)
           (agent-shell-studio-state--last-slot nil)
           (agent-shell-studio-state-layout agent-shell-studio-state-layout)
-          (agent-shell-studio-state-status-style 'classic)
           (agent-shell-studio-state--layout-preset-index 0)
           (agent-shell-studio-state--hidden-roles (make-hash-table :test #'equal))
           (agent-shell-studio-state-restore-applies-layout t)
@@ -172,7 +175,6 @@ subscriptions use the real public APIs.  No agents or terminals are spawned."
                    ((symbol-function 'agent-shell-studio-agent--ensure-turn-timing) #'ignore)
                    ((symbol-function 'agent-shell-studio-state--restore-schedule) #'ignore)
                    ((symbol-function 'agent-shell-studio-state--restore-refresh) #'ignore)
-                   ((symbol-function 'agent-shell-studio-preview-status-style) #'ignore)
                    ((symbol-function 'agent-shell-buffers)
                     (lambda () (seq-filter #'buffer-live-p wmt-buffers)))
                    ((symbol-function 'agent-shell-studio-state--config-for-id)
@@ -185,6 +187,8 @@ subscriptions use the real public APIs.  No agents or terminals are spawned."
                                        default-directory sid)))
                           (push buffer wmt-buffers)
                           buffer))))
+                   ;; Fixture directories are not Git checkouts.
+                   ((symbol-function 'agent-shell-studio-state--family-checkout) (lambda (dir _family) dir))
                    ((symbol-function 'agent-shell-studio-state--restore-magit-for-dir)
                     (lambda (dir) (push (list :magit dir) wmt-calls)))
                    ((symbol-function 'agent-shell-studio-state--restore-terminal-for-dir)

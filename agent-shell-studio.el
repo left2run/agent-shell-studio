@@ -50,7 +50,6 @@
     (define-key map [mouse-1]      #'agent-shell-studio-mouse-select)
     (define-key map (kbd "TAB")    #'agent-shell-studio-toggle-collapse)
     (define-key map (kbd "/")      #'agent-shell-studio-jump)
-    (define-key map (kbd "v")      #'agent-shell-studio-cycle-status-style)
     ;; Full refresh including git — the timer keeps shells fresh but
     ;; never shells out to git.
     (define-key map (kbd "g")      #'agent-shell-studio-refresh-full)
@@ -59,6 +58,7 @@
     (define-key map (kbd "c")       #'agent-shell-studio-new-shell)
     (define-key map (kbd "r")       #'agent-shell-studio-restart-shell)
     (define-key map (kbd "d")       #'agent-shell-studio-delete-killed)
+    (define-key map (kbd "x")       #'agent-shell-studio-dismiss-workspace)
     (define-key map (kbd "m")       #'agent-shell-studio-set-mode)
     (define-key map (kbd "M")       #'agent-shell-studio-set-model)
     (define-key map (kbd "N")       #'agent-shell-studio-rename)
@@ -91,11 +91,11 @@ Inherits refresh/help/scroll keys from `agent-shell-studio-card-mode-map'.")
   (setq mode-line-format
         '("%e"
           agent-shell-studio-card-modeline-prefix
-          " Agent Shell Studio  "
+          " Studio  "
           (:eval (if (eq agent-shell-studio--navigation-level 'shells)
-                     "Shells · RET focus · ^ back  "
-                   "Workspaces · RET enter  "))
-          (:propertize "?" face bold) " for help"))
+                     "RET focus · ^ back  "
+                   "RET enter  "))
+          (:propertize "?" face bold) " help"))
   (setq agent-shell-studio-card--spec
         (make-agent-shell-studio-card-spec
          :buffer-name agent-shell-studio-buffer-name
@@ -115,7 +115,6 @@ Inherits refresh/help/scroll keys from `agent-shell-studio-card-mode-map'.")
                               ("TAB" . "Collapse/expand others")
                               ("/"   . "Search tabs")
                               ("g"   . "Refresh including Git")
-                              ("v / C-u v" . "Cycle / choose status style")
                               ("c"   . "New shell")
                               ("o"   . "Open directory")
                               ("k"   . "Kill shell/repo")
@@ -124,6 +123,7 @@ Inherits refresh/help/scroll keys from `agent-shell-studio-card-mode-map'.")
                               ("t"   . "View traffic")
                               ("l"   . "Toggle logging")
                               ("d"   . "Delete killed")
+                              ("x"   . "Dismiss a workspace with nothing open")
                               ("m"   . "Set mode")
                               ("M"   . "Set model")
                               ("n"   . "Rename workspace")
@@ -142,7 +142,16 @@ Inherits refresh/help/scroll keys from `agent-shell-studio-card-mode-map'.")
          :divider-fn #'agent-shell-studio--divider-fn))
 
   (setq agent-shell-studio-card-display-selected-id-function
-        #'agent-shell-studio--display-selected-id)
+        #'agent-shell-studio--display-selected-id
+        agent-shell-studio-card-render-context-function
+        #'agent-shell-studio--render-context)
+  ;; The focus bar marks the current tab, so the cursor is not needed.
+  (setq cursor-type nil)
+  (setq-local line-spacing (agent-shell-studio--line-spacing))
+  ;; Fringes in the sidebar's background, so no strip frames the tabs.
+  (setq-local face-remapping-alist (cons '(fringe default) face-remapping-alist))
+  ;; The focus bar follows the selected window.
+  (add-hook 'window-selection-change-functions #'agent-shell-studio--on-focus-change nil t)
 
   (add-hook 'kill-buffer-hook #'agent-shell-studio--stop-refresh nil t)
   (agent-shell-studio--sync-visibility))
@@ -150,12 +159,14 @@ Inherits refresh/help/scroll keys from `agent-shell-studio-card-mode-map'.")
 (defun agent-shell-studio--invalidate-magit-cache (&rest _)
   "Invalidate cached magit fields and schedule a refresh.
 The magit hooks run inside a buffer of the affected repo, so only
-that repo's entry is dropped; outside a magit buffer the whole cache
-is cleared."
+that repo's entry and its family's worktrees are dropped; outside a
+magit buffer the whole cache is cleared."
   (if (derived-mode-p 'magit-mode)
-      (remhash (agent-shell-studio--checkout (current-buffer))
-               agent-shell-studio--magit-fields-cache)
-    (clrhash agent-shell-studio--magit-fields-cache))
+      (let ((checkout (agent-shell-studio--checkout (current-buffer))))
+        (remhash checkout agent-shell-studio--magit-fields-cache)
+        (agent-shell-studio-worktrees-invalidate (agent-shell-studio--family-id checkout)))
+    (clrhash agent-shell-studio--magit-fields-cache)
+    (agent-shell-studio-worktrees-invalidate))
   (agent-shell-studio--schedule-refresh 0.5))
 
 (defun agent-shell-studio--live-entries ()
@@ -312,7 +323,7 @@ order, including the ephemeral Temporary workspace."
                agent-shell-studio--shell-order))))
 
 (defvar agent-shell-studio--restore-records (make-hash-table :test #'equal)
-  "Preferred saved record per normalised family for this restore.")
+  "Workspace ID to its record for this restore.")
 (defvar agent-shell-studio--restore-selected-agents (make-hash-table :test #'equal)
   "Restored selected Agent per family, indexed using original saved ordinals.")
 
@@ -407,28 +418,26 @@ Remember BUFFER if it was the selected agent in the saved record."
 (defun agent-shell-studio--remember-catalog-selections (workspaces entries)
   "Match saved WORKSPACES against ENTRIES, collecting live entries if nil."
   (let ((live (or entries (agent-shell-studio--live-entries))))
-    (dolist (id (delete-dups (mapcar (lambda (workspace)
-                                       (plist-get workspace :id))
-                                     workspaces)))
-      (when-let* ((record (gethash id agent-shell-studio--restore-records))
+    (dolist (record workspaces)
+      (when-let* ((id (plist-get record :id))
                   (fields (cdr (assoc id live))))
         (let* ((directory (agent-shell-studio--terminal-directory-key
-                           (or (plist-get record :selected-magit-directory)
-                               (plist-get record :directory))))
-               (magit (seq-find (lambda (mf)
-                                  (equal (agent-shell-studio--terminal-directory-key (agent-shell-studio--git-row-checkout mf))
-                                         directory))
-                                (agent-shell-studio--workspace-row-magits fields)))
+                           (plist-get record :selected-magit-directory)))
                (preferred (gethash id agent-shell-studio--restore-selected-agents))
                (ranks (gethash id agent-shell-studio--restored-shell-ranks))
                (agent (if (buffer-live-p preferred) preferred
                         ;; Only successful restore memberships have a saved rank.
                         (cl-loop for row in (agent-shell-studio--workspace-row-shells fields) for buf = (agent-shell-studio--shell-row-buffer row)
                                  when (and ranks (gethash buf ranks) (buffer-live-p buf)) return buf))))
-          (cond ((and (plist-member record :selected-magit-directory) (not (plist-get record :selected-magit-directory)))
-                 (puthash id nil agent-shell-studio--last-magit))
-                (magit (puthash id (agent-shell-studio--git-row-buffer magit) agent-shell-studio--last-magit)))
-          (if (and (plist-member record :selected-agent-ordinal) (not (plist-get record :selected-agent-ordinal)))
+          (if directory
+              (when-let* ((git (seq-find
+                                (lambda (row)
+                                  (equal directory (agent-shell-studio--terminal-directory-key
+                                                    (agent-shell-studio--git-row-checkout row))))
+                                (agent-shell-studio--workspace-row-magits fields))))
+                (puthash id (agent-shell-studio--git-row-buffer git) agent-shell-studio--last-magit))
+            (puthash id nil agent-shell-studio--last-magit))
+          (if (not (plist-get record :selected-agent-ordinal))
               (progn (puthash id nil agent-shell-studio--restore-selected-agents)
                      (puthash id nil agent-shell-studio--last-shell))
             (when agent
@@ -462,50 +471,12 @@ Activate the first workspace in saved order that has a live entry."
 
 ;;; --- Refresh -------------------------------------------------------
 
-(defun agent-shell-studio-preview-status-style (style)
-  "Preview status presentation STYLE in the workspace sidebar.
-This does not change the layout or the jump table.
-The next `agent-shell-studio-state-save' includes STYLE in the saved slot."
-  (interactive
-   (let ((completion-extra-properties
-          (list :annotation-function
-                (lambda (name)
-                  (concat "  " (cdr (assq (intern-soft name)
-                                         agent-shell-studio--status-styles)))))))
-     (list (intern (completing-read
-                    "Status style: "
-                    (mapcar (lambda (entry) (symbol-name (car entry)))
-                            agent-shell-studio--status-styles)
-                    nil t nil nil (symbol-name agent-shell-studio-status-style))))))
-  (unless (assq style agent-shell-studio--status-styles)
-    (user-error "Unknown status style: %s" style))
-  (setq agent-shell-studio-status-style style)
-  (when-let* ((buffer (agent-shell-studio--buffer)))
-    (with-current-buffer buffer
-      ;; Style is presentation-only, outside the entry/cache keys.
-      (setq agent-shell-studio-card--cards-cache nil
-            agent-shell-studio-card--last-rendered-key nil)
-      (agent-shell-studio-card--render)
-      (agent-shell-studio--position-at-navigation)))
-  (message "Status style: %s — %s" style
-           (cdr (assq style agent-shell-studio--status-styles))))
-
-(defun agent-shell-studio-cycle-status-style (&optional choose)
-  "Cycle status presentation presets, or with CHOOSE prompt for one.
-The selected style is included when saving workspace state."
-  (interactive "P")
-  (if choose
-      (call-interactively #'agent-shell-studio-preview-status-style)
-    (let* ((styles (mapcar #'car agent-shell-studio--status-styles))
-           (next (or (cadr (memq agent-shell-studio-status-style styles))
-                     (car styles))))
-      (agent-shell-studio-preview-status-style next))))
-
 (defun agent-shell-studio-refresh-full ()
   "Refresh the sidebar, including cached Git data and rendered rows."
   (interactive)
   (clrhash agent-shell-studio--magit-fields-cache)
   (agent-shell-studio-repository-clear-cache)
+  (agent-shell-studio-worktrees-invalidate)
   (when-let* ((panel (agent-shell-studio--buffer)))
     (with-current-buffer panel (setq agent-shell-studio-card--cards-cache nil)))
   (agent-shell-studio-refresh))
@@ -696,12 +667,45 @@ All Agent Shell subtabs under the workspace share this setting."
                      "default (inherit)"
                    layout))))))
 
+(defun agent-shell-studio--open-git-placeholder (placeholder)
+  "Open Magit for the checkout of Git tab PLACEHOLDER and return its buffer.
+The buffer is created without being shown, and the sidebar's entries
+are collected again so that it replaces the placeholder."
+  (let* ((checkout (nth 1 placeholder))
+         (agent-shell-studio--selecting t)
+         (buffer (or (seq-find (lambda (buffer)
+                                 (and (agent-shell-studio--magit-child-p buffer)
+                                      (agent-shell-studio--same-checkout-p
+                                       (agent-shell-studio--checkout buffer) checkout)))
+                               (buffer-list))
+                     (save-window-excursion
+                       (magit-status-setup-buffer (expand-file-name checkout))))))
+    (when-let* ((manager (agent-shell-studio--buffer)))
+      (with-current-buffer manager
+        (setq agent-shell-studio-card--entries (agent-shell-studio--entries))))
+    buffer))
+
+(defun agent-shell-studio--idle-git-tab (id)
+  "Return the Git tab to open when workspace ID has no live Agent or Magit.
+Such a workspace is a Git family whose buffers have all closed; opening
+it opens Magit for its first worktree, usually the main checkout."
+  (when-let* ((fields (cdr (assoc (agent-shell-studio--family-id id) agent-shell-studio-card--entries)))
+              ((null (agent-shell-studio--workspace-row-shells fields)))
+              ((null (agent-shell-studio--workspace-row-magits fields))))
+    (seq-find #'agent-shell-studio--git-placeholder-p
+              (mapcar #'agent-shell-studio--git-row-buffer (agent-shell-studio--workspace-row-git-children fields)))))
+
 (defun agent-shell-studio--select (dir shell &optional skip-layout restored)
   "Select DIR and an Agent or Magit child SHELL, independently.
+A Git tab placeholder as SHELL opens Magit for its checkout first.
 Family switches apply a full layout; child switches replace only their
 existing tagged role window.  SKIP-LAYOUT updates selection state only.
 A RESTORED context supplies the exact Agent selection, including nil."
-  (let* ((dir (agent-shell-studio--family-id dir))
+  (let* ((shell (or shell (and (not restored) (agent-shell-studio--idle-git-tab dir))))
+         (shell (if (agent-shell-studio--git-placeholder-p shell)
+                    (agent-shell-studio--open-git-placeholder shell)
+                  shell))
+         (dir (agent-shell-studio--family-id dir))
          (frame-selection (frame-parameter nil 'agent-shell-studio-selection))
          (frame-id (plist-get frame-selection :workspace-id))
          (frame-agent (plist-get frame-selection :agent-buffer))
@@ -788,8 +792,40 @@ Recover missing family or child cursors without activating a layout."
                                  (cdr target)))
                    do (setq first (or first index) last index))
           (when first (cons first last)))
-      ;; The family header has two content rows.
-      (cons start (+ start 1)))))
+      ;; The family header is two rows.
+      (cons start (1+ start)))))
+
+(defun agent-shell-studio--line-spacing ()
+  "Return the sidebar's `line-spacing' for `agent-shell-studio-row-spacing'."
+  (when (and (numberp agent-shell-studio-row-spacing) (> agent-shell-studio-row-spacing 0))
+    (let ((spacing (float agent-shell-studio-row-spacing)))
+      (if (>= emacs-major-version 31)
+          (cons (/ spacing 2) (/ spacing 2))
+        spacing))))
+
+(defun agent-shell-studio--render-context ()
+  "Return the sidebar state that changes how its rows are drawn.
+The plist has :focused, whether this sidebar has keyboard focus (or had
+it when the minibuffer opened), :level, the navigation level, :child,
+the browsed child while browsing a workspace's tabs, and :shown, the
+buffers shown in the selected frame."
+  (let ((window (if (minibufferp (window-buffer (selected-window)))
+                    (minibuffer-selected-window)
+                  (selected-window))))
+    (list :focused (and (window-live-p window) (eq (window-buffer window) (current-buffer)))
+          :level agent-shell-studio--navigation-level
+          :child (and (eq agent-shell-studio--navigation-level 'shells)
+                      (cdr (agent-shell-studio--navigation-target)))
+          :shown (mapcar #'window-buffer (window-list nil 'never)))))
+
+(defun agent-shell-studio--on-focus-change (window)
+  "Redraw the sidebar in WINDOW when it gains or loses focus."
+  (when-let* (((window-live-p window))
+              (buffer (window-buffer window)))
+    (with-current-buffer buffer
+      (when (derived-mode-p 'agent-shell-studio-mode)
+        (agent-shell-studio-card--render)
+        (agent-shell-studio--position-at-navigation)))))
 
 (defun agent-shell-studio--display-selected-id ()
   "Return the workspace to highlight and expand in the panel."
@@ -863,7 +899,7 @@ shell browsing previews it in normal layouts, but never visits it in Compact."
         (when shells-p
           (setq agent-shell-studio--navigation-child (cdr new)
                 agent-shell-studio--navigation-role
-                (if (agent-shell-studio--magit-child-p (cdr new)) :magit :agent-shell)))
+                (if (agent-shell-studio--git-child-p (cdr new)) :magit :agent-shell)))
         (agent-shell-studio--show-navigation)))))
 
 (defun agent-shell-studio-activate ()
@@ -937,7 +973,10 @@ In Compact, a child visit replaces the pane; a HEADER retains its role."
     (when (window-live-p window) (select-window window))))
 
 (defun agent-shell-studio-mouse-select (event)
-  "Select the sub-tab or workspace header at mouse EVENT and focus its pane."
+  "Select the sub-tab or workspace header at mouse EVENT and focus its pane.
+A clicked Agent or Git tab is displayed if it is not already, as from
+the jump picker: before the workspace was entered, the frame has no
+Studio pane for it to replace."
   (interactive "e")
   (mouse-set-point event)
   (let ((shell (or (get-text-property (point) 'agent-shell-studio-shell)
@@ -945,7 +984,7 @@ In Compact, a child visit replaces the pane; a HEADER retains its role."
         (dir (get-text-property (point) 'tabulated-list-id)))
     (when (and dir (not (get-text-property (point) 'agent-shell-studio-group-label)))
       (agent-shell-studio--select dir shell)
-      (agent-shell-studio--goto dir :header (not shell)))))
+      (agent-shell-studio--goto dir :visit shell :header (not shell)))))
 
 (defun agent-shell-studio--auto-select (&rest _)
   "Synchronise the focused child.  Only a family switch rebuilds the layout."
@@ -1596,6 +1635,25 @@ Keep them all when RECOVERED; otherwise move the checkout's card."
                  (length killed-buffers)
                  (if (= (length killed-buffers) 1) "" "s"))))))
 
+(defun agent-shell-studio-dismiss-workspace ()
+  "Remove the browsed workspace's card when none of its buffers is open.
+A Git project stays in the sidebar after its last Agent and Magit buffer
+close, with an inactive tab for each worktree.  Dismissing it kills
+nothing; the card returns when one of its buffers opens again."
+  (interactive)
+  (with-current-buffer (or (agent-shell-studio--buffer)
+                           (user-error "No workspace selected"))
+    (let* ((id (car (or (agent-shell-studio--navigation-target)
+                        (user-error "No workspace selected"))))
+           (fields (cdr (assoc id agent-shell-studio-card--entries)))
+           (label (agent-shell-studio--workspace-label id)))
+      (when (or (agent-shell-studio--workspace-row-shells fields)
+                (agent-shell-studio--workspace-row-magits fields))
+        (user-error "%s has open Agent or Magit buffers; close them to dismiss it" label))
+      (remhash id agent-shell-studio--known-families)
+      (agent-shell-studio-refresh)
+      (message "Dismissed %s; it returns when one of its buffers opens" label))))
+
 (defun agent-shell-studio-set-mode ()
   "Set session mode for the selected shell."
   (interactive)
@@ -1664,13 +1722,15 @@ to name its parent workspace."
   "Swap the selected Magit tab with the Git tab at relative offset DELTA."
   (let* ((buffer (agent-shell-studio--selected-magit))
          (fields (cdr (assoc agent-shell-studio-card--selected-id agent-shell-studio-card--entries)))
-         (buffers (mapcar #'agent-shell-studio--git-row-buffer (agent-shell-studio--workspace-row-magits fields)))
-         (index (seq-position buffers buffer))
+         ;; Placeholders move too, so the order holds once Magit opens.
+         (rows (copy-sequence (agent-shell-studio--workspace-row-git-children fields)))
+         (index (seq-position rows buffer
+                              (lambda (row buffer) (eq (agent-shell-studio--git-row-buffer row) buffer))))
          (target (and index (+ index delta))))
-    (if (or (null target) (< target 0) (>= target (length buffers)))
+    (if (or (null target) (< target 0) (>= target (length rows)))
         (message "Magit tab already at the %s" (if (< delta 0) "top" "bottom"))
-      (cl-rotatef (nth index buffers) (nth target buffers))
-      (puthash agent-shell-studio-card--selected-id (mapcar #'agent-shell-studio--checkout buffers)
+      (cl-rotatef (nth index rows) (nth target rows))
+      (puthash agent-shell-studio-card--selected-id (mapcar #'agent-shell-studio--git-row-checkout rows)
                agent-shell-studio--magit-order)
       (agent-shell-studio--resync))))
 
@@ -2005,10 +2065,23 @@ With COLLECT, resolve it against live buffers even if the sidebar is closed."
     (agent-shell-studio--invalidate-magit-cache)))
 
 (defun agent-shell-studio--record-completion ()
-  "Mark a completed turn unseen unless its shell or viewport is visible."
+  "Mark a completed turn unseen unless its shell or viewport is visible.
+The turn may have changed files, so its workspaces' worktrees are read
+again."
   (if (agent-shell-studio--shell-visible-p (current-buffer))
       (remhash (current-buffer) agent-shell-studio--unseen-done)
-    (puthash (current-buffer) t agent-shell-studio--unseen-done)))
+    (puthash (current-buffer) t agent-shell-studio--unseen-done))
+  (mapc #'agent-shell-studio-worktrees-invalidate
+        (agent-shell-studio-shell-workspace-ids (current-buffer))))
+
+(defun agent-shell-studio--on-worktrees-updated (_id worktrees)
+  "Redraw the sidebar soon after a project's WORKTREES change.
+The scan can see an edit made outside Emacs before Magit does, so the
+Git fields of those checkouts are read again: an open tab then agrees
+with the scan, and still shows a rebase or merge in progress."
+  (dolist (worktree worktrees)
+    (remhash (car worktree) agent-shell-studio--magit-fields-cache))
+  (agent-shell-studio--schedule-refresh 0))
 
 (defun agent-shell-studio--track-visible-selection (&rest _)
   "Synchronise the focused buffer only on frames showing the sidebar."
@@ -2029,6 +2102,7 @@ With COLLECT, resolve it against live buffers even if the sidebar is closed."
     (agent-shell-studio-agent--restarted-hook . agent-shell-studio--adopt-restarted-shell)
     (agent-shell-studio-agent-prompt-submitted-hook . agent-shell-studio--record-prompt)
     (agent-shell-studio-agent-turn-completed-hook . agent-shell-studio--record-completion)
+    (agent-shell-studio-worktrees-updated-hook . agent-shell-studio--on-worktrees-updated)
     (agent-shell-studio-relocate-finished-hook . agent-shell-studio-replace-relocated-shell))
   "Hook registrations owned by the global mode.")
 

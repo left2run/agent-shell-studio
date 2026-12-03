@@ -83,6 +83,17 @@ Equal means nothing visual changed and we skip even the slicing.")
 When nil, highlight the committed selection in
 `agent-shell-studio-card--selected-id' instead.")
 
+(defvar-local agent-shell-studio-card-render-context-function nil
+  "Optional zero-argument function returning extra rendering state.
+It runs in the card buffer before rendering, for state such as keyboard
+focus that row builders cannot see from the temporary render buffer.
+The value is part of the render cache key and is available to row
+builders as `agent-shell-studio-card-render-context'.")
+
+(defvar agent-shell-studio-card-render-context nil
+  "Rendering state from `agent-shell-studio-card-render-context-function'.
+Bound while card rows are built.")
+
 ;;; --- Mode ---------------------------------------------------------
 
 (defvar agent-shell-studio-card-mode-map
@@ -199,55 +210,9 @@ The derived mode sets `agent-shell-studio-card--spec' in the card buffer."
                              "Cherry-pick" "Starting..." "No Session"
                              "Ready" "Working" "Waiting" "Killed"
                              "Unknown" "✓ Done" "Review (1)"))))
-  "Shared status pill width, including one space of padding on each side.
+  "Width of the jump table's status pills, including one space each side.
 Starting... is the longest fixed label.  Review counts may grow beyond
 this minimum so permission information is never clipped.")
-
-(defun agent-shell-studio-card--text-ink-bounds (text measured-width)
-  "Return default-font TEXT's visible pixel bounds, or nil.
-Only use glyph metrics when their advances match MEASURED-WIDTH;
-otherwise font fallback or shaping may make these bounds unreliable."
-  (let* ((font (face-attribute 'default :font))
-         (glyphs (and (fontp font 'font-object)
-                      (font-get-glyphs font 0 (length text) text))))
-    (when (and glyphs (> (length glyphs) 0)
-               (seq-every-p #'vectorp glyphs))
-      (let ((advance 0) left right)
-        (mapc (lambda (glyph)
-                (let ((start (+ advance (aref glyph 5)))
-                      (end (+ advance (aref glyph 6))))
-                  (setq left (if left (min left start) start)
-                        right (if right (max right end) end)
-                        advance (+ advance (aref glyph 4)))))
-              glyphs)
-        (when (= advance measured-width)
-          (cons left right))))))
-
-(defun agent-shell-studio-card--status-pill (label face)
-  "Centre LABEL in a shared-width status pill with FACE.
-Keep at least one padding space per side for unusually long labels.
-In GUI frames, centre the visible glyph bounds rather than just their
-advances.  Keep the underlying string length unchanged for the card
-renderer's column accounting."
-  (let* ((padding (max 2 (- agent-shell-studio-card-status-pill-width
-                            (string-width label))))
-         (left (/ padding 2))
-         (left-pad (propertize (make-string left ?\s) 'face face))
-         (right-pad (propertize (make-string (- padding left) ?\s) 'face face))
-         (content (propertize label 'face face)))
-    (when (and (display-graphic-p) (fboundp 'string-pixel-width))
-      (let* ((width (+ padding (string-width label)))
-             (text-pixels (string-pixel-width content))
-             (pixels (max 0 (- (* width (frame-char-width)) text-pixels)))
-             (bounds (agent-shell-studio-card--text-ink-bounds content text-pixels))
-             (correction (if bounds (- text-pixels (car bounds) (cdr bounds)) 0))
-             (left-pixels (max 0 (min pixels
-                                      (round (/ (+ pixels correction) 2.0))))))
-        (put-text-property 0 (length left-pad) 'display
-                           `(space :width (,left-pixels)) left-pad)
-        (put-text-property 0 (length right-pad) 'display
-                           `(space :width (,(- pixels left-pixels))) right-pad)))
-    (concat left-pad content right-pad)))
 
 (defun agent-shell-studio-card--single-line (label)
   "Return LABEL with line breaks and tabs replaced by spaces for display."
@@ -336,49 +301,33 @@ whether the adjacent card is selected.  MANAGER-SIDE: `left' or `right'."
     (insert line "\n")))
 
 (defun agent-shell-studio-card--make-tail-row (manager-side width &optional char)
-  "Return a blank row of WIDTH columns with a border opposite MANAGER-SIDE.
-Use CHAR as the border string, or a vertical line when CHAR is nil."
-  (let* ((left-is-same (eq manager-side 'left))
-         (cont-face 'success)
-         (gap (max 0 (- width 1)))
-         (vert (propertize (or char "│") 'face cont-face)))
-    (if left-is-same
-        (concat (make-string gap ?\s) vert)
-      (concat vert (make-string gap ?\s)))))
+  "Return a blank row of WIDTH columns below the cards.
+CHAR, when non-nil, is placed at the edge opposite MANAGER-SIDE."
+  (if (not char)
+      (make-string (max 0 width) ?\s)
+    (let ((gap (make-string (max 0 (- width (string-width char))) ?\s)))
+      (if (eq manager-side 'left) (concat gap char) (concat char gap)))))
 
-(defun agent-shell-studio-card--render-help-bubble (width manager-side help-keys)
-  "Insert key descriptions from HELP-KEYS in a box within WIDTH columns.
-HELP-KEYS is an alist of key strings and descriptions.  MANAGER-SIDE
-determines which side of the box faces the frame edge."
+(defface agent-shell-studio-card-help-face '((t :inherit shadow))
+  "Descriptions in the sidebar's inline help."
+  :group 'agent-shell-studio)
+
+(defun agent-shell-studio-card--render-help-bubble (width help-keys)
+  "Insert key descriptions from HELP-KEYS within WIDTH columns.
+HELP-KEYS is an alist of key strings and descriptions.  The help takes
+one row per key plus a blank row above and below."
+  (insert "\n")
   (if (< width 8)
-      (progn
-        (insert "\n")
-        (dolist (pair help-keys) (insert (truncate-string-to-width (car pair) width) "\n"))
-        (insert "\n"))
-    (let* ((border-face '(:foreground "#4a4a4a"))
-           (cont-face 'success)
-           (opposite-on-right (eq manager-side 'left))
-           (opposite-on-left (eq manager-side 'right))
-           (bubble-width (- width 2))
-           (inner-width (- bubble-width 4))
-           (top (propertize (concat "╭" (make-string (- bubble-width 2) ?─) "╮")
-                            'face border-face))
-           (bot (propertize (concat "╰" (make-string (- bubble-width 2) ?─) "╯")
-                            'face border-face))
-           (le (propertize "│ " 'face border-face))
-           (re (propertize " │" 'face border-face))
-           (right-tail (when opposite-on-right
-                         (concat " " (propertize "│" 'face cont-face))))
-           (left-tail (when opposite-on-left
-                        (concat (propertize "│" 'face cont-face) " "))))
-      (insert (or left-tail "") top (or right-tail "") "\n")
+      (dolist (pair help-keys) (insert (truncate-string-to-width (car pair) width) "\n"))
+    (let* ((inner-width (- width 4))
+           (key-width (min (max 4 (/ inner-width 3))
+                           (apply #'max 1 (mapcar (lambda (pair) (string-width (car pair))) help-keys)))))
       (dolist (pair help-keys)
-        (let* ((key (propertize (truncate-string-to-width (car pair) (1- inner-width)) 'face 'bold))
-               (desc (truncate-string-to-width (cdr pair) (max 0 (- inner-width (string-width key) 1)))))
-          (insert (or left-tail "") le
-                  (agent-shell-studio-card--row-body inner-width key desc nil nil)
-                  re (or right-tail "") "\n")))
-      (insert (or left-tail "") bot (or right-tail "") "\n"))))
+        (let ((key (truncate-string-to-width (car pair) key-width nil ?\s))
+              (desc (truncate-string-to-width (cdr pair) (max 0 (- inner-width key-width 2)) nil nil "…")))
+          (insert "  " (propertize key 'face 'bold) "  "
+                  (propertize desc 'face 'agent-shell-studio-card-help-face) "\n")))))
+  (insert "\n"))
 
 ;;; --- Lookup helpers ---------------------------------------------
 
@@ -400,9 +349,31 @@ determines which side of the box faces the frame edge."
   (seq-filter (lambda (window) (eq t (frame-visible-p (window-frame window))))
               (get-buffer-window-list (current-buffer) 'no-minibuf t)))
 
+(defun agent-shell-studio-card--spacing-pixels (spacing char-height)
+  "Return the pixels `line-spacing' value SPACING adds to a line CHAR-HEIGHT tall."
+  (cl-flet ((pixels (value) (cond ((floatp value) (round (* value char-height)))
+                                  ((integerp value) value)
+                                  (t 0))))
+    (if (consp spacing)
+        (+ (pixels (car spacing)) (pixels (cdr spacing)))
+      (pixels spacing))))
+
+(defun agent-shell-studio-card--window-rows (window)
+  "Return how many card rows fit in WINDOW's body.
+Unlike `window-body-height', allow for the buffer's `line-spacing'."
+  (let ((spacing (buffer-local-value 'line-spacing (window-buffer window)))
+        (frame (window-frame window)))
+    (if (and spacing (display-graphic-p frame))
+        (let ((char-height (frame-char-height frame)))
+          (max 1 (/ (window-body-height window t)
+                    (+ char-height (agent-shell-studio-card--spacing-pixels
+                                    spacing char-height)))))
+      (window-body-height window))))
+
 (defun agent-shell-studio-card--current-height ()
   "Return the shortest visible sidebar body height, or the hidden default."
-  (let ((heights (mapcar #'window-body-height (agent-shell-studio-card--visible-windows))))
+  (let ((heights (mapcar #'agent-shell-studio-card--window-rows
+                         (agent-shell-studio-card--visible-windows))))
     (if heights (apply #'min heights) 40)))
 
 (defun agent-shell-studio-card--current-width ()
@@ -425,28 +396,16 @@ An empty list of entries clears the selection."
 
 (defun agent-shell-studio-card--render-card (entry width selected manager-side)
   "Insert the rows for ENTRY at WIDTH columns on MANAGER-SIDE.
-If SELECTED is non-nil, highlight the card border.  Tag each row with
-the entry ID for mouse selection."
+Rows without `:full-bleed' get two columns of padding on each side;
+SELECTED and MANAGER-SIDE are for row builders that draw their own
+highlight.  Tag each row with the entry ID for mouse selection."
+  (ignore selected manager-side)
   (let* ((spec agent-shell-studio-card--spec)
          (id (car entry))
          (fields (cdr entry))
          (inner-width (- width 4))
-         (active-face 'success)
-         (inactive-face '(:foreground "#4a4a4a"))
-         (cont-face 'success)
-         (left-is-same (eq manager-side 'left))
-         (same-edge-face (if selected active-face inactive-face))
-         (same-edge (propertize (if left-is-same "│ " " │")
-                                'face same-edge-face))
-         (opposite-edge
-          (cond
-           (selected "  ")
-           (left-is-same
-            (concat " " (propertize "│" 'face cont-face)))
-           (t
-            (concat (propertize "│" 'face cont-face) " "))))
-         (left-edge (if left-is-same same-edge opposite-edge))
-         (right-edge (if left-is-same opposite-edge same-edge))
+         (left-edge "  ")
+         (right-edge "  ")
          (start (point))
          (rows (funcall (agent-shell-studio-card-spec-card-rows-fn spec)
                         id fields inner-width)))
@@ -466,9 +425,11 @@ the entry ID for mouse selection."
 
 ;;; --- Cards-section rendering (full content, into a string) ------
 
-(defun agent-shell-studio-card--render-cards-to-data (spec entries selected-id manager-side width)
+(defun agent-shell-studio-card--render-cards-to-data (spec entries selected-id manager-side width
+                                                          &optional context)
   "Render ENTRIES using SPEC, highlighting the card with SELECTED-ID.
-Use WIDTH columns and orient the borders for MANAGER-SIDE.
+Use WIDTH columns for a sidebar on MANAGER-SIDE.  CONTEXT is the value
+row builders see as `agent-shell-studio-card-render-context'.
 Return a plist with :lines, the propertised rows without newlines, and
 :card-positions, an alist of card IDs and zero-based first content rows."
   (let* ((body-width width)
@@ -481,6 +442,7 @@ Return a plist with :lines, the propertised rows without newlines, and
       (setq-local agent-shell-studio-card--spec spec)
       ;; Row builders see the same visual selection as the card borders.
       (setq-local agent-shell-studio-card--selected-id selected-id)
+      (setq-local agent-shell-studio-card-render-context context)
       (let ((count (length entries))
             (sel-idx (and selected-id
                           (seq-position entries selected-id
@@ -532,10 +494,12 @@ Return a plist with :lines, the propertised rows without newlines, and
          (width (agent-shell-studio-card--current-width))
          (entries agent-shell-studio-card--entries)
          (selected-id (agent-shell-studio-card--display-selected-id))
+         (context (and agent-shell-studio-card-render-context-function
+                       (funcall agent-shell-studio-card-render-context-function)))
          ;; Content-key drives the cache: entries + selection + width.
          ;; Scrolling alone doesn't change this — cache stays valid.
          (content-key (list (mapcar (lambda (e) (list (car e) (cdr e))) entries)
-                            selected-id
+                            selected-id context
                             width manager-side (selected-frame)
                             (frame-char-width) (frame-char-height)
                             (frame-parameter nil 'font) (frame-parameter nil 'background-mode)
@@ -543,7 +507,7 @@ Return a plist with :lines, the propertised rows without newlines, and
     (if (equal content-key (car agent-shell-studio-card--cards-cache))
         (cdr agent-shell-studio-card--cards-cache)
       (let ((data (agent-shell-studio-card--render-cards-to-data
-                   spec entries selected-id manager-side width)))
+                   spec entries selected-id manager-side width context)))
         (setq agent-shell-studio-card--cards-cache (cons content-key data)
               agent-shell-studio-card--last-rendered-key nil)
         data))))
@@ -614,7 +578,8 @@ tallest window when help is hidden.  Navigation changes the shared
            (width (agent-shell-studio-card--current-width))
            (entries agent-shell-studio-card--entries)
            (win (get-buffer-window (current-buffer)))
-           (heights (mapcar #'window-body-height (agent-shell-studio-card--visible-windows)))
+           (heights (mapcar #'agent-shell-studio-card--window-rows
+                            (agent-shell-studio-card--visible-windows)))
            (win-height (if heights (apply #'min heights) 40))
            (help-active agent-shell-studio-card--show-help)
            (help-keys (agent-shell-studio-card-spec-help-keys spec))
@@ -658,17 +623,20 @@ tallest window when help is hidden.  Navigation changes the shared
                               (agent-shell-studio-card--make-tail-row manager-side width)))))
                   (insert str)
                   ;; Re-extend `tabulated-list-id' across the trailing newline
-                  ;; so mouse clicks anywhere on the row hit the card.
+                  ;; so mouse clicks anywhere on the row hit the card, and
+                  ;; carry the last face over so `:extend' bands fill the row.
                   (let ((id (and (> (length str) 0)
                                  (get-text-property 0 'tabulated-list-id str))))
-                    (insert "\n")
+                    (insert (if (> (length str) 0)
+                                (propertize "\n" 'face (get-text-property (1- (length str)) 'face str))
+                              "\n"))
                     (when id
                       (put-text-property line-start (point)
                                          'tabulated-list-id id)))
                   (when (and user-nav sel-pos (= virtual sel-pos))
                     (setq selected-content-line line-start))))
               (when help-active
-                (agent-shell-studio-card--render-help-bubble width manager-side help-keys))
+                (agent-shell-studio-card--render-help-bubble width help-keys))
               ;; Pin window-start AND window-point so Emacs's redisplay
               ;; doesn't auto-scroll to keep the cursor visible (it ends
               ;; up past the visible rows after `erase-buffer'+insert,
@@ -862,7 +830,7 @@ With no numeric prefix, use `agent-shell-studio-card-scroll-step'."
   (let ((win (get-buffer-window (current-buffer))))
     (setq agent-shell-studio-card--viewport-offset
           (+ agent-shell-studio-card--viewport-offset
-             (if win (max 1 (- (window-body-height win) 2)) 10)))
+             (if win (max 1 (- (agent-shell-studio-card--window-rows win) 2)) 10)))
     (agent-shell-studio-card--render)))
 
 (defun agent-shell-studio-card-page-up ()
@@ -871,7 +839,7 @@ With no numeric prefix, use `agent-shell-studio-card-scroll-step'."
   (let ((win (get-buffer-window (current-buffer))))
     (setq agent-shell-studio-card--viewport-offset
           (max 0 (- agent-shell-studio-card--viewport-offset
-                    (if win (max 1 (- (window-body-height win) 2)) 10))))
+                    (if win (max 1 (- (agent-shell-studio-card--window-rows win) 2)) 10))))
     (agent-shell-studio-card--render)))
 
 (defun agent-shell-studio-card-beginning-of-buffer ()

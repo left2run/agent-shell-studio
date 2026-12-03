@@ -25,45 +25,6 @@
 (declare-function agent-shell-studio-state--existing-magit "agent-shell-studio-state" (dir))
 (declare-function agent-shell-studio-state--canonical-directory "agent-shell-studio-state" (dir))
 
-(defconst agent-shell-studio-state-status-styles
-  (cl-loop for agent-side in '(right left) append
-           (cl-loop for git-side in '(right left) append
-                    (cl-loop for agent-tone in '(bright quiet demure) append
-                             (cl-loop for git-tone in '(bright quiet demure)
-                                      for name =
-                                      (cond
-                                       ((equal (list agent-side git-side agent-tone git-tone)
-                                               '(right right bright bright)) 'classic)
-                                       ((equal (list agent-side git-side agent-tone git-tone)
-                                               '(right right bright quiet)) 'quiet-git)
-                                       ((equal (list agent-side git-side agent-tone git-tone)
-                                               '(right left bright bright)) 'git-left)
-                                       ((equal (list agent-side git-side agent-tone git-tone)
-                                               '(left right bright bright)) 'agent-left)
-                                       ((equal (list agent-side git-side agent-tone git-tone)
-                                               '(left left demure quiet)) 'demure)
-                                       ((equal (list agent-side git-side agent-tone git-tone)
-                                               '(left left demure demure)) 'demure-both)
-                                       (t (intern (format "agent-%s-%s-git-%s-%s"
-                                                          agent-side agent-tone
-                                                          git-side git-tone))))
-                                      collect
-                                      (cons name (list :agent-side agent-side
-                                                       :git-side git-side
-                                                       :agent-tone agent-tone
-                                                       :git-tone git-tone))))))
-  "Sidebar status presentations: positions, Agent tone, and Git tone.
-Demure statuses use a coloured dot and text without a pill background.
-Existing preset names remain valid for saved-state compatibility.")
-
-(defcustom agent-shell-studio-state-status-style 'demure-both
-  "Sidebar status presentation captured and restored with workspace slots.
-Defaults to left-aligned Demure statuses for both Agents and Git.
-Values are keys of `agent-shell-studio-state-status-styles'."
-  :type (cons 'choice (mapcar (lambda (style) (list 'const (car style)))
-                              agent-shell-studio-state-status-styles))
-  :group 'agent-shell-studio)
-
 (defcustom agent-shell-studio-state-layout
   '(left-right 70
                (left-right 50 :agent-shell :editor)

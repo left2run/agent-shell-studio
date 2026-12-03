@@ -200,6 +200,28 @@
             (should (equal display label))
             (should (eq (get-text-property 0 'face display) face))))))))
 
+(ert-deftest agent-shell-studio-process/tool-outliving-turn-does-not-repeat-completion ()
+  "A background tool cannot delay Done or bring it back after reading."
+  (agent-shell-studio-process-tests--with-worker
+    (let ((buf (agent-shell-studio-process-tests--start wmt-root config)))
+      (agent-shell-studio-process-tests--confirm-turn buf trace)
+      ;; Agent Shell can retain unfinished calls for updates after end_turn.
+      (let ((state (agent-shell-studio-compat--state buf)))
+        (cl-labels ((label ()
+                      (plist-get (agent-shell-studio--shell-state
+                                  (agent-shell-studio--shell-fields buf)) :label))
+                    (tool-status (status)
+                      (map-put! state :tool-calls `(("background" . ((:status . ,status)))))))
+          (dolist (status '("pending" "in_progress"))
+            (tool-status status)
+            (should (equal "Done" (label))))
+          (save-window-excursion
+            (set-window-buffer (selected-window) buf)
+            (should (equal "Ready" (label))))
+          (should-not (agent-shell-studio--shell-visible-p buf))
+          (tool-status "completed")
+          (should (equal "Ready" (label))))))))
+
 (ert-deftest agent-shell-studio-process/pending-form-is-waiting-not-historical-permission ()
   (skip-unless (fboundp 'agent-shell-elicitation--pending-p))
   (agent-shell-studio-process-tests--with-worker

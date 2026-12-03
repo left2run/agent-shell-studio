@@ -9,12 +9,11 @@
     (let* ((rows (split-string (buffer-substring-no-properties (point-min) (point-max)) "\n" t))
            (top (car rows)))
       (should (= (string-width top) width))
-      (should (string-prefix-p "\u250c" top))
-      (should (seq-some (lambda (row)
-                          (and (= (string-width row) width) (string-suffix-p "\u2502" row)))
-                        rows))
-      (should (seq-some (lambda (row) (string-match-p "Git 2" row)) rows))
-      (dolist (row rows) (should (<= (string-width row) width))))))
+      (should (string-blank-p top))
+      (should (seq-some (lambda (row) (string-match-p "GIT · 2" row)) rows))
+      (dolist (row rows)
+        (should (<= (string-width row) width))
+        (should-not (string-match-p "[\u2502\u250c\u2510\u2514\u2518]" row))))))
 
 (ert-deftest agent-shell-studio-shared-width/resize-event-on-another-frame ()
   (wmft--with-family

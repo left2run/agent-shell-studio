@@ -27,7 +27,7 @@
      :agents ((:key "a1" :config-id local :session-id nil :directory "/one/"))
      :workspaces
      ((:id "one" :directory "/one/" :layout :default :agent-keys ("a1")
-       :selected-agent-key "a1" :magit-directories ("/two/" "/one/")
+       :selected-agent-key "a1" :magit-directories ("/two/")
        :selected-magit-directory "/two/" :terminal-directories ("/one/"))
       (:id "two" :directory "/two/" :layout "Rows" :agent-keys ("a1")
        :selected-agent-key "a1" :magit-directories nil
@@ -88,6 +88,7 @@
                     (:first :agent-keys ("absent"))
                     (:first :selected-agent-key "absent")
                     (:first :selected-magit-directory "/elsewhere/")
+                    (:first :magit-directories ("/two/" "/one/"))
                     (:first :directory "relative/")
                     (:first :id "virtual:temporary")
                     (:first :terminal-directories ("/one/" "/one/"))
@@ -190,7 +191,6 @@
          (agent-shell-studio-state--hidden-roles (make-hash-table :test #'equal))
          (agent-shell-studio-state-restore-applies-layout t)
          (agent-shell-studio-state-layout :editor)
-         (agent-shell-studio-state-status-style 'classic)
          (agent-shell-studio-state--last-slot nil)
          (agent-shell-studio-state--layout-preset-index 0)
          memberships
@@ -212,7 +212,7 @@
                   ((symbol-function 'agent-shell-studio-state--dir-live-p) (lambda (_) t))
                   ((symbol-function 'agent-shell-studio-state--restore-schedule) #'ignore)
                   ((symbol-function 'agent-shell-studio-state--restore-refresh) #'ignore)
-                  ((symbol-function 'agent-shell-studio-preview-status-style) #'ignore)
+                  ((symbol-function 'agent-shell-studio-state--family-checkout) (lambda (dir _family) dir))
                   ((symbol-function 'agent-shell-studio-state--restore-magit-for-dir)
                    (lambda (dir) (push dir magits)))
                   ((symbol-function 'agent-shell-studio-state--restore-terminal-for-dir)
@@ -226,13 +226,14 @@
                    (lambda (context &rest _options) (setq applied context))))
           (agent-shell-studio-state-restore "shared")
           (let ((job agent-shell-studio-state--restore-job))
-            (should (= 5 (plist-get job :total)))
-            (dotimes (_ 5) (agent-shell-studio-state--restore-step job))
+            ;; Restore the saved Git tab once.
+            (should (= 4 (plist-get job :total)))
+            (dotimes (_ 4) (agent-shell-studio-state--restore-step job))
             (should-not agent-shell-studio-state--restore-job)
             (should (= 1 (length (plist-get job :failures))))
             (should (= 1 starts))
             (should (equal (nreverse memberships) '(("one" . 0) ("two" . 0))))
-            (should (equal (nreverse magits) '("/two/" "/one/")))
+            (should (equal (nreverse magits) '("/two/")))
             (should (equal (nreverse terminals) '("/one/" "/two/")))
             (should (equal '(:directory "/one/") applied))))
       (kill-buffer buffer))))
@@ -326,7 +327,6 @@
          (agent-shell-studio-state--last-slot nil)
          (agent-shell-studio-state--hidden-roles (make-hash-table :test #'equal))
          (agent-shell-studio-state-layout :editor)
-         (agent-shell-studio-state-status-style 'classic)
          (agent-shell-studio-state--layout-preset-index 0)
          (agent-shell-studio-state-restore-applies-layout t)
          (agent-shell-studio-state-restore-workspaces-begin-function nil)
@@ -347,7 +347,7 @@
            "family"
            (wmt--workspace-state
             (list (wmt--workspace-record
-                   main main :layout "Rows" :magit-directories (list main linked)
+                   main main :layout "Rows"
                    :terminal-directories (list linked main)
                    :agent-shells (list (list :config-id 'local :session-id nil :directory linked))))))
           (agent-shell-studio-register-terminal-backend
@@ -356,7 +356,6 @@
           (cl-letf (((symbol-function 'agent-shell-studio--ensure-enabled) #'ignore)
                     ((symbol-function 'agent-shell-studio-state--restore-schedule) #'ignore)
                     ((symbol-function 'agent-shell-studio-state--restore-refresh) #'ignore)
-                    ((symbol-function 'agent-shell-studio-preview-status-style) #'ignore)
                     ((symbol-function 'agent-shell-studio-state--restore-magit-for-dir)
                      (lambda (dir) (should (member dir (list main linked)))))
                     ((symbol-function 'agent-shell-studio-state--restore-agent-shell-for-dir)
@@ -370,8 +369,9 @@
                      (lambda (context &rest _options) (setq layout (plist-get context :directory)))))
             (agent-shell-studio-state-restore "family")
             (let ((job agent-shell-studio-state--restore-job))
-              (should (= 5 (plist-get job :total)))
-              (dotimes (_ 5) (agent-shell-studio-state--restore-step job))
+              ;; One Magit (the selected main checkout), two terminals, one agent.
+              (should (= 4 (plist-get job :total)))
+              (dotimes (_ 4) (agent-shell-studio-state--restore-step job))
               (should-not (plist-get job :failures))
               (should-not agent-shell-studio-state--restore-job)))
           (should (equal (list main linked 0) selected))
@@ -575,7 +575,6 @@
          (agent-shell-studio-state--layout-preset-index 0)
          (agent-shell-studio-state--hidden-roles (make-hash-table :test #'equal))
          (agent-shell-studio-state-layout :editor)
-         (agent-shell-studio-state-status-style 'classic)
          (agent-shell-studio-state-restore-applies-layout nil)
          (agent-shell-studio-state-restore-workspaces-begin-function nil)
          (agent-shell-studio-state-restore-selection-function #'agent-shell-studio-restore-selection)
@@ -584,7 +583,6 @@
               ((symbol-function 'agent-shell-studio-state--read) (lambda (_) state))
               ((symbol-function 'agent-shell-studio-state--restore-tasks) #'ignore)
               ((symbol-function 'agent-shell-studio-refresh) (lambda () (ert-fail "Redraw")))
-              ((symbol-function 'agent-shell-studio-preview-status-style) (lambda (_) (ert-fail "Preview")))
               ((symbol-function 'agent-shell-studio-restore-selection) (lambda (_) (ert-fail "Focus")))
               ((symbol-function 'agent-shell-studio-remember-selections)
                (lambda (records) (setq remembered (mapcar (lambda (w) (list (plist-get w :selected-agent-ordinal)

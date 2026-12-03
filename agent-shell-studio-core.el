@@ -33,9 +33,19 @@ Use `agent-shell-studio-toggle-collapse' to toggle this setting."
   :type 'boolean
   :group 'agent-shell-studio)
 
-(defcustom agent-shell-studio-subtab-indent 2
-  "Columns the shell sub-tab boxes are indented inside the project card."
+(defcustom agent-shell-studio-subtab-indent 5
+  "Columns from the sidebar edge to the text of Agent and Git tabs.
+The tabs of an open workspace sit on a panel that starts two columns
+before their text, so the default leaves three blank columns left of
+the panel; 2 puts the panel at the sidebar's edge."
   :type 'integer
+  :group 'agent-shell-studio)
+
+(defcustom agent-shell-studio-row-spacing 0.3
+  "Extra height of each sidebar row, as a fraction of the line height.
+On Emacs 31 and later the space is split above and below the text; on
+earlier versions it goes below.  Nil or 0 packs the rows tightly."
+  :type '(choice (const :tag "None" nil) number)
   :group 'agent-shell-studio)
 
 (defcustom agent-shell-studio-jump-use-helm t

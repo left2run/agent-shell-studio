@@ -107,7 +107,6 @@
             (agent-shell-studio-state-restore-applies-layout nil)
             (agent-shell-studio-state--last-slot nil)
             (agent-shell-studio-state-layout agent-shell-studio-state-layout)
-            (agent-shell-studio-state-status-style agent-shell-studio-state-status-style)
             (agent-shell-studio-state--layout-preset-index 0))
         (cl-letf (((symbol-function 'agent-shell-studio-state--restore-tasks) (lambda (_) nil)))
           (agent-shell-studio-rename-workspace "My configuration")
@@ -147,8 +146,8 @@
           (agent-shell-studio--last-shell (make-hash-table :test #'equal))
           (agent-shell-studio--last-magit (make-hash-table :test #'equal)))
       (setq agent-shell-studio-card--entries
-            (list (cons "/tmp/wmtt-repo-a/" (make-vector 11 nil))
-                  (cons "/tmp/wmtt-repo-b/" (make-vector 11 nil))))
+            (list (cons "/tmp/wmtt-repo-a/" (agent-shell-studio--make-workspace-row))
+                  (cons "/tmp/wmtt-repo-b/" (agent-shell-studio--make-workspace-row))))
       (dolist (entry agent-shell-studio-card--entries)
         (puthash (car entry) "Backend" agent-shell-studio--titles))
       (cl-letf (((symbol-function 'agent-shell-studio--apply-layout) #'ignore)

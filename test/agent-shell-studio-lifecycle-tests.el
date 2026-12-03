@@ -126,7 +126,9 @@
                     (let ((agent-shell-studio--workspace-context id))
                       (mapcar (lambda (row) (aref row 0))
                               (agent-shell-studio--sort-shell-fields
-                               (list (vector a "" "Ready" nil nil nil nil nil nil nil 0 nil nil) (vector b "" "Ready" nil nil nil nil nil nil nil 0 nil nil)))))))
+                               (list (agent-shell-studio--make-shell-row :buffer a :name ""
+                                      :status "Ready") (agent-shell-studio--make-shell-row :buffer b
+                                                            :name "" :status "Ready")))))))
           (agent-shell-studio-restore-shell "/one/" a 0)
           (agent-shell-studio-restore-shell "/one/" b 1)
           (agent-shell-studio-restore-shell "/two/" b 0)

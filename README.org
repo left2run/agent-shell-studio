@@ -37,6 +37,12 @@ other cards. Agent tabs follow recent prompts; you
 can reorder workspaces with =M-n= / =M-p= and Git tabs with =C-M-S-n= /
 =C-M-S-p=. =N= names a conversation and =n= names the workspace.
 
+Every worktree of a Git project has a Git tab, opened or not; selecting
+an inactive one opens Magit for it. A project stays in the sidebar after
+its last Agent and Magit buffer close. Opening it reopens Magit for its
+first worktree. =x= dismisses such a card without killing anything; it
+returns when one of the project's buffers opens again.
+
 Use =c= for a fresh conversation in the selected checkout, even if your
 usual Agent Shell session strategy is =latest=. In the frame's active
 workspace, the new conversation becomes the target of sends from its editor.
@@ -158,6 +164,11 @@ active agent. A matching conversation already open in another checkout is
 left there, and the restore report names its directory.
 Saving uses the invoking frame's Agent and Git selections on its active
 card. A deliberately empty selection stays empty across saves and restores.
+A slot keeps only each card's selected Git tab: every worktree already has
+a Git tab that opens Magit when you select it. If that worktree has since
+been removed, restoring opens Magit for the repository's main checkout
+instead (or, for a bare repository, its first remaining worktree). Manual
+Git tab order is not saved.
 
 While Studio is enabled, it checks Agent Shell workers in this Emacs
 instance before opening a provider session. Studio matches configurations

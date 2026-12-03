@@ -185,7 +185,21 @@
       (should (eq (get-text-property (point) 'agent-shell-studio-shell) first))
       (should (equal (get-text-property (point) 'tabulated-list-id) second-dir))
       (let ((range (agent-shell-studio--navigation-range (agent-shell-studio-card--cards-data))))
-        (should (= 4 (1+ (- (cdr range) (car range)))))))))
+        (should (= 3 (1+ (- (cdr range) (car range)))))))))
+
+(ert-deftest agent-shell-studio-ui/workspace-range-covers-both-header-rows ()
+  "Browsing workspaces reveals both rows of the target's header."
+  (agent-shell-studio-ui-test--with-panel
+    (agent-shell-studio-refresh)
+    (setq agent-shell-studio--navigation-level nil)
+    (agent-shell-studio--select second-dir nil t)
+    (let* ((data (agent-shell-studio-card--cards-data))
+           (range (agent-shell-studio--navigation-range data))
+           (lines (plist-get data :lines)))
+      (should (= 2 (1+ (- (cdr range) (car range)))))
+      (dolist (index (list (car range) (cdr range)))
+        (should (equal (get-text-property 0 'tabulated-list-id (nth index lines))
+                       second-dir))))))
 
 (ert-deftest agent-shell-studio-ui/viewport-is-seen ()
   "A visible upstream viewport acknowledges only its own conversation."
@@ -213,6 +227,7 @@
         (kill-buffer viewport)))))
 
 (ert-deftest agent-shell-studio-ui/usage-alone-repaints-without-git-invalidation ()
+  "Context usage stays out of the tabs, and its changes leave Git cached."
   (agent-shell-studio-ui-test--with-panel
     (let ((agent-shell-show-context-usage-indicator t)
           (agent-shell-studio--magit-fields-cache (make-hash-table :test #'equal)))
@@ -221,12 +236,11 @@
         (setq-local agent-shell--state (list (list :usage (cons :context-used 10)
                                                    (cons :context-size 100)))))
       (agent-shell-studio-refresh)
-      (should (string-match-p "10/100 (10%)" (buffer-string)))
+      (should-not (string-match-p "10/100" (buffer-string)))
       (with-current-buffer first
         (setcdr (assq :context-used (map-elt agent-shell--state :usage)) 40))
       (agent-shell-studio-refresh)
-      (should (string-match-p "40/100 (40%)" (buffer-string)))
-      (should-not (string-match-p "10/100" (buffer-string)))
+      (should-not (string-match-p "40/100" (buffer-string)))
       (should (eq 'cached (gethash first-dir agent-shell-studio--magit-fields-cache))))))
 
 (ert-deftest agent-shell-studio-ui/provider-mode-option-supplies-the-display-name ()
@@ -250,15 +264,18 @@
                         '(agent-shell-studio-ui-test-status ((t (:foreground "blue")))))
 
 (defun agent-shell-studio-ui-test--pill-color ()
-  "Read the baked background of a rendered Ready badge."
+  "Read the baked colour of the dot before a rendered Ready state."
   (save-excursion
     (goto-char (point-min))
-    (search-forward "Ready")
-    (plist-get (get-text-property (1- (point)) 'face) :background)))
+    (search-forward "● Ready")
+    (let ((face (get-text-property (match-beginning 0) 'face)))
+      (cl-loop for f in (if (keywordp (car-safe face)) (list face) face)
+               when (and (keywordp (car-safe f)) (plist-get f :foreground))
+               return (plist-get f :foreground)))))
 
 (ert-deftest agent-shell-studio-ui/theme-and-full-refresh-repaint ()
   (agent-shell-studio-ui-test--with-panel
-    (let ((agent-shell-studio-status-style 'classic))
+    (progn
       (cl-letf (((symbol-function 'agent-shell-studio-agent--get-combined-status)
                  (lambda (_) (propertize "Ready" 'face 'agent-shell-studio-ui-test-status))))
         (unwind-protect
@@ -285,8 +302,8 @@
              (rows (seq-filter (lambda (s) (eq (get-text-property 0 'agent-shell-studio-shell s) first))
                                (plist-get data :lines)))
              (jump (seq-find (lambda (r) (eq (map-elt r :child) first)) (agent-shell-studio--jump-rows))))
-        (should (= 4 (length rows)))
-        (should (string-match-p "e\u0301\u754c second line" (car rows)))
+        (should (= 3 (length rows)))
+        (should (string-match-p "e\u0301\u754c second line" (nth 1 rows)))
         (should-not (string-match-p "[\t\r\n]" (map-elt jump :description)))
         (should (seq-every-p (lambda (s) (= width (string-width s))) rows))
         (should (equal label (agent-shell-studio-agent--get-label first)))))))
@@ -308,16 +325,12 @@
 (ert-deftest agent-shell-studio-ui/no-unspecified-pill-colors ()
   (cl-letf (((symbol-function 'face-foreground) (lambda (&rest _) nil))
             ((symbol-function 'face-background) (lambda (&rest _) nil)))
-    (dolist (style '(classic quiet-git))
-      (let* ((agent-shell-studio-status-style style)
-             (pill (agent-shell-studio-card--status-pill
-                    "Clean" (agent-shell-studio--status-pill-face nil 'git)))
-             (jump (agent-shell-studio--jump-badge "Ready" 'success 13)))
-        (dolist (s (list pill jump))
-          (let ((face (get-text-property 0 'face s)))
-            (dolist (attr '(:foreground :background))
-              (when (and (listp face) (plist-member face attr))
-                (should (stringp (plist-get face attr)))))))))))
+    (dolist (s (list (agent-shell-studio--status-dot "Clean" nil)
+                     (agent-shell-studio--jump-badge "Ready" 'success 13)))
+      (let ((face (get-text-property 0 'face s)))
+        (dolist (attr '(:foreground :background))
+          (when (and (listp face) (plist-member face attr))
+            (should (stringp (plist-get face attr)))))))))
 
 (ert-deftest agent-shell-studio-ui/back-and-scroll-setting-are-discoverable ()
   (agent-shell-studio-ui-test--with-panel

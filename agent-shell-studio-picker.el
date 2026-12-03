@@ -44,7 +44,8 @@ the next column even when the glyph has a fractional character width."
 (cl-defun agent-shell-studio--jump-row (&key path workspace-id child (description "") status (detail ""))
   "Make a jump row for WORKSPACE-ID with PATH as its first column.
 DESCRIPTION, STATUS and DETAIL supply the remaining columns.  STATUS
-is nil or a (LABEL . FACE) pair.  CHILD is a buffer, or nil for a workspace header."
+is nil or a (LABEL . FACE) pair.  CHILD is a buffer or Git placeholder,
+or nil for a workspace header."
   `((:path . ,path) (:description . ,description) (:status . ,status)
     (:detail . ,detail) (:workspace-id . ,workspace-id) (:child . ,child)))
 
@@ -87,6 +88,7 @@ See `agent-shell-studio--jump-row' for the display and target fields."
                    :description (concat (agent-shell-studio--grid-glyph "nf-md-tag" "#" 'font-lock-keyword-face)
                                         " " (agent-shell-studio-card--single-line
                                              (or (agent-shell-studio--shell-row-label sf)
+                                                 (agent-shell-studio--shell-row-session-title sf)
                                                  (agent-shell-studio--shell-row-name sf))))
                    :status (if (and (agent-shell-studio--shell-row-done sf) (string= status-raw "Ready"))
                                (cons (concat (agent-shell-studio--activity-icon
@@ -95,7 +97,8 @@ See `agent-shell-studio--jump-row' for the display and target fields."
                              (cons status-raw (get-text-property 0 'face status)))
                    :detail (if (> (cdr icon-cell) 0) (concat (car icon-cell) " " agent) agent))
                   rows)))
-        (dolist (mf (agent-shell-studio--workspace-row-magits fields))
+        ;; Every worktree's tab, opened or not, as in the sidebar.
+        (dolist (mf (agent-shell-studio--workspace-row-git-children fields))
           (let ((checkout (agent-shell-studio--git-row-checkout mf))
                 (status (agent-shell-studio--git-row-status mf)))
             (push (agent-shell-studio--jump-row
@@ -151,9 +154,12 @@ Reserve original labels too, so an annotation cannot shadow a natural name."
 (defun agent-shell-studio--jump-index-paths (candidate)
   "Attach searchable paths omitted from CANDIDATE's rendered columns."
   (pcase-let* ((`(,label ,id . ,child) candidate)
-               (directory (and (buffer-live-p child) (buffer-local-value 'default-directory child)))
-               (absolute (and (string-prefix-p "~/" id) (expand-file-name id)))
-               (paths (delete-dups (delq nil (list id absolute directory))))
+               (directory (cond ((buffer-live-p child) (buffer-local-value 'default-directory child))
+                                ((agent-shell-studio--git-placeholder-p child) (cadr child))))
+               (absolute (lambda (path) (and path (string-prefix-p "~/" path) (expand-file-name path))))
+               ;; Match a pasted absolute path as well as the abbreviated one.
+               (paths (delete-dups (delq nil (list id (funcall absolute id)
+                                                   directory (funcall absolute directory)))))
                (missing (seq-remove (lambda (path) (string-search path label)) paths)))
     (if missing
         (cons (propertize label 'agent-shell-studio-jump-paths
@@ -240,8 +246,8 @@ contents and order."
                         (seq-remove (lambda (row) (map-elt row :child)) rows))
                   (cons "Agent Shells"
                         (seq-filter (lambda (row) (and (map-elt row :child)
-                                                      (not (agent-shell-studio--magit-child-p (map-elt row :child))))) rows)))
-            (when-let* ((git (seq-filter (lambda (row) (agent-shell-studio--magit-child-p (map-elt row :child))) rows)))
+                                                      (not (agent-shell-studio--git-child-p (map-elt row :child))))) rows)))
+            (when-let* ((git (seq-filter (lambda (row) (agent-shell-studio--git-child-p (map-elt row :child))) rows)))
               (list (cons "Git worktrees" git))))))
 
 (declare-function helm "helm")
@@ -286,7 +292,8 @@ extends across the window without adding searchable padding."
     (let* ((id (car target)) (child (cdr target))
            (entry (assoc id agent-shell-studio-card--entries)))
       (unless (and entry (or (not child)
-                             (and (buffer-live-p child)
+                             (and (or (buffer-live-p child)
+                                      (agent-shell-studio--git-placeholder-p child))
                                   (memq child (agent-shell-studio--children (cdr entry))))))
         (user-error "The selected workspace or tab is no longer available"))
       (agent-shell-studio--select id child)

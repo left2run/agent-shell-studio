@@ -14,7 +14,6 @@
             (agent-shell-studio-state-layout '(left-right :editor :magit))
             (agent-shell-studio-state--layout-preset-index 0)
             (agent-shell-studio-state--last-slot nil)
-            (agent-shell-studio-state-status-style 'classic)
             (agent-shell-studio--layout-overrides (make-hash-table :test #'equal))
             (agent-shell-studio-state--hidden-roles (make-hash-table :test #'equal))
             (workspace-context (list :workspace-id wmt-root :directory wmt-root))

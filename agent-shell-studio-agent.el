@@ -127,18 +127,16 @@ are returned only while the shell is Ready."
         (max 0 (floor agent-shell-studio-agent--last-turn-duration)))))))
 
 (defun agent-shell-studio-agent--format-duration (seconds)
-  "Format non-negative SECONDS as a compact turn duration."
+  "Format non-negative SECONDS as a compact turn duration.
+Seconds are shown only for the first minute; after that, whole minutes."
   (setq seconds (max 0 (floor seconds)))
   (cond
    ((< seconds 60)
     (format "%ds" seconds))
    ((< seconds 3600)
-    (format "%dm %02ds" (/ seconds 60) (% seconds 60)))
+    (format "%dm" (/ seconds 60)))
    (t
-    (format "%dh %02dm %02ds"
-            (/ seconds 3600)
-            (/ (% seconds 3600) 60)
-            (% seconds 60)))))
+    (format "%dh %02dm" (/ seconds 3600) (/ (% seconds 3600) 60)))))
 
 (defun agent-shell-studio-agent--status-label (status &optional done)
   "Return the undecorated display label for STATUS.
@@ -253,6 +251,17 @@ Set it with `agent-shell-studio-rename' without renaming the buffer.")
                (stringp agent-shell-studio-agent--label)
                (not (string-empty-p agent-shell-studio-agent--label)))
       agent-shell-studio-agent--label)))
+
+(defun agent-shell-studio-agent--get-session-title (buffer)
+  "Return the title of BUFFER's agent session, or nil.
+Agent Shell seeds it with the first prompt and replaces it when the
+agent names the session."
+  (when-let* (((buffer-live-p buffer))
+              (title (ignore-errors
+                       (map-nested-elt (agent-shell-studio-compat--state buffer) '(:session :title))))
+              ((stringp title))
+              ((not (string-blank-p title))))
+    title))
 
 (defun agent-shell-studio-agent--preserve-label-on-restart (original &rest args)
   "Call ORIGINAL with ARGS and transfer Studio metadata across a restart.

@@ -12,6 +12,7 @@
 (require 'agent-shell-studio-core)
 (require 'agent-shell-studio-rows)
 (require 'agent-shell-studio-repository)
+(require 'agent-shell-studio-worktrees)
 (require 'agent-shell-studio-card)
 (require 'agent-shell-studio-agent)
 (require 'agent-shell-studio-git)
@@ -162,10 +163,67 @@ WORKSPACE-ID selects a provider membership for a shared child buffer."
        (or (provided-mode-derived-p (buffer-local-value 'major-mode buffer) 'agent-shell-mode)
            (buffer-local-value 'agent-shell-studio--registered-workspace-id buffer))))
 
+(defvar agent-shell-studio--git-placeholders (make-hash-table :test #'equal)
+  "Checkout -> its placeholder, so a placeholder is the same object each time.")
+
+(defun agent-shell-studio--git-placeholder (checkout)
+  "Return the placeholder that stands for CHECKOUT's Git tab until Magit opens."
+  (or (gethash checkout agent-shell-studio--git-placeholders)
+      (puthash checkout (list 'agent-shell-studio-git-placeholder checkout)
+               agent-shell-studio--git-placeholders)))
+
+(defun agent-shell-studio--git-placeholder-p (object)
+  "Whether OBJECT is a Git tab placeholder."
+  (eq (car-safe object) 'agent-shell-studio-git-placeholder))
+
+(defun agent-shell-studio--git-child-p (object)
+  "Whether OBJECT is a Git child: a live Magit buffer or a placeholder."
+  (or (agent-shell-studio--git-placeholder-p object)
+      (agent-shell-studio--magit-child-p object)))
+
+(defun agent-shell-studio--worktree-status-display (status)
+  "Return the label and face for a scanned worktree STATUS."
+  (pcase status
+    ('clean '("Clean" . success))
+    ('modified '("Modified" . warning))
+    ('rebasing '("Rebasing" . font-lock-keyword-face))
+    ('merging '("Merging" . font-lock-keyword-face))
+    ('reverting '("Reverting" . font-lock-keyword-face))
+    ('cherry-picking '("Cherry-pick" . font-lock-keyword-face))
+    (_ '("Unavailable" . warning))))
+
+(defun agent-shell-studio--placeholder-rows (worktrees git-rows)
+  "Return placeholder Git rows for the WORKTREES that have no row in GIT-ROWS.
+A worktree read gives each its branch and status."
+  (when (consp worktrees)
+    (cl-loop for (checkout branch status) in worktrees
+             unless (seq-find (lambda (row)
+                                (agent-shell-studio--same-checkout-p
+                                 (agent-shell-studio--git-row-checkout row) checkout))
+                              git-rows)
+             do (unless (gethash checkout agent-shell-studio--checkout-order)
+                  (puthash checkout (cl-incf agent-shell-studio--checkout-order-next)
+                           agent-shell-studio--checkout-order))
+             and collect (pcase-let ((`(,text . ,face)
+                                      (agent-shell-studio--worktree-status-display status)))
+                           (agent-shell-studio--make-git-row
+                            :buffer (agent-shell-studio--git-placeholder checkout)
+                            :branch branch :status text :face face :divergence ""
+                            :checkout checkout))
+             into rows
+             finally return rows)))
+
+(defun agent-shell-studio--same-checkout-p (a b)
+  "Whether checkout directories A and B are the same."
+  (and (stringp a) (stringp b)
+       (equal (file-name-as-directory (abbreviate-file-name (expand-file-name a)))
+              (file-name-as-directory (abbreviate-file-name (expand-file-name b))))))
+
 (defun agent-shell-studio--children (fields)
-  "Return every selectable Agent and Git child of FIELDS in display order."
+  "Return every selectable Agent and Git child of FIELDS in display order.
+Git children include placeholders for worktrees without Magit buffers."
   (append (mapcar #'agent-shell-studio--shell-row-buffer (agent-shell-studio--workspace-row-shells fields))
-          (mapcar #'agent-shell-studio--git-row-buffer (agent-shell-studio--workspace-row-magits fields))))
+          (mapcar #'agent-shell-studio--git-row-buffer (agent-shell-studio--workspace-row-git-children fields))))
 
 (defun agent-shell-studio--default-magit (entries id)
   "Return the remembered live Magit buffer for ID in ENTRIES.
@@ -175,8 +233,8 @@ Honour a deliberately empty role."
     (let ((buffers (mapcar #'agent-shell-studio--git-row-buffer (agent-shell-studio--workspace-row-magits fields))))
       (agent-shell-studio--preferred-child id (seq-filter #'buffer-live-p buffers) agent-shell-studio--last-magit))))
 
-(defvar-local agent-shell-studio--family-generation agent-shell-studio-repository--generation
-  "Repository generation in which transient family keys were last migrated.")
+(defvar agent-shell-studio--family-generation agent-shell-studio-repository--generation
+  "Repository generation reflected by live workspace preferences.")
 
 (defun agent-shell-studio--regroup-live-workspaces ()
   "Move live workspace preferences to newly discovered Git families.
@@ -203,15 +261,18 @@ The earliest card order survives; main checkout preferences win conflicts."
         (t (< (gethash a agent-shell-studio--checkout-order 0)
               (gethash b agent-shell-studio--checkout-order 0)))))
 
-(defun agent-shell-studio--sort-magits (buffers family)
+(defun agent-shell-studio--sort-magits (buffers family &optional checkout)
   "Sort Git BUFFERS by FAMILY's manual order, then normal checkout order.
-Manual order is independent of Agent order and can move the main checkout."
-  (let ((order (gethash family agent-shell-studio--magit-order)))
+Manual order is independent of Agent order and can move the main checkout.
+CHECKOUT returns an item's checkout, by default `agent-shell-studio--checkout',
+so Git rows can be sorted too."
+  (let ((order (gethash family agent-shell-studio--magit-order))
+        (checkout (or checkout #'agent-shell-studio--checkout)))
     (cl-stable-sort
      buffers
      (lambda (a b)
-       (let* ((a (agent-shell-studio--checkout a))
-              (b (agent-shell-studio--checkout b))
+       (let* ((a (funcall checkout a))
+              (b (funcall checkout b))
               (i (seq-position order a #'equal))
               (j (seq-position order b #'equal)))
          (cond ((and i j) (< i j))
@@ -269,6 +330,46 @@ for a vanished checkout.  Never contact a remote host during collection."
                       (file-error nil))
                     agent-shell-studio--magit-fields-cache)))))
 
+(defun agent-shell-studio--family-worktrees (id checkouts)
+  "Return the worktrees of workspace ID with CHECKOUTS, as far as they are known.
+See `agent-shell-studio-worktrees-get'.  Virtual workspaces, workspaces
+outside Git, and remote ones have none: an Agent of a virtual workspace
+working in a checkout does not bring that repository's Git tabs along."
+  (unless (agent-shell-studio--virtual-workspace-p id)
+    (when-let* ((context (seq-some #'agent-shell-studio-repository-context checkouts)))
+      (agent-shell-studio-worktrees-get id (plist-get context :checkout)))))
+
+(defvar agent-shell-studio--known-families (make-hash-table :test #'equal)
+  "A checkout of each Git family seen this session, keyed by family ID.
+A family stays in the sidebar after its last Agent and Magit buffer
+close, with a placeholder Git tab for each worktree, until a worktree
+read finds none or none of its checkouts is left.")
+
+(defun agent-shell-studio--retained-families (table)
+  "Add to TABLE the known Git families it lacks that still have worktrees.
+When the remembered checkout was removed or moved, the family is read
+from another checkout its last read found, the main one first, or else
+from its ID: the main checkout or a bare repository's Git directory.
+Once a read from the Git directory finds a checkout, that one is kept."
+  (maphash (lambda (id checkout)
+             (unless (gethash id table)
+               (let ((gone (not (file-directory-p checkout)))
+                     (usable (seq-find #'file-directory-p
+                                       (append (unless (equal checkout id) (list checkout))
+                                               (mapcar #'car (agent-shell-studio-worktrees-cached id))
+                                               (list id)))))
+                 (unless (equal usable checkout)
+                   (setq checkout usable)
+                   (when checkout (puthash id checkout agent-shell-studio--known-families)))
+                 ;; The last read still lists the removed or moved checkout.
+                 (when (and gone checkout) (agent-shell-studio-worktrees-invalidate id)))
+               (if (null checkout)
+                   (remhash id agent-shell-studio--known-families)
+                 ;; A read still under way keeps the family too.
+                 (when (agent-shell-studio-worktrees-get id checkout)
+                   (puthash id (list nil nil) table)))))
+           agent-shell-studio--known-families))
+
 (defvar agent-shell-studio--status-log (make-hash-table :test #'eq :weakness 'key)
   "Last observed status for each Agent Shell buffer.
 A transition from Working to Ready can mark an unseen completion.")
@@ -310,7 +411,8 @@ is displayed.  Duration is the current or last turn in seconds."
        :permissions (agent-shell-studio-agent--count-pending-permissions buf)
        :done (and (gethash buf agent-shell-studio--unseen-done) t)
        :duration (agent-shell-studio-agent--get-turn-duration buf status)
-       :usage (agent-shell-studio-agent--get-context-usage buf)))))
+       :usage (agent-shell-studio-agent--get-context-usage buf)
+       :session-title (agent-shell-studio-agent--get-session-title buf)))))
 
 (defvar-local agent-shell-studio--restored-memberships nil
   "Memberships from the last slot, used only when no provider supplies them.")
@@ -654,8 +756,7 @@ are separate top-level tabs."
     (if (= ia ib) (string< a b) (< ia ib))))
 
 (defun agent-shell-studio--entries ()
-  "Collect ordered workspace headers with their Agent and Git children.
-Each Git child is [BUFFER BRANCH STATUS FACE AHEAD-BEHIND CHECKOUT]."
+  "Return ordered workspace IDs paired with their current display rows."
   (let ((agent-shell-studio-repository--collection-names (make-hash-table :test #'equal))
         (table (make-hash-table :test #'equal))
         (git-children (make-hash-table :test #'eq)))
@@ -687,6 +788,7 @@ Each Git child is [BUFFER BRANCH STATUS FACE AHEAD-BEHIND CHECKOUT]."
         (dolist (buf (seq-filter #'buffer-live-p (if (listp shells) shells (list shells))))
           (dolist (id (agent-shell-studio-shell-workspace-ids buf))
             (add id buf :agent-shell (agent-shell-studio--checkout buf id))))))
+    (agent-shell-studio--retained-families table)
     (unless (eql agent-shell-studio--family-generation agent-shell-studio-repository--generation)
       (agent-shell-studio--regroup-live-workspaces)
       (setq agent-shell-studio--family-generation agent-shell-studio-repository--generation))
@@ -716,18 +818,38 @@ Each Git child is [BUFFER BRANCH STATUS FACE AHEAD-BEHIND CHECKOUT]."
                                  id shell-bufs agent-shell-studio--last-shell
                                  (and active agent-shell-studio--selected-shell)))
                 (git-fields (mapcar (lambda (buffer) (gethash buffer git-children)) magits))
-
                 (checkouts (delete-dups
-                            (mapcar #'agent-shell-studio--checkout (append magits shell-bufs)))))
+                            (mapcar #'agent-shell-studio--checkout (append magits shell-bufs))))
+                worktrees)
            (setq checkouts (sort checkouts (lambda (a b) (agent-shell-studio--checkout-lessp a b id))))
            (when active (setq agent-shell-studio--selected-shell selected-shell))
            (when selected-shell (puthash id selected-shell agent-shell-studio--last-shell))
            (cond (selected-magit (puthash id selected-magit agent-shell-studio--last-magit))
                  ((gethash id agent-shell-studio--last-magit) (remhash id agent-shell-studio--last-magit)))
+           (setq worktrees
+                 (if checkouts
+                     (agent-shell-studio--family-worktrees id checkouts)
+                   ;; An idle family is read from where it was last seen,
+                   ;; which may be a bare repository with no working tree.
+                   (when-let* ((known (gethash id agent-shell-studio--known-families)))
+                     (agent-shell-studio-worktrees-get id known))))
+           ;; Remember the family while its first read is still pending,
+           ;; so closing its last buffer meanwhile keeps the card.
+           (if worktrees
+               (puthash id (or (car checkouts) (gethash id agent-shell-studio--known-families))
+                        agent-shell-studio--known-families)
+             (remhash id agent-shell-studio--known-families))
            (cons id (agent-shell-studio--make-workspace-row
-                     :selected-magit selected-magit
                      :shells shells :selected-shell (and active selected-shell)
-                     :selected-p active :magits git-fields :checkouts checkouts))))
+                     :selected-p active :magits git-fields :selected-magit selected-magit :checkouts checkouts
+                     :worktrees worktrees
+                     :git-children
+                     (if-let* ((placeholders (agent-shell-studio--placeholder-rows
+                                              worktrees git-fields)))
+                       (agent-shell-studio--sort-magits
+                        (append git-fields placeholders) id
+                        #'agent-shell-studio--git-row-checkout)
+                       git-fields)))))
        (sort ids #'agent-shell-studio-project-lessp)))))
 
 (provide 'agent-shell-studio-model)
