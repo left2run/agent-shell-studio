@@ -13,6 +13,7 @@
 ;; A workspace saves at most one Magit directory, its selected Git tab
 ;; (or its first one when the selection is deliberately empty): every
 ;; worktree already has a Git tab, so the others open on demand.
+;; Optional :git-tab-order stores presentation paths independently of Magit.
 ;; At the sidebar boundary, records instead contain ordered :agent-shells
 ;; and a :selected-agent-ordinal.  These records are not a disk schema.
 
@@ -206,6 +207,9 @@ Duplicate keys are rejected."
                    (agent-shell-studio-state--valid-workspace-title-p (plist-get record :title)))
         (error "Invalid title in workspace %s" id)))
     (unless (agent-shell-studio-state--unique-list-p
+             (plist-get record :git-tab-order) #'agent-shell-studio-state--saved-directory-p)
+      (error "Invalid Git tab order in workspace %s" id))
+    (unless (agent-shell-studio-state--unique-list-p
              (plist-get record :hidden) (lambda (r) (memq r agent-shell-studio-state--roles)))
       (error "Invalid hidden roles in workspace %s" id))))
 
@@ -259,7 +263,7 @@ Duplicate keys are rejected."
       (unless (agent-shell-studio-state--exact-plist-p
                record '(:id :directory :layout :agent-keys :selected-agent-key
                         :magit-directories :selected-magit-directory :terminal-directories)
-               '(:title :hidden))
+               '(:title :hidden :git-tab-order))
         (error "Invalid workspace record: %S" record))
       (agent-shell-studio-state--validate-metadata record ids)
       (let ((id (plist-get record :id)) (keys (plist-get record :agent-keys))
@@ -275,7 +279,7 @@ Duplicate keys are rejected."
           (error "Invalid selected agent in workspace %s: %S" id selected))
         (agent-shell-studio-state--validate-dirs record magits (plist-get record :terminal-directories)
                                                 owners)
-        (unless (or keys magits)
+        (unless (or keys magits (plist-get record :git-tab-order))
           (error "No serialisable components in workspace %s" id))))
     (maphash (lambda (key _) (unless (gethash key used) (error "Unreferenced agent: %s" key)))
              agents))
@@ -283,7 +287,7 @@ Duplicate keys are rejected."
 
 (defun agent-shell-studio-state--meta (record)
   "Copy the identity and presentation fields of RECORD."
-  (cl-loop for key in '(:id :directory :layout :title :hidden)
+  (cl-loop for key in '(:id :directory :layout :title :hidden :git-tab-order)
            when (plist-member record key) append (list key (plist-get record key))))
 
 (defun agent-shell-studio-state--slot-from-records (records layout &optional compact-role)
@@ -295,7 +299,7 @@ distinct even if their directories and config or session IDs are equal."
       (unless (agent-shell-studio-state--exact-plist-p
                record '(:id :directory :layout :agent-shells :selected-agent-ordinal
                         :magit-directories :selected-magit-directory :terminal-directories)
-               '(:title :hidden))
+               '(:title :hidden :git-tab-order))
         (error "Invalid sidebar record: %S" record))
       (let ((ordinal (plist-get record :selected-agent-ordinal)) refs)
         (dolist (entry (plist-get record :agent-shells))
@@ -392,7 +396,7 @@ distinct even if their directories and config or session IDs are equal."
   (unless (agent-shell-studio-state--exact-plist-p
            descriptor
            '(:id :directory :layout :agent-buffers :magit-buffers :terminal-directories)
-           '(:selected-agent :selected-magit :title))
+           '(:selected-agent :selected-magit :title :git-tab-order))
     (error "Invalid workspace capture descriptor: %S"
            descriptor))
   (unless (and (stringp (plist-get descriptor :id))
@@ -409,6 +413,9 @@ distinct even if their directories and config or session IDs are equal."
     (error "Invalid captured workspace layout"))
   (unless (proper-list-p (plist-get descriptor :agent-buffers))
     (error "Invalid captured Agent Shell buffer list"))
+  (unless (agent-shell-studio-state--unique-list-p
+           (plist-get descriptor :git-tab-order) #'agent-shell-studio-state--saved-directory-p)
+    (error "Invalid captured Git tab order"))
   (dolist (buffer (plist-get descriptor :agent-buffers))
     (unless (buffer-live-p buffer)
       (error "Captured Agent Shell buffer is not live")))
@@ -451,7 +458,7 @@ distinct even if their directories and config or session IDs are equal."
                                      (if cache (puthash buffer value cache) value))))))
             (when (eq buffer (plist-get descriptor :selected-agent)) (setq ordinal (length shells)))
             (push entry shells))))
-      (when (or shells magits)
+      (when (or shells magits (plist-get descriptor :git-tab-order))
         (append (list :id id :directory dir :layout (plist-get descriptor :layout)
                       :agent-shells (nreverse shells) :selected-agent-ordinal
                       (if (plist-member descriptor :selected-agent) ordinal (and shells 0))
@@ -460,6 +467,8 @@ distinct even if their directories and config or session IDs are equal."
                       :terminal-directories term-dirs)
                 (when-let* ((title (plist-get descriptor :title)))
                   (list :title (substring-no-properties title)))
+                (when-let* ((order (plist-get descriptor :git-tab-order)))
+                  (list :git-tab-order order))
                 (when hidden (list :hidden hidden)))))))
 
 (defun agent-shell-studio-state--terminal-owner (dir records)

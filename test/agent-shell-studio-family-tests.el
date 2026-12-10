@@ -681,8 +681,7 @@ Magit itself accepts the bare directory, which has no working tree."
                      (list a b c))))))
 
 (ert-deftest workspace-family/manual-magit-order-round-trips-state ()
-  "A slot saves only the selected Git tab; both selections still round-trip.
-Manual Git order is not saved: Git tabs follow checkout order after a restore."
+  "A slot restores manual Git order independently of its one selected Git tab."
   (wmft--with-family
     (setq agent-shell-studio-card--entries (agent-shell-studio--entries))
     (agent-shell-studio--select main b t)
@@ -707,14 +706,14 @@ Manual Git order is not saved: Git tabs follow checkout order after a restore."
         (cl-loop for buffer in (list a b c) for ordinal from 0
                  do (agent-shell-studio-restore-shell main buffer ordinal))
         (agent-shell-studio-restore-selection saved)
-        (should (equal (mapcar (lambda (mf) (aref mf 0))
+        (should (equal (mapcar #'agent-shell-studio--git-row-buffer
                               (agent-shell-studio--workspace-row-magits (cdar agent-shell-studio-card--entries)))
-                       (list g h)))
+                       (list h g)))
         (should (eq agent-shell-studio--selected-shell b))
         (should (eq (agent-shell-studio--default-magit agent-shell-studio-card--entries main) g)))
       ;; A slot without saved Git order restores defaults only for its own family.
       (puthash "unrelated" '("/keep/") agent-shell-studio--magit-order)
-      (agent-shell-studio-restore-workspaces-begin (list (wmt--workspace-record main main :magit-directories nil)))
+      (agent-shell-studio-restore-workspaces-begin (list (wmt--workspace-record main main)))
       (should-not (gethash main agent-shell-studio--magit-order))
       (should (equal (gethash "unrelated" agent-shell-studio--magit-order) '("/keep/"))))))
 
@@ -1650,6 +1649,43 @@ The third, second/, has no Magit buffer and is modified."
     (should-not (agent-shell-studio--family-worktrees
                  agent-shell-studio--temporary-workspace-id (list main)))
     (should (consp (agent-shell-studio--family-worktrees id (list main))))))
+
+(ert-deftest workspace-family/idle-git-order-restores-surviving-placeholders ()
+  "Restore an idle project's manual order without opening Magit for any checkout."
+  (wmft--with-worktrees
+    (let ((agent-shell-studio-state-directory (concat root "slots/"))
+          (agent-shell-studio-worktree-status-interval nil)
+          (agent-shell-studio-worktrees--jobs (make-hash-table :test #'equal))
+          (agent-shell-studio-worktrees-updated-hook nil)
+          (new (concat root "new/")))
+      (agent-shell-studio-mode)
+      (setq agent-shell-studio-card--entries (agent-shell-studio--entries))
+      (agent-shell-studio--select id g t)
+      (agent-shell-studio-move-magit-down)
+      (agent-shell-studio-move-magit-down)
+      (dolist (buf (list g h)) (with-current-buffer buf (setq major-mode 'fundamental-mode)))
+      (cl-letf (((symbol-function 'agent-shell-buffers) (lambda (&rest _) nil))
+                ((symbol-function 'agent-shell-studio-terminal-for-directory) #'ignore))
+        (agent-shell-studio-state-save "idle")
+        (should (equal (plist-get (car (plist-get (agent-shell-studio-state--read "idle") :workspaces))
+                                  :git-tab-order)
+                       (list wt wt2 main)))
+        (wmft--git main "worktree" "remove" (directory-file-name wt))
+        (wmft--git main "worktree" "add" "--quiet" "-b" "new" new)
+        (clrhash agent-shell-studio--magit-order)
+        (clrhash agent-shell-studio--known-families)
+        (clrhash agent-shell-studio-worktrees--cache)
+        (let ((agent-shell-studio-worktrees-enabled t)
+              (agent-shell-studio-global-mode t)
+              (agent-shell-studio-state--restore-job nil))
+          (agent-shell-studio-state-restore "idle")
+          (should-not agent-shell-studio-state--restore-job)
+          (wmft--await-worktrees id)
+          (let ((children (agent-shell-studio--workspace-row-git-children (cdr (assoc id (agent-shell-studio--entries))))))
+            (should (equal (mapcar #'agent-shell-studio--git-row-checkout children)
+                           (list wt2 main new)))
+            (should (cl-every (lambda (row) (agent-shell-studio--git-placeholder-p
+                                             (agent-shell-studio--git-row-buffer row))) children))))))))
 
 (ert-deftest workspace-family/worktrees-without-magit-get-placeholder-tabs ()
   "A worktree without a Magit buffer gets a dimmed Git tab that opens Magit."

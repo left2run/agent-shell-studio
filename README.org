@@ -170,11 +170,11 @@ active agent. A matching conversation already open in another checkout is
 left there, and the restore report names its directory.
 Saving uses the invoking frame's Agent and Git selections on its active
 card. A deliberately empty selection stays empty across saves and restores.
-A slot keeps only each card's selected Git tab: every worktree already has
-a Git tab that opens Magit when you select it. If that worktree has since
-been removed, restoring opens Magit for the repository's main checkout
-instead (or, for a bare repository, its first remaining worktree). Manual
-Git tab order is not saved.
+Restoring a slot reopens at most one Magit buffer per workspace. If the
+selected worktree has been removed, Studio opens the main checkout or,
+for a bare repository, its first remaining worktree. A slot also remembers
+the order of Git tabs you moved. Surviving tabs keep their order and new
+worktrees follow them. Restoring the order alone leaves Magit closed.
 
 While Studio is enabled, it checks Agent Shell workers in this Emacs
 instance before opening a provider session. Studio matches configurations

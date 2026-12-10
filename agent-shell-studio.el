@@ -262,12 +262,19 @@ Magit workspace, then the containing repository family."
              (magits (mapcar #'agent-shell-studio--git-row-buffer (agent-shell-studio--workspace-row-magits fields)))
              (agent (agent-shell-studio--capture-child id :agent-buffer agents agent-shell-studio--last-shell))
              (magit (agent-shell-studio--capture-child id :magit-buffer magits agent-shell-studio--last-magit))
+             (manual-order (gethash id agent-shell-studio--magit-order))
              (dir (agent-shell-studio--selection-dir id agent)))
         (when (and dir (not (equal id agent-shell-studio--temporary-workspace-id)))
           (append
            (list :id id :directory dir :layout (or (gethash id agent-shell-studio--layout-overrides) :default)
                  :agent-buffers agents :magit-buffers magits :terminal-directories nil
                  :selected-agent agent :selected-magit magit)
+           (when manual-order
+             (let ((paths (mapcar #'agent-shell-studio--git-row-checkout
+                                  (agent-shell-studio--workspace-row-git-children fields))))
+               ;; Before the first scan, only open tabs are visible.
+               (list :git-tab-order (if (consp (agent-shell-studio--workspace-row-worktrees fields))
+                                        paths (delete-dups (append manual-order paths))))))
            (when-let* ((title (gethash id agent-shell-studio--titles)))
              (list :title title))))))
     (agent-shell-studio--live-entries))))
@@ -339,16 +346,20 @@ order, including the ephemeral Temporary workspace."
     (clrhash agent-shell-studio--restore-records)
     (clrhash agent-shell-studio--restore-selected-agents)
     (dolist (record workspaces)
-      (let ((id (plist-get record :id)))
+      (let ((id (plist-get record :id))
+            (order (plist-get record :git-tab-order)))
         (puthash id record agent-shell-studio--restore-records)
-        (if-let* ((directories (plist-get record :magit-directories)))
-            (puthash id
-                     (mapcar (lambda (directory)
-                               (or (plist-get (agent-shell-studio-repository-context directory) :checkout)
-                                   (agent-shell-studio--canonical-dir directory)))
-                             directories)
-                     agent-shell-studio--magit-order)
+        (if order (puthash id order agent-shell-studio--magit-order)
           (remhash id agent-shell-studio--magit-order))
+        ;; Idle Git families need a starting path for the worktree scanner.
+        (when (and order (not (plist-get record :magit-directories)) (not (plist-get record :agent-shells))
+                   (file-name-absolute-p id) (not (file-remote-p id)))
+          (when-let* ((root (or (and (file-directory-p id) id)
+                                (seq-some (lambda (dir)
+                                            (unless (file-remote-p dir)
+                                              (agent-shell-studio-state--family-checkout dir id)))
+                                          order))))
+            (puthash id root agent-shell-studio--known-families)))
         (if-let* ((title (plist-get record :title)))
             (puthash id (substring-no-properties title) agent-shell-studio--titles)
           (remhash id agent-shell-studio--titles))

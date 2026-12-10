@@ -347,7 +347,7 @@
            "family"
            (wmt--workspace-state
             (list (wmt--workspace-record
-                   main main :layout "Rows"
+                   main main :layout "Rows" :git-tab-order (list linked main)
                    :terminal-directories (list linked main)
                    :agent-shells (list (list :config-id 'local :session-id nil :directory linked))))))
           (agent-shell-studio-register-terminal-backend
