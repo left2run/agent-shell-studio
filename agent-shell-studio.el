@@ -26,6 +26,7 @@
 (defvar agent-shell-studio-global-mode)
 (defvar agent-shell-studio-relocate-finished-hook)
 (autoload 'agent-shell-studio-relocate "agent-shell-studio-relocate" nil t)
+(autoload 'agent-shell-studio-manage-queue "agent-shell-studio-queue" nil t)
 
 ;;; --- Mode & keymap ----------------------------------------------
 
@@ -62,6 +63,7 @@
     (define-key map (kbd "m")       #'agent-shell-studio-set-mode)
     (define-key map (kbd "M")       #'agent-shell-studio-set-model)
     (define-key map (kbd "N")       #'agent-shell-studio-rename)
+    (define-key map (kbd "Q")       #'agent-shell-studio-manage-queue)
     (define-key map (kbd "C-c C-c") #'agent-shell-studio-interrupt)
     (define-key map (kbd "t")       #'agent-shell-studio-view-traffic)
     (define-key map (kbd "l")       #'agent-shell-studio-toggle-logging)
@@ -114,6 +116,7 @@ Inherits refresh/help/scroll keys from `agent-shell-studio-card-mode-map'.")
                               ("S/R/D" . "Save / restore / delete a workspace slot")
                               ("TAB" . "Collapse/expand others")
                               ("/"   . "Search tabs")
+                              ("Q"   . "Manage queued prompts")
                               ("g"   . "Refresh including Git")
                               ("c"   . "New shell")
                               ("o"   . "Open directory")

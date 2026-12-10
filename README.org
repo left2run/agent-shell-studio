@@ -252,6 +252,15 @@ Restoration uses the backend configured on the restoring machine.
 
 * Send to an agent
 
+Press =Q= in the sidebar or run =M-x agent-shell-studio-manage-queue= to
+manage the selected agent's pending prompts. With Helm, =C-z= previews the
+full text, =RET= restores it to input for editing, =M-RET= copies and steers
+it into the running turn, and =DEL= removes it. A steered prompt leaves
+the queue, and its text stays in the kill ring. =TAB= also offers copying,
+editing in place, and moving prompts up, down, first, or last. Without Helm,
+choose a prompt and an action with ordinary completion. A changed queue
+requires a fresh selection, and restoring a prompt preserves existing drafts.
+
 From an editor buffer, send a region or file to the agent shown in the
 current frame's layout. Send Region, Send File and Send DWIM use the
 visible agent's pane rather than replacing the editor. If the layout

@@ -357,6 +357,42 @@ request a fresh ID once.  RETRIED prevents a misbehaving provider looping."
   (or (and (derived-mode-p 'agent-shell-viewport-edit-mode) (not (string-blank-p (buffer-string))))
       (not (string-blank-p (or (map-elt agent-shell-viewport--compose-snapshot :content) "")))))
 
+(defun agent-shell-studio-compat--pending-prompts ()
+  "Return the current shell's pending prompts."
+  (map-elt agent-shell--state :pending-prompts))
+
+(defun agent-shell-studio-compat--set-pending-prompts (prompts)
+  "Replace the current shell's pending queue with PROMPTS."
+  (map-put! agent-shell--state :pending-prompts prompts))
+
+(defun agent-shell-studio-compat--prompt-text (prompt)
+  "Expand folded regions of PROMPT for reading, copying or editing."
+  (substring-no-properties (agent-shell--expand-truncated-regions prompt)))
+
+(defun agent-shell-studio-compat--edit-prompt (prompt)
+  "Read an edited PROMPT using Agent Shell's prompt minibuffer."
+  (agent-shell--prompt-queue-read :initial (agent-shell-studio-compat--prompt-text prompt)))
+
+(defun agent-shell-studio-compat--restore-prompt (prompt)
+  "Put PROMPT back in the current shell's input or Compose for editing."
+  (let ((shell (current-buffer)))
+    (if-let* ((start (agent-shell--prompt-input-start)))
+        (progn
+          (unless (string-blank-p (buffer-substring-no-properties start (point-max)))
+            (user-error "Shell input already contains a draft"))
+          (pop-to-buffer shell)
+          (goto-char (point-max))
+          (insert prompt))
+      (when-let* ((view (agent-shell-studio-compat--viewport shell))
+                  ((with-current-buffer view (agent-shell-studio-compat--compose-draft-p))))
+        (user-error "Compose already contains a draft"))
+      (unless (agent-shell-viewport--show-buffer :shell-buffer shell :append prompt :edit t)
+        (user-error "Could not restore the queued prompt to Compose")))))
+
+(defun agent-shell-studio-compat--steer-prompt (prompt)
+  "Send PROMPT to the running turn after the queue picker has confirmed it."
+  (agent-shell-experimental--send-steering :state agent-shell--state :prompt prompt))
+
 (defun agent-shell-studio-compat--recover-viewport (shell)
   "Make this displaced viewport's draft editable without an owner named SHELL."
   (save-restriction
