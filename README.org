@@ -39,6 +39,12 @@ can reorder workspaces with =M-n= / =M-p= and Git tabs with =C-M-S-n= /
 the conversation name to follow the agent's current session title in the
 sidebar and jump picker. A slot saves only the name you assigned.
 
+Right-click a workspace, agent, or Git tab for its common actions. The
+menu acts on the tab under the pointer. Opening it preserves your
+selection. You can rename another agent or start one directly in an
+unopened checkout. Right-click a section heading or empty space for sidebar
+commands such as search and refresh. =S-<f10>= opens the same menu at point.
+
 Every worktree of a Git project has a Git tab, opened or not; selecting
 an inactive one opens Magit for it. A project stays in the sidebar after
 its last Agent and Magit buffer close. Opening it reopens Magit for its
@@ -325,6 +331,52 @@ Return one record per workspace with =:id=, =:directory=, =:layout=,
 =:agent-buffers=, =:magit-buffers=, and =:terminal-directories=.
 Use =:selected-agent= or =:selected-magit= to choose a buffer.
 An explicit =nil= saves an empty selection.
+
+** Sidebar context menus
+
+Studio exposes four ordinary Emacs menu keymaps, one for each target.
+Their names are =agent-shell-studio-menu-workspace-map=,
+=agent-shell-studio-menu-agent-map=, =agent-shell-studio-menu-git-map=,
+and =agent-shell-studio-menu-background-map=. Each item has a symbolic
+key, such as =status= or =new-agent=. Use those keys to insert, replace,
+reorder or remove entries in your init file or an extension.
+
+This example adds a command after “Open Magit status” that also works
+on a checkout with no open Magit buffer.
+
+#+begin_src emacs-lisp
+(defun my-studio-copy-checkout ()
+  (interactive)
+  (kill-new (plist-get agent-shell-studio-menu-context :directory)))
+
+(with-eval-after-load 'agent-shell-studio-menu
+  (define-key-after agent-shell-studio-menu-git-map [copy-path]
+    '(menu-item "Copy checkout path" my-studio-copy-checkout) 'status))
+#+end_src
+
+Replace the binding at =[copy-path]= to change its label or command.
+Remove it with =(keymap-unset agent-shell-studio-menu-git-map "<copy-path>" t)=.
+For changes that depend on the clicked tab, add a function taking
+=(menu context)= to =agent-shell-studio-menu-functions=. Each popup
+supplies a fresh copy of the corresponding keymap. For example, this
+extension hides “Open Magit status” when the status buffer is already open.
+
+#+begin_src emacs-lisp
+(defun my-studio-adjust-menu (menu context)
+  (when (and (eq (plist-get context :kind) 'git)
+             (plist-get context :buffer))
+    (keymap-unset menu "<status>" t)))
+
+(add-hook 'agent-shell-studio-menu-functions #'my-studio-adjust-menu)
+#+end_src
+
+Menu commands can read the same target from =agent-shell-studio-menu-context=.
+Its =:kind= is =workspace=, =agent=, =git= or =background=. The plist also
+contains =:window= (the sidebar window), =:workspace-id=, =:directory= and
+=:buffer=. A Git tab always has its checkout directory. Its buffer is nil
+until Magit opens. A workspace header has no buffer, and a virtual
+workspace header has no directory. Agent menus also expose their
+=:status= string, and workspace menus expose =:dismissible=.
 
 * Development
 

@@ -1362,6 +1362,92 @@ The third, second/, has no Magit buffer and is modified."
                 agent-shell-studio-worktrees--cache)
        ,@body)))
 
+(defmacro wmft--with-menu (&rest body)
+  "Run BODY with a rendered sidebar and the editor focused."
+  (declare (indent 0) (debug t))
+  `(wmft--with-worktrees
+     (agent-shell-studio-mode)
+     (setq agent-shell-studio-card--selected-id main
+           agent-shell-studio--selected-shell a)
+     (agent-shell-studio-card-refresh)
+     (switch-to-buffer editor)
+     (let ((sidebar (display-buffer-in-side-window manager '((side . left)))))
+       (cl-flet ((right-click
+                  (pos)
+                  (with-current-buffer manager
+                    (should (eq (key-binding [down-mouse-3]) #'agent-shell-studio-context-menu))
+                    (funcall (key-binding [down-mouse-3])
+                             (list 'down-mouse-3 (list sidebar pos '(5 . 5) 1))))))
+         ,@body))))
+
+(ert-deftest workspace-family/context-menu-renames-the-clicked-agent ()
+  (wmft--with-menu
+    (let ((pos (with-current-buffer manager
+                 (text-property-any (point-min) (point-max) 'agent-shell-studio-shell b)))
+          choice)
+      (cl-letf (((symbol-function 'x-popup-menu) (lambda (&rest _) choice))
+                ((symbol-function 'read-string) (lambda (&rest _) "From the menu")))
+        (dolist (enabled '(nil t))
+          (let ((context-menu-mode enabled))
+            (right-click pos)
+            (should (eq (window-buffer (selected-window)) editor))))
+        (setq choice '(rename))
+        (right-click pos)
+        (should (equal (agent-shell-studio-agent--get-label b) "From the menu"))
+        (should (equal (agent-shell-studio-agent--get-label a) "Main title"))
+        (should (eq (buffer-local-value 'agent-shell-studio--selected-shell manager) a))))))
+
+(ert-deftest workspace-family/context-menu-extends-an-unopened-checkout ()
+  (wmft--with-menu
+    (let ((pos (with-current-buffer manager
+                 (text-property-any (point-min) (point-max) 'agent-shell-studio-magit placeholder)))
+          (choice '(copy-path)) copied launched kind)
+      (let ((agent-shell-studio-menu-functions
+             (list (lambda (menu ctx)
+                     (setq kind (plist-get ctx :kind))
+                     (when (eq (plist-get ctx :kind) 'git)
+                       (should (eq (plist-get ctx :window) sidebar))
+                       (should (equal (plist-get ctx :workspace-id) id))
+                       (should-not (plist-get ctx :buffer))
+                       (define-key menu [copy-path]
+                                   (list 'menu-item "Copy checkout path"
+                                         (lambda () (interactive)
+                                           (setq copied (plist-get agent-shell-studio-menu-context
+                                                                   :directory))))))))))
+        (cl-letf (((symbol-function 'x-popup-menu)
+                   (lambda (_ menu)
+                     (if choice (should (commandp (lookup-key menu (vconcat choice))))
+                       (should-not (lookup-key menu [copy-path])))
+                     choice))
+                  ((symbol-function 'agent-shell-studio-compat--new-shell)
+                   (lambda (directory &rest _) (setq launched directory) nil))
+                  ((symbol-function 'magit-status-setup-buffer)
+                   (lambda (&rest _) (ert-fail "Opened Magit for a non-Magit action"))))
+          (right-click pos)
+          (should (equal copied second))
+          (should-not (lookup-key agent-shell-studio-menu-git-map [copy-path]))
+          (let ((agent-shell-studio-menu-functions nil))
+            (setq choice nil)
+            (right-click pos))
+          (setq choice '(new-agent))
+          (right-click pos)
+          (should (equal launched second))
+          (setq choice nil)
+          (right-click (with-current-buffer manager
+                         (save-excursion (goto-char (point-min)) (search-forward "AGENTS ·"))))
+          (should (eq kind 'background)))))))
+
+(ert-deftest workspace-family/context-menu-opens-magit-in-the-clicked-worktree ()
+  (wmft--with-menu
+    (let ((pos (with-current-buffer manager
+                 (text-property-any (point-min) (point-max) 'agent-shell-studio-magit placeholder))))
+      (cl-letf (((symbol-function 'x-popup-menu) (lambda (&rest _) '(status))))
+        (right-click pos))
+      (let ((opened (window-buffer (selected-window))))
+        (should (eq (buffer-local-value 'major-mode opened) 'magit-status-mode))
+        (push opened buffers)
+        (should (equal (buffer-local-value 'default-directory opened) second))))))
+
 (ert-deftest workspace-family/scan-refreshes-open-git-tab-status ()
   "A worktree scan that sees an outside edit drops the open tab's cached status."
   (wmft--with-worktrees

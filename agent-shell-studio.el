@@ -22,6 +22,7 @@
 (require 'agent-shell-studio-state)
 (require 'agent-shell-studio-render)
 (require 'agent-shell-studio-picker)
+(require 'agent-shell-studio-menu)
 
 (defvar agent-shell-studio-global-mode)
 (defvar agent-shell-studio-relocate-finished-hook)
@@ -32,7 +33,8 @@
 
 (defvar agent-shell-studio-mode-map
   (let ((map (make-sparse-keymap)))
-    (set-keymap-parent map agent-shell-studio-card-mode-map)
+    (set-keymap-parent map (make-composed-keymap agent-shell-studio-menu--bindings
+                                                 agent-shell-studio-card-mode-map))
     ;; Two-level navigation replaces the flat card navigation.
     (define-key map (kbd "C-n")    #'agent-shell-studio-next)
     (define-key map (kbd "C-p")    #'agent-shell-studio-prev)
@@ -86,6 +88,14 @@ Inherits refresh/help/scroll keys from `agent-shell-studio-card-mode-map'.")
 
 (define-derived-mode agent-shell-studio-mode agent-shell-studio-card-mode "Workspaces"
   "Major mode for the Agent Shell Studio workspace sidebar."
+  ;; The global minor mode would otherwise replace the sidebar's right click.
+  (setq-local minor-mode-overriding-map-alist
+              (cons (cons 'context-menu-mode
+                          (make-composed-keymap
+                           agent-shell-studio-menu--bindings
+                           (or (alist-get 'context-menu-mode minor-mode-overriding-map-alist)
+                               context-menu-mode-map)))
+                    minor-mode-overriding-map-alist))
   ;; Leading "%e" is the standard out-of-memory indicator; it also forces
   ;; this list to be processed sequentially.  Without a string first,
   ;; mode-line-format would interpret `(SYMBOL THEN ELSE)' as a
@@ -109,6 +119,7 @@ Inherits refresh/help/scroll keys from `agent-shell-studio-card-mode-map'.")
          :empty-message "No workspaces"
          :help-keys (append '(("RET" . "Enter workspace / focus shell")
                               ("^ / ESC" . "Back to workspaces")
+                              ("S-F10" . "Open tab menu (also right-click)")
                               ("C-n/p, ↑/↓" . "Navigate current level")
                               ("M-n/p" . "Move workspace")
                               ("C-M-S-n/p" . "Move Magit")
@@ -1422,9 +1433,11 @@ Commands invoked outside the sidebar still use the active workspace."
     (user-error "Press RET to enter the highlighted workspace first")))
 
 (defun agent-shell-studio--require-shell ()
-  "Return the selected live shell buffer, or signal a user error."
-  (agent-shell-studio--require-active-workspace)
-  (let ((buf agent-shell-studio--selected-shell))
+  "Return the explicitly targeted or selected live shell, or signal a user error."
+  (let ((buf (if (eq (plist-get agent-shell-studio-menu-context :kind) 'agent)
+                 (plist-get agent-shell-studio-menu-context :buffer)
+               (agent-shell-studio--require-active-workspace)
+               agent-shell-studio--selected-shell)))
     (unless buf
       (user-error "No shell selected"))
     (unless (buffer-live-p buf)
@@ -1435,14 +1448,15 @@ Commands invoked outside the sidebar still use the active workspace."
   "Ask before stopping the selected shell process.
 If no shell is selected, offer to kill the workspace's Magit buffer."
   (interactive)
-  (agent-shell-studio--require-active-workspace)
-  (if agent-shell-studio--selected-shell
+  (if (or (eq (plist-get agent-shell-studio-menu-context :kind) 'agent)
+          agent-shell-studio--selected-shell)
       (let ((buffer (agent-shell-studio--require-shell)))
         (when (yes-or-no-p (format "Kill agent-shell process in %s? "
                                    (buffer-name buffer)))
           (with-current-buffer buffer
             (agent-shell-studio-agent--stop))
           (agent-shell-studio--schedule-refresh 0.1)))
+    (agent-shell-studio--require-active-workspace)
     (when-let* ((entry (assoc agent-shell-studio-card--selected-id agent-shell-studio-card--entries))
                 (mbuf (agent-shell-studio--workspace-row-selected-magit (cdr entry)))
                 ((yes-or-no-p (format "Kill %s? " (buffer-name mbuf)))))
@@ -1460,31 +1474,40 @@ When NO-DISPLAY is non-nil, leave the windows unchanged."
       (user-error "Downloads directory does not exist: %s" dir))
     (agent-shell-studio-compat--new-shell dir nil no-display)))
 
+(defun agent-shell-studio--new-shell-directory (id child frame-context)
+  "Return the launch directory for workspace ID, CHILD and FRAME-CONTEXT."
+  (cond
+   ((eq (plist-get agent-shell-studio-menu-context :kind) 'git)
+    (plist-get agent-shell-studio-menu-context :directory))
+   ((buffer-live-p child) (agent-shell-studio--buffer-dir child id))
+   (t
+    (let* ((context (if (equal id (plist-get frame-context :workspace-id))
+                        frame-context
+                      (agent-shell-studio--selection-context id)))
+           (git (alist-get :magit (plist-get context :role-buffers)))
+           (agent (plist-get context :agent-buffer)))
+      (cond ((buffer-live-p git) (agent-shell-studio--checkout git))
+            ((buffer-live-p agent) (agent-shell-studio--buffer-dir agent id))
+            (t (plist-get context :directory)))))))
+
 (defun agent-shell-studio-new-shell ()
   "Start a fresh agent conversation in the selected child's directory.
 Virtual workspaces use their corresponding Agent Shell constructor."
   (interactive)
-  (agent-shell-studio--require-active-workspace)
-  (let* ((sidebar (and (eq (current-buffer) (agent-shell-studio--buffer))
-                       (eq (current-buffer) (window-buffer (selected-window)))))
-         (target (and sidebar (agent-shell-studio--navigation-target)))
+  (let* ((menu-id (plist-get agent-shell-studio-menu-context :workspace-id))
+         (sidebar (or menu-id (and (eq (current-buffer) (agent-shell-studio--buffer))
+                                   (eq (current-buffer) (window-buffer (selected-window))))))
+         (target (unless menu-id
+                   (agent-shell-studio--require-active-workspace)
+                   (and sidebar (agent-shell-studio--navigation-target))))
          (frame-context (agent-shell-studio-current-selection))
          (frame-id (plist-get frame-context :workspace-id))
-         (id (or (if sidebar (car target) frame-id) (user-error "No project selected")))
+         (id (or menu-id (if sidebar (car target) frame-id) (user-error "No project selected")))
          (new (cond
                ((equal id agent-shell-studio--temporary-workspace-id) (agent-shell-new-temp-shell :no-display t))
                ((equal id agent-shell-studio--downloads-workspace-id) (agent-shell-studio-new-downloads-shell t))
-               (t
-                (agent-shell-studio-compat--new-shell
-                 (if-let* ((child (cdr target)) ((buffer-live-p child)))
-                     (agent-shell-studio--buffer-dir child id)
-                   (let* ((context (if (equal id frame-id) frame-context (agent-shell-studio--selection-context id)))
-                          (git (alist-get :magit (plist-get context :role-buffers)))
-                          (agent (plist-get context :agent-buffer)))
-                     (cond ((buffer-live-p git) (agent-shell-studio--checkout git))
-                           ((buffer-live-p agent) (agent-shell-studio--buffer-dir agent id))
-                           (t (plist-get context :directory)))))
-                 nil t)))))
+               (t (agent-shell-studio-compat--new-shell
+                   (agent-shell-studio--new-shell-directory id (cdr target) frame-context) nil t)))))
     ;; Upstream's default display action is not aware of Studio's editor pane.
     (when (buffer-live-p new)
       (with-current-buffer (agent-shell-studio--buffer)
@@ -1611,7 +1634,10 @@ Keep them all when RECOVERED; otherwise move the checkout's card."
   (interactive)
   (let* ((buffer (agent-shell-studio--require-shell))
          (name (buffer-name buffer))
-         (workspace-id agent-shell-studio-card--selected-id)
+         (workspace-id (or (plist-get agent-shell-studio-menu-context :workspace-id)
+                           agent-shell-studio-card--selected-id))
+         (selected (eq buffer agent-shell-studio--selected-shell))
+         (remembered (eq buffer (gethash workspace-id agent-shell-studio--last-shell)))
          (temporary (agent-shell-studio--temporary-shell-p buffer))
          (order (gethash buffer agent-shell-studio--shell-order)))
     (with-current-buffer buffer
@@ -1622,8 +1648,8 @@ Keep them all when RECOVERED; otherwise move the checkout's card."
         (puthash new-buffer order agent-shell-studio--shell-order))
       (when (and temporary new-buffer)
         (agent-shell-studio--register-temporary-shell new-buffer))
-      (setq agent-shell-studio--selected-shell new-buffer)
-      (when new-buffer
+      (when selected (setq agent-shell-studio--selected-shell new-buffer))
+      (when (and new-buffer (or selected remembered))
         (puthash workspace-id new-buffer agent-shell-studio--last-shell)))
     (agent-shell-studio-refresh)
     (message "Restarted %s" name)))
@@ -1649,6 +1675,12 @@ Keep them all when RECOVERED; otherwise move the checkout's card."
                  (length killed-buffers)
                  (if (= (length killed-buffers) 1) "" "s"))))))
 
+(defun agent-shell-studio--browsed-workspace-id ()
+  "Return the workspace targeted by a menu or by sidebar navigation."
+  (or (plist-get agent-shell-studio-menu-context :workspace-id)
+      (car (agent-shell-studio--navigation-target))
+      (user-error "No workspace selected")))
+
 (defun agent-shell-studio-dismiss-workspace ()
   "Remove the browsed workspace's card when none of its buffers is open.
 A Git project stays in the sidebar after its last Agent and Magit buffer
@@ -1657,8 +1689,7 @@ nothing; the card returns when one of its buffers opens again."
   (interactive)
   (with-current-buffer (or (agent-shell-studio--buffer)
                            (user-error "No workspace selected"))
-    (let* ((id (car (or (agent-shell-studio--navigation-target)
-                        (user-error "No workspace selected"))))
+    (let* ((id (agent-shell-studio--browsed-workspace-id))
            (fields (cdr (assoc id agent-shell-studio-card--entries)))
            (label (agent-shell-studio--workspace-label id)))
       (when (or (agent-shell-studio--workspace-row-shells fields)
@@ -1692,9 +1723,7 @@ WORKSPACE-ONLY targets the browsed workspace, otherwise its selected Agent."
   (with-current-buffer (or (agent-shell-studio--buffer)
                            (user-error "No workspace selected"))
     (if workspace-only
-        (cons 'workspace
-              (car (or (agent-shell-studio--navigation-target)
-                       (user-error "No workspace selected"))))
+        (cons 'workspace (agent-shell-studio--browsed-workspace-id))
       (cons 'agent (agent-shell-studio--require-shell)))))
 
 (defun agent-shell-studio--read-rename-label (&optional workspace-only)
@@ -1792,11 +1821,11 @@ A blank LABEL restores the agent's title.  Use
 (defun agent-shell-studio-promote-project ()
   "Move the selected project straight to the top of the tab list."
   (interactive)
-  (agent-shell-studio--require-active-workspace)
-  (unless agent-shell-studio-card--selected-id
-    (user-error "No project selected"))
   (let ((dirs (mapcar #'car agent-shell-studio-card--entries))
-        (dir agent-shell-studio-card--selected-id))
+        (dir (or (plist-get agent-shell-studio-menu-context :workspace-id)
+                 (progn (agent-shell-studio--require-active-workspace)
+                        agent-shell-studio-card--selected-id)
+                 (user-error "No project selected"))))
     (if (equal dir (car dirs))
         (message "Project already at the top")
       (puthash dir
@@ -1830,18 +1859,23 @@ A blank LABEL restores the agent's title.  Use
 
 ;;; --- Project-level commands ------------------------------------------
 
-(defun agent-shell-studio--selected-magit ()
-  "Magit buffer of the selected project, or signal a user error."
+(defun agent-shell-studio--git-workspace-id ()
+  "Return the active nonvirtual workspace ID for a Git shortcut."
   (agent-shell-studio--require-active-workspace)
-  (when (agent-shell-studio--virtual-workspace-p agent-shell-studio-card--selected-id)
-    (user-error "%s is a virtual workspace without Magit"
-                (agent-shell-studio--workspace-label
-                 agent-shell-studio-card--selected-id)))
-  (or (when-let* ((entry (assoc agent-shell-studio-card--selected-id
-                                agent-shell-studio-card--entries)))
-        (agent-shell-studio--default-magit (list entry) agent-shell-studio-card--selected-id))
-      (user-error "No magit buffer for %s (press s to open one)"
-                  agent-shell-studio-card--selected-id)))
+  (let ((id (or agent-shell-studio-card--selected-id (user-error "No project selected"))))
+    (when (agent-shell-studio--virtual-workspace-p id)
+      (user-error "%s is a virtual workspace without Magit" (agent-shell-studio--workspace-label id)))
+    id))
+
+(defun agent-shell-studio--selected-magit ()
+  "Return the targeted Magit buffer, opening a clicked Git tab on demand."
+  (if (eq (plist-get agent-shell-studio-menu-context :kind) 'git)
+      (or (plist-get agent-shell-studio-menu-context :buffer)
+          (agent-shell-studio--open-git-placeholder
+           (agent-shell-studio--git-placeholder (plist-get agent-shell-studio-menu-context :directory))))
+    (let ((id (agent-shell-studio--git-workspace-id)))
+      (or (agent-shell-studio--default-magit agent-shell-studio-card--entries id)
+          (user-error "No magit buffer for %s (press s to open one)" id)))))
 
 (defun agent-shell-studio--run-in-magit (command)
   "Focus the selected project's magit buffer and call COMMAND."
@@ -1876,19 +1910,12 @@ A blank LABEL restores the agent's title.  Use
 (defun agent-shell-studio-magit-status ()
   "Open (or create) the magit status buffer for the selected project."
   (interactive)
-  (agent-shell-studio--require-active-workspace)
-  (unless agent-shell-studio-card--selected-id
-    (user-error "No project selected"))
-  (when (agent-shell-studio--virtual-workspace-p agent-shell-studio-card--selected-id)
-    (user-error "%s is a virtual workspace without Magit"
-                (agent-shell-studio--workspace-label
-                 agent-shell-studio-card--selected-id)))
-  (magit-status-setup-buffer
-   (expand-file-name
-    (if-let* ((buffer (agent-shell-studio--default-magit
-                       agent-shell-studio-card--entries agent-shell-studio-card--selected-id)))
-        (agent-shell-studio--buffer-dir buffer)
-      agent-shell-studio-card--selected-id)))
+  (let ((dir (if (eq (plist-get agent-shell-studio-menu-context :kind) 'git)
+                 (plist-get agent-shell-studio-menu-context :directory)
+               (let* ((id (agent-shell-studio--git-workspace-id))
+                      (buffer (agent-shell-studio--default-magit agent-shell-studio-card--entries id)))
+                 (if buffer (agent-shell-studio--buffer-dir buffer) id)))))
+    (magit-status-setup-buffer (expand-file-name dir)))
   (agent-shell-studio--schedule-refresh 0.5))
 
 (declare-function magit-toplevel "magit-git" (&optional directory))
