@@ -165,6 +165,7 @@ The derived mode sets `agent-shell-studio-card--spec' in the card buffer."
   (setq header-line-format nil)
   (setq truncate-lines t)
   (setq buffer-read-only t)
+  (setq-local void-text-area-pointer 'arrow)
   ;; Replace the default `$' truncation glyph with a box-drawing corner
   ;; so overlong rows blend into the card border instead of showing a
   ;; bare dollar sign.  (Borrowed from rougier/sidetabs.el.)
@@ -537,13 +538,20 @@ CARDS-HEIGHT to locate the card and its dividers."
       (max 0 (- last (1- visible-rows))))
      (t offset))))
 
+(defun agent-shell-studio-card--mouse-target-id (pos)
+  "Return the card ID a click at POS can activate."
+  (unless (get-text-property pos 'agent-shell-studio-group-label)
+    (get-text-property pos 'tabulated-list-id)))
+
 (defun agent-shell-studio-card--insert-row (row)
-  "Insert ROW, extending its card ID and final face across the newline."
+  "Insert ROW with its mouse pointer, card ID and final face through the newline."
   (let ((start (point))
         (id (and (> (length row) 0) (get-text-property 0 'tabulated-list-id row))))
     (insert row (if (zerop (length row)) "\n"
                   (propertize "\n" 'face (get-text-property (1- (length row)) 'face row))))
-    (when id (put-text-property start (point) 'tabulated-list-id id))))
+    (when id (put-text-property start (point) 'tabulated-list-id id))
+    (put-text-property start (point) 'pointer
+                       (if (agent-shell-studio-card--mouse-target-id start) 'hand 'arrow))))
 
 (defun agent-shell-studio-card--fitting-tail-rows (tail windows)
   "Return how many rows at the end of TAIL fit in all graphical WINDOWS."
@@ -665,7 +673,9 @@ tallest window when help is hidden.  Navigation changes the shared
                   (when (and user-nav sel-pos (= virtual sel-pos))
                     (setq selected-content-line line-start))))
               (when help-active
-                (agent-shell-studio-card--render-help-bubble width help-keys))
+                (let ((start (point)))
+                  (agent-shell-studio-card--render-help-bubble width help-keys)
+                  (put-text-property start (point) 'pointer 'arrow)))
               ;; Pin window-start AND window-point so Emacs's redisplay
               ;; doesn't auto-scroll to keep the cursor visible (it ends
               ;; up past the visible rows after `erase-buffer'+insert,
@@ -799,7 +809,7 @@ callback and scroll the new selection into view."
   "Select and focus the card clicked by mouse EVENT."
   (interactive "e")
   (mouse-set-point event)
-  (when-let* ((id (get-text-property (point) 'tabulated-list-id)))
+  (when-let* ((id (agent-shell-studio-card--mouse-target-id (line-beginning-position))))
     (setq agent-shell-studio-card--selected-id id)
     (when-let* ((spec agent-shell-studio-card--spec)
                 (fn (agent-shell-studio-card-spec-on-select-changed spec)))

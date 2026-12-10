@@ -993,10 +993,10 @@ the jump picker: before the workspace was entered, the frame has no
 Studio pane for it to replace."
   (interactive "e")
   (mouse-set-point event)
-  (let ((shell (or (get-text-property (point) 'agent-shell-studio-shell)
-                   (get-text-property (point) 'agent-shell-studio-magit)))
-        (dir (get-text-property (point) 'tabulated-list-id)))
-    (when (and dir (not (get-text-property (point) 'agent-shell-studio-group-label)))
+  (when-let* ((row (line-beginning-position))
+              (dir (agent-shell-studio-card--mouse-target-id row)))
+    (let ((shell (or (get-text-property row 'agent-shell-studio-shell)
+                     (get-text-property row 'agent-shell-studio-magit))))
       (agent-shell-studio--select dir shell)
       (agent-shell-studio--goto dir :visit shell :header (not shell)))))
 

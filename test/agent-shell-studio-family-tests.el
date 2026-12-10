@@ -796,6 +796,27 @@ Magit itself accepts the bare directory, which has no working tree."
                (lambda (&rest _) (ert-fail "Group label moved focus"))))
       (agent-shell-studio-mouse-select nil))))
 
+(ert-deftest workspace-family/sidebar-pointer-follows-click-targets ()
+  (wmft--with-family
+    (agent-shell-studio-mode)
+    (setq agent-shell-studio-card--selected-id main)
+    (agent-shell-studio-card-refresh)
+    (goto-char (point-min))
+    (should (eq (get-char-property (point) 'pointer) 'arrow)) ; Top padding.
+    (dolist (entry '(("main" . hand) ("AGENTS ·" . arrow) ("GIT ·" . arrow)))
+      (search-forward (car entry))
+      (should (eq (get-char-property (1- (point)) 'pointer) (cdr entry))))
+    (dolist (child (list (cons 'agent-shell-studio-shell a) (cons 'agent-shell-studio-magit g)))
+      (let ((tab (text-property-any (point-min) (point-max) (car child) (cdr child))))
+        (should tab)
+        (should (eq (get-char-property tab 'pointer) 'hand))))
+    (goto-char (point-max))
+    (should (eq (get-char-property (1- (point)) 'pointer) 'arrow)) ; Blank rows.
+    (agent-shell-studio-card-toggle-help)
+    (goto-char (point-min))
+    (search-forward "Navigate")
+    (should (eq (get-char-property (1- (point)) 'pointer) 'arrow))))
+
 (ert-deftest workspace-family/first-click-on-git-tab-shows-it ()
   "Clicking a Git tab before entering its workspace displays and focuses it.
 The frame shows the user's own Magit window, which Studio does not manage,
