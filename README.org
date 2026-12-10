@@ -3,434 +3,75 @@
 Agent Shell Studio organises AI coding sessions, Git worktrees and
 terminals into Emacs workspaces you can save and restore.
 
-A repository and its linked Git worktrees share a workspace card.
-Non-Git directories work too. You can switch Git tabs while keeping
-your conversation open and switch agents without moving your terminal
-away from the selected checkout.
+Keep an Agent Shell conversation beside your editor, review changes in
+Magit and run tests in the same worktree. Arrange the panes to suit
+each project or focus on one at a time. The sidebar shows which agents
+are working, need your input or have finished since you last looked.
 
 * Try it
 
-You need Emacs 29.1 or later, [[https://github.com/xenodium/agent-shell][Agent Shell]] 0.84.1 or later, and
-[[https://magit.vc/][Magit]] 4.0 or later with Git available. Have at least one Agent Shell or
-Magit status buffer open to see a card. No agent service is needed to
-browse an existing Git workspace. Studio does not install agents, set
-credentials, or bind global keys. No other workspace manager, personal
-init file or particular locale is required.
-
-To install a locally built archive, run =make package= (see [[*Development][Development]]),
-then use =M-x package-install-file= on the tar file in =.build/archive/=.
-Install the runtime dependencies in the Emacs profile where you will use
-Studio. To load a source checkout there instead:
+Install [[https://github.com/xenodium/agent-shell][Agent Shell]] 0.84.1+ and [[https://magit.vc/][Magit]] 4.0+ in Emacs 29.1+ and
+make sure Git is on your path. To load Studio from a checkout, add this
+to your init file and evaluate it.
 
 #+begin_src emacs-lisp
 (add-to-list 'load-path "/path/to/agent-shell-studio")
 (require 'agent-shell-studio)
 #+end_src
 
-Run =M-x agent-shell-studio=. Browse with the arrow keys or =C-n= / =C-p=.
-=RET= on a workspace enters it and applies its layout; =RET= on a tab
-focuses that buffer. Press =^= to return to the workspace headers in any
-terminal or graphical Emacs. Graphical Escape also works; the terminal
-Meta prefix is unchanged. =?= shows the sidebar commands. =/= opens the
-jump picker, =g= refreshes the sidebar, and =TAB= toggles collapsing the
-other cards. Agent tabs follow recent prompts; you
-can reorder workspaces with =M-n= / =M-p= and Git tabs with =C-M-S-n= /
-=C-M-S-p=. =N= names a conversation and =n= names the workspace. Clear
-the conversation name to follow the agent's current session title in the
-sidebar and jump picker. A slot saves only the name you assigned.
+For a package install, build the tar file with =make package= (see
+[[#development][Development]]), then select it from =.build/archive/= with
+=M-x package-install-file=.
 
-Right-click a workspace, agent, or Git tab for its common actions. The
-menu acts on the tab under the pointer. Opening it preserves your
-selection. You can rename another agent or start one directly in an
-unopened checkout. Right-click a section heading or empty space for sidebar
-commands such as search and refresh. =S-<f10>= opens the same menu at point.
+Run =M-x agent-shell-studio=. Existing Agent Shell and Magit buffers
+appear automatically. From an empty sidebar, press =o= and choose a Git
+checkout. Studio scans the repository and lists its local worktrees,
+including ones you have never opened in Magit. You can try this without
+an agent account. To start a conversation, select a checkout and press =c=.
 
-Every worktree of a Git project has a Git tab, opened or not; selecting
-an inactive one opens Magit for it. A project stays in the sidebar after
-its last Agent and Magit buffer close. Opening it reopens Magit for its
-first worktree. =x= dismisses such a card without killing anything; it
-returns when one of the project's buffers opens again.
+* In the sidebar
 
-Use =c= for a fresh conversation in the selected checkout, even if your
-usual Agent Shell session strategy is =latest=. In the frame's active
-workspace, the new conversation becomes the target of sends from its editor.
-Creating one for a different workspace through the shared sidebar leaves
-the frame's current workspace in place.
-Use =k= to stop an agent without closing its transcript. Its permission
-buttons and queued prompts no longer act on the session. Pressing Return
-there leaves both transcript and Compose drafts editable, even after
-unloading Studio. To continue, switch to the buffer that owns the session.
-If none does, restore its saved slot or use =M-x agent-shell-resume-session=
-with its session ID.
+| Key         | Action                                              |
+|-------------+-----------------------------------------------------|
+| =↑= / =↓=   | Browse projects or the tabs of an open project      |
+| =RET=       | Enter a project or focus the selected tab           |
+| =^=         | Return to the project list                          |
+| =/=         | Jump to a project, conversation, or worktree        |
+| =Q=         | Edit or reorder the selected agent's queued prompts |
+| =z=         | Toggle between one pane and the workspace layout    |
+| =S= / =R=   | Save or restore a named workspace snapshot          |
+| =g=         | Refresh Git status and discover worktree changes    |
 
-Studio caches both successful local repository lookups and misses. A new
-Magit status buffer lets Studio retry a previously missed checkout. If you
-run =git init= or change worktrees outside Emacs, press =g= to clear the
-cache and reread Git status. Normal redraws reuse cached status; a Magit
-refresh invalidates the affected checkout. Neither fetches from a Git remote.
-
-For local linked worktrees, discovery
-uses the common Git directory when there is no identifiable main checkout.
-The family card keeps the repository name when you switch worktrees; shells
-and terminals still open in the selected working checkout. On Git without
-NUL-delimited worktree listings, discovery tries the older format.
-Remote (TRAMP) checkouts show =Remote= rather than running Git over the
-connection while drawing the sidebar. Explicitly opening or restoring a
-remote checkout can still contact its host.
-
-Loading Studio does not start its global mode. Opening the sidebar or
-invoking an integration starts tracking. Hiding the sidebar stops visual
-polling, not Agent Shell event tracking. Use =M-x agent-shell-studio-global-mode=
-to disable tracking; your shell, editor, and Magit buffers stay open.
-
-While enabled, Studio appends a global rule to =display-buffer-alist=.
-When the selected frame has an editor pane, eligible file buffers
-(including indirect file buffers and Magit file snapshots) can be shown
-there. Earlier display rules retain priority. The rule does not claim
-Agent Shell, Magit UI or terminal buffers, and disabling Studio removes it.
+Right-click a tab for actions on that tab, or use =S-<f10>= at point.
+Press =?= for the full list of sidebar shortcuts.
 
 * Configure
 
-See =M-x customize-group RET agent-shell-studio=. The following example
-puts the sidebar on the left and adds optional global shortcuts. Use =M-G=
-for the Git pane, which currently uses Magit:
-
-#+begin_src emacs-lisp
-(setq agent-shell-studio-side 'left
-      agent-shell-studio-width 55
-      agent-shell-studio-downloads-directory "~/Downloads/")
-(keymap-global-set "M-S" #'agent-shell-studio)
-(keymap-global-set "M-C" #'agent-shell-studio-toggle-compact)
-(keymap-global-set "M-J" #'agent-shell-studio-jump)
-(keymap-global-set "M-A" #'agent-shell-studio-toggle-agent-shell)
-(keymap-global-set "M-E" #'agent-shell-studio-toggle-editor)
-(keymap-global-set "M-G" #'agent-shell-studio-toggle-magit)
-(keymap-global-set "M-T" #'agent-shell-studio-toggle-terminal)
-#+end_src
-
-With these bindings, =M-S= focuses the sidebar, hides it if already
-focused, or opens and focuses it if closed. The four pane shortcuts work
-the same way in a normal layout: press once to focus a visible pane,
-again to hide it, and again to show and focus it. Hiding a pane does
-not kill its buffer or process. Lowercase =M-s= remains the search prefix.
-
-The sidebar width is a preference. At 80 columns the default of 55 opens
-a 30-column sidebar; wider frames allow up to one third of the frame
-until the preference is reached. Studio draws to the actual text area,
-excluding the window divider and fringes. When several frames show the
-sidebar, its shared rows fit the narrowest one. Navigation keeps the
-selected row visible in the shortest one.
-
-The jump picker (=/=) uses Helm automatically if installed; otherwise it
-uses ordinary Emacs completion. Set =agent-shell-studio-jump-use-helm= to
-=nil= to use your normal completion UI even when Helm is installed.
-
-By default, each workspace is followed by its tabs. To group results by
-type instead, set =agent-shell-studio-jump-split-by-type= to =t=. In Helm
-the grouped picker shows Needs Attention first, with the oldest outstanding
-wait or unseen completion at the top. Working and Agent Shells put the most
-recently sent prompt first. Projects follow the newest prompt from any of
-their agents. Git worktrees with changes or an operation in progress come
-first, including unopened tabs. Ties follow sidebar order. Ordinary
-completion puts the workspace headers first.
-
-Nerd Icons and graphical images are optional. Use =v= in the sidebar to
-cycle styles; =C-u v= chooses one. =L= changes one workspace's layout.
-Choose =Rows= to stack all four panes vertically. Resizing never changes
-your preset. In a normal view, a preset that does not fit is not applied.
-
-* Compact view
-
-Press =M-C= with the example bindings, =z= in the sidebar, or run
-=M-x agent-shell-studio-toggle-compact=
-to give one pane the entire area beside the sidebar. For example, press
-=M-T= to show the terminal, then click an Agent tab to replace it with
-that conversation. Clicking a Git tab shows that checkout's Magit status.
-=M-A=, =M-E=, =M-G= and =M-T= switch panes in place; repeating the
-active shortcut focuses the pane instead of hiding it.
-
-Compact stays on in this frame as you switch workspaces. Press =M-C= again
-to restore the current workspace's layout and its normal hidden panes.
-=L= still chooses the underlying layout. If it no longer fits, Studio
-stays in Compact so you can choose another layout or resize the frame.
-Other frames are unaffected. A slot remembers whether its saving frame
-was in Compact and which pane it showed. Restoring it applies that view
-only to the frame doing the restore. If the saved pane is unavailable,
-Compact shows a live Agent or the editor instead. =TAB= still collapses
-cards in the sidebar, and lowercase =M-c= still capitalises a word.
-
-* Slots and virtual workspaces
-
-In the sidebar, =S= saves a named /slot/ (a snapshot of your workspaces),
-=R= restores one, and =D= deletes one after confirmation. Slots default to
-=agent-shell-studio/slots/= under =user-emacs-directory=. Restoration runs
-one component at a time on the frame that invoked it.
-=M-x agent-shell-studio-state-restore-cancel= stops
-the remaining work without killing already restored buffers. A missing
-checkout, unavailable backend, or unsupported agent is reported without
-discarding the other workspaces. If a provider starts a new conversation
-instead of resuming the saved one, Studio keeps it open and reports it as
-/started fresh/. It does not inherit the lost conversation's label or favourite
-selection. Restoring Git on a card does not make a skipped favourite its
-active agent. A matching conversation already open in another checkout is
-left there, and the restore report names its directory.
-Saving uses the invoking frame's Agent and Git selections on its active
-card. A deliberately empty selection stays empty across saves and restores.
-Restoring a slot reopens at most one Magit buffer per workspace. If the
-selected worktree has been removed, Studio opens the main checkout or,
-for a bare repository, its first remaining worktree. A slot also remembers
-the order of Git tabs you moved. Surviving tabs keep their order and new
-worktrees follow them. Restoring the order alone leaves Magit closed.
-
-While Studio is enabled, it checks Agent Shell workers in this Emacs
-instance before opening a provider session. Studio matches configurations
-without an =:identifier= by their buffer name and client factory. Give a
-custom agent a stable identifier to save it in slots. If a pending =latest= lookup
-picks a conversation that a slot has already resumed, Agent Shell follows
-its normal failed-load path instead of opening a second writer. If the
-provider lists a new session before acknowledging its creation and
-another worker has already opened it, Studio requests a fresh ID for the
-creator once. An explicit reload waits for its own departing worker and
-refuses if another worker already owns the session. Other conversations
-are unaffected. These checks do not coordinate separate Emacs instances.
-
-You cannot overwrite or delete the slot currently being restored. Wait
-for relocation or recovery to finish before saving: during that handoff,
-two buffers may temporarily represent one conversation. Turning off
-=agent-shell-studio-state-restore-applies-layout= restores remembered
-Agent and Magit selections without rearranging your windows.
-
-An agent can be listed on more than one card. Studio stores one agent record
-per live buffer and references it from each card. Restore starts it once.
-Two separately started buffers are not collapsed just because their labels
-or working directories match. With Studio enabled, Agent Shell's Temporary
-command runs in its allocated scratch directory, even inside a Git checkout
-or with a custom Agent Shell directory resolver. Temporary shells and their
-scratch terminals are not saved; terminals in other directories are not
-excluded with them. Downloads sessions are persistent; use
-=M-x agent-shell-studio-new-downloads-shell= to honour a customised directory.
-
-A slot records each terminal's launch directory, not its running process
-or scrollback.
-
-* Terminal backends
-
-Ghostel is the default; install it separately to create Ghostel terminals.
-Set =agent-shell-studio-terminal-backend= to nil for no terminal pane.
-If Ghostel sends a Studio shortcut such as =M-C= to the shell, add the
-key to =ghostel-keymap-exceptions=. For Ghostel's char mode, also bind
-the same command in =ghostel-char-mode-map= after loading Ghostel.
-Selecting a checkout looks up its existing terminal; it never creates one.
-Use =M-x agent-shell-studio-toggle-terminal= or =agent-shell-studio-ensure-terminal=
-to create one. Lookup uses the /launch/ directory, not the buffer's current
-directory or a shared basename. If Studio cannot identify an existing
-terminal's launch directory, use =M-x agent-shell-studio-attach-terminal=
-to specify it.
-
-A backend supplies predicates and a constructor that returns a live buffer
-without taking focus. The optional discovery function returns a /stable/
-launch directory, or nil if unknown. Studio records ownership itself for
-buffers its constructor creates. For example, this is a minimal backend for
-the built-in Eshell:
-
-#+begin_src emacs-lisp
-(require 'agent-shell-studio-terminal)
-(defun my-studio-eshell-create (directory)
-  (require 'eshell)
-  (require 'esh-mode)
-  (let ((buffer (generate-new-buffer "*studio eshell*")))
-    (with-current-buffer buffer
-      (setq default-directory directory)
-      (eshell-mode))
-    buffer))
-(agent-shell-studio-register-terminal-backend
- 'eshell
- :available-p (lambda () (locate-library "eshell"))
- :buffer-p (lambda (buffer)
-             (with-current-buffer buffer (derived-mode-p 'eshell-mode)))
- :create #'my-studio-eshell-create)
-(setq agent-shell-studio-terminal-backend 'eshell)
-#+end_src
-
-Use =(agent-shell-studio-terminal-for-directory directory)= for a lookup
-with no window changes. Switching backends does not kill existing terminals.
-Restoration uses the backend configured on the restoring machine.
-
-* Send to an agent
-
-Press =Q= in the sidebar or run =M-x agent-shell-studio-manage-queue= to
-manage the selected agent's pending prompts. With Helm, =C-z= previews the
-full text, =RET= restores it to input for editing, =M-RET= copies and steers
-it into the running turn, and =DEL= removes it. A steered prompt leaves
-the queue, and its text stays in the kill ring. =TAB= also offers copying,
-editing in place, and moving prompts up, down, first, or last. Without Helm,
-choose a prompt and an action with ordinary completion. A changed queue
-requires a fresh selection, and restoring a prompt preserves existing drafts.
-
-From an editor buffer, send a region or file to the agent shown in the
-current frame's layout. Send Region, Send File and Send DWIM use the
-visible agent's pane rather than replacing the editor. If the layout
-does not identify a single agent, Studio asks which shell to use. For
-example, to put both commands on keys:
-
-#+begin_src emacs-lisp
-(keymap-global-set "C-c a r" #'agent-shell-studio-state-send-region-to-layout-agent-shell)
-(keymap-global-set "C-c a f" #'agent-shell-studio-state-send-file-to-layout-agent-shell)
-#+end_src
-
-Type =M-x agent-shell-studio-state-send-= and press =TAB= for other choices,
-including screenshots, clipboard images, and shell command output.
-=M-x agent-shell-studio-relocate= resumes an idle session in another local
-directory. A successful move replaces the original Emacs buffer. If the move
-fails, a successful recovery also creates a replacement in the original
-directory. The conversation keeps its session ID, but scrollback in the new
-buffer depends on what the provider replays. Studio keeps the original
-transcript if it cannot establish a usable replacement. If the replacement
-display disconnects, its worker is stopped before recovery. The disconnected
-buffer stays open so any text typed there can be recovered. If a cleanup
-hook writes a draft into the failed replacement or its compose buffer,
-Studio leaves those buffers open rather than discarding the draft. If two
-Compose buffers compete for the same name during rollback, the current
-Compose stays attached. Find the other draft with =C-x b= under
-=*Recovered Agent draft: ...*= and edit or copy it there.
-
-Relocation, traffic export, and the Codex planning toggle require features
-that Agent Shell 0.84.1 does not provide.
-
-For a remote shell, the command-output action requires Agent Shell
-0.98.2 or newer. Studio refuses the action on older releases rather than
-silently executing your command on the local machine.
-
-On 0.84.1, enable =(agent-shell-studio-global-mode 1)= before starting
-shells if you intend to restore a slot over them. That release emits an
-initialisation-complete event but cannot reliably report it afterwards.
-If Studio missed the event it can time out rather than treating a partially
-initialised shell as ready. The newer supported API can query readiness.
-
-* Extend Studio
-
-A custom command can get the selected agent buffer with
-=(plist-get (agent-shell-studio-current-selection) :agent-buffer)=.
-To find a particular pane, inspect the =agent-shell-studio-layout-role=
-window parameter. Its values are =:agent-shell=, =:editor=, =:magit=,
-and =:terminal=.
-
-To change how the sidebar groups or labels sessions, register a provider
-on one of these hooks with =add-hook=. Each hook uses the first non-nil result.
-Return nil to decline, and use cached data: these functions run during
-redisplay.
-
-| Hook                                                 | Arguments                 | Result                          |
-|------------------------------------------------------+---------------------------+---------------------------------|
-| =agent-shell-studio-shell-workspaces-functions=      | Buffer                    | Ordered workspace directory IDs |
-| =agent-shell-studio-shell-parent-functions=          | Buffer, candidate buffers | A parent among the candidates   |
-| =agent-shell-studio-shell-session-display-functions= | Buffer, user label        | =(id-string . title)=           |
-
-To customise what a slot saves, set =agent-shell-studio-state-capture-workspaces-function=.
-Return one record per workspace with =:id=, =:directory=, =:layout=,
-=:agent-buffers=, =:magit-buffers=, and =:terminal-directories=.
-Use =:selected-agent= or =:selected-magit= to choose a buffer.
-An explicit =nil= saves an empty selection.
-
-** Sidebar context menus
-
-Studio exposes four ordinary Emacs menu keymaps, one for each target.
-Their names are =agent-shell-studio-menu-workspace-map=,
-=agent-shell-studio-menu-agent-map=, =agent-shell-studio-menu-git-map=,
-and =agent-shell-studio-menu-background-map=. Each item has a symbolic
-key, such as =status= or =new-agent=. Use those keys to insert, replace,
-reorder or remove entries in your init file or an extension.
-
-This example adds a command after “Open Magit status” that also works
-on a checkout with no open Magit buffer.
-
-#+begin_src emacs-lisp
-(defun my-studio-copy-checkout ()
-  (interactive)
-  (kill-new (plist-get agent-shell-studio-menu-context :directory)))
-
-(with-eval-after-load 'agent-shell-studio-menu
-  (define-key-after agent-shell-studio-menu-git-map [copy-path]
-    '(menu-item "Copy checkout path" my-studio-copy-checkout) 'status))
-#+end_src
-
-Replace the binding at =[copy-path]= to change its label or command.
-Remove it with =(keymap-unset agent-shell-studio-menu-git-map "<copy-path>" t)=.
-For changes that depend on the clicked tab, add a function taking
-=(menu context)= to =agent-shell-studio-menu-functions=. Each popup
-supplies a fresh copy of the corresponding keymap. For example, this
-extension hides “Open Magit status” when the status buffer is already open.
-
-#+begin_src emacs-lisp
-(defun my-studio-adjust-menu (menu context)
-  (when (and (eq (plist-get context :kind) 'git)
-             (plist-get context :buffer))
-    (keymap-unset menu "<status>" t)))
-
-(add-hook 'agent-shell-studio-menu-functions #'my-studio-adjust-menu)
-#+end_src
-
-Menu commands can read the same target from =agent-shell-studio-menu-context=.
-Its =:kind= is =workspace=, =agent=, =git= or =background=. The plist also
-contains =:window= (the sidebar window), =:workspace-id=, =:directory= and
-=:buffer=. A Git tab always has its checkout directory. Its buffer is nil
-until Magit opens. A workspace header has no buffer, and a virtual
-workspace header has no directory. Agent menus also expose their
-=:status= string, and workspace menus expose =:dismissible=.
+Use =M-x customize-group RET agent-shell-studio= for sidebar width, side,
+and other options. Global shortcuts are opt-in. The [[file:GUIDE.org][Studio guide]]
+covers keybindings, layouts, terminal setup, sending editor context to an
+agent, and extending the right-click menu.
 
 * Development
+:PROPERTIES:
+:CUSTOM_ID: development
+:END:
 
-The main library owns commands and tracking. The model collects live data
-into named display rows; the renderer turns those rows into cards, and the
-picker presents the same data through native completion or optional Helm.
-Keep calls to private Agent Shell APIs in =agent-shell-studio-compat.el=.
-
-Building and testing the checkout require Make, Python 3.9+ and Emacs.
-Git must be available to run the Git checks. Fetching uncached locked
-sources needs =curl=; historical ELPA archives served as =.tar.lz= also
-need =xz= 5.4+ to decompress them. Python, curl and xz are not required
-to use an installed Studio package.
-
-=make doctor= checks the selected dependencies without starting an agent.
-=make test= runs ERT without Helm; =make test-helm= runs it with Helm.
-=make lint= checks byte compilation, packaging, docstrings and declarations
-between Studio libraries. =make harness-test= tests the build tools.
-=make package= builds a local archive and smoke-installs it in a disposable
-Emacs. None of these commands loads your init, uses your saved slots, or
-needs an agent account.
+From a source checkout, use Make, Python 3.9+, Emacs, and Git. Fetching
+dependencies needs =curl= and, for =.tar.lz= archives, =xz= 5.4+.
 
 #+begin_src sh
-make deps                         # fetch and verify all groups for the default profile
+make deps
 STUDIO_OFFLINE=1 make test test-helm
-STUDIO_AGENT_VERSION=0.98.2 make deps
-STUDIO_AGENT_VERSION=0.98.2 STUDIO_OFFLINE=1 make doctor
 #+end_src
 
-The lock file pins releases and SHA-256 checksums. The default profile uses
-Agent Shell 0.84.1 and Magit 4.7.2; =STUDIO_MAGIT_VERSION=4.0.0= selects
-the older locked Magit. Prime each profile separately. =STUDIO_OFFLINE=1=
-forbids downloads and still verifies cached archives.
-
-To build or test against a local installation, set
-=STUDIO_ELPA=/absolute/path/to/elpa= on =doctor=, =test=, =test-helm=,
-=lint= or =package=. The driver reads the installed package descriptors
-(or source headers) and copies the required sources to a disposable ELPA.
-For example, Magit 4.0.0 brings in its separate =git-commit= and =dash=
-packages without a Magit version override. The local tree is never activated
-or modified. Missing or incompatible requirements fail the build; only the
-lint tool and built-in library updates may come from the verified cache.
-This mode does not download packages or authenticate local source files.
-
-Use =EMACS=/absolute/path/to/emacs= to select the batch executable. The Git
-preflight for =doctor= and both ERT targets prints the version found on the
-isolated system path. For a nonstandard Git, set =STUDIO_GIT=/absolute/path/to/git=;
-the driver exposes just that executable, not the rest of your shell's =PATH=.
+=make lint= checks the Lisp, =make harness-test= tests the build tools,
+and =make package= builds and smoke-tests the installable archive.
 
 ** Capture Studio screenshots
 
-=tools/shot= opens a disposable graphical Emacs with demo projects, Git
-worktrees, and Agent Shell sessions. To capture both themes with scripted
-agents, run these commands from the checkout.
+To capture the demo sidebar in light and dark themes with scripted agents,
+use a graphical Emacs build with Cairo PNG support.
 
 #+begin_src sh
 STUDIO_SHOT_AGENTS=fake tools/shot start
@@ -438,17 +79,7 @@ tools/shot capture
 tools/shot stop
 #+end_src
 
-The PNGs are written to =.build/shots/latest-light.png= and
-=.build/shots/latest-dark.png=. While the demo is running, use
-=tools/shot reload= after editing Studio, =tools/shot keys "C-n RET"= to
-navigate the sidebar, or =tools/shot capture -t dark .build/shots/sidebar=
-to write a named capture.
-
-The tool needs Bash, Python 3, Git, and a graphical Emacs with Cairo PNG
-export. First start installs its Emacs packages into =.build/shot-profile/elpa=.
-With =STUDIO_SHOT_AGENTS= unset, it starts real Claude Code and Codex
-sessions using your configured ACP adapters and logins. Only the scripted
-agents receive demo prompts.
+The images are =.build/shots/latest-light.png= and =.build/shots/latest-dark.png=.
 
 * Licence and credits
 

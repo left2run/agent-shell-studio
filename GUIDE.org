@@ -1,0 +1,239 @@
+#+title: Agent Shell Studio guide
+
+For installation and a first workspace, see the [[file:README.org][README]].
+
+* Workspaces and worktrees
+
+Press =o= to open a directory. For a Git checkout, Studio opens Magit and
+groups the repository's linked worktrees under one card. For a new
+workspace outside Git, it starts an Agent Shell in that directory. The
+agent and Git selections are independent, so you can inspect another
+branch while keeping a conversation in view.
+
+Closing Magit leaves the worktree tab available. Select it to reopen
+status. When a project has no open agent or Magit buffers, =x= dismisses
+its card. Opening one of those buffers brings it back. After running
+=git init= or changing worktrees outside Emacs, press =g= to reread local
+Git state. TRAMP tabs display =Remote=. Opening or restoring a remote
+checkout can contact its host.
+
+=C-n= and =C-p= also navigate the current level. =TAB= folds or unfolds
+the other cards. Move a project with =M-n= or =M-p= and a Git tab with
+=C-M-S-n= or =C-M-S-p=. Agent tabs follow the most recently sent prompt.
+Use =n= to rename a workspace and =N= to name a conversation. Clear your
+conversation label to follow title updates from the agent again.
+
+The sidebar and jump picker show =Working= during an agent turn. If the
+turn ends while the conversation is hidden, both show =Done= until you
+view the reply, then =Ready=. A command can keep running in the background
+after the reply. Its eventual completion won't flag the reply again.
+
+The jump picker (=/=) uses Helm when available. Set
+=agent-shell-studio-jump-use-helm= to =nil= to use ordinary completion.
+Set =agent-shell-studio-jump-split-by-type= to =t= to group results by
+type. In Helm, “Needs Attention” shows the oldest outstanding wait or
+unseen completion first. Changed worktrees and those with a Git operation
+in progress appear first in their group.
+
+* Layouts and shortcuts
+
+=L= sets a project's layout. For example, “Rows” stacks the agent,
+editor, Magit, and terminal vertically. =z= switches to Compact view,
+where selecting a tab replaces the single pane beside the sidebar.
+Press =z= again to return to the project's layout. Compact view applies
+to the current frame and stays active when you switch projects.
+
+Studio binds keys inside the sidebar. To control it from any buffer,
+add whichever of these global bindings you want to your init file.
+
+#+begin_src emacs-lisp
+(keymap-global-set "M-S" #'agent-shell-studio)
+(keymap-global-set "M-J" #'agent-shell-studio-jump)
+(keymap-global-set "M-C" #'agent-shell-studio-toggle-compact)
+(keymap-global-set "M-A" #'agent-shell-studio-toggle-agent-shell)
+(keymap-global-set "M-E" #'agent-shell-studio-toggle-editor)
+(keymap-global-set "M-G" #'agent-shell-studio-toggle-magit)
+(keymap-global-set "M-T" #'agent-shell-studio-toggle-terminal)
+#+end_src
+
+In a normal layout a pane shortcut focuses the pane, hides it if already
+focused, or opens it if hidden. In Compact view the shortcut switches the
+single pane. The sidebar defaults to the left with a preferred width of
+55 columns. Customise =agent-shell-studio-side= and =agent-shell-studio-width=
+to change this.
+
+Opening Studio starts tracking sessions. Hiding the sidebar keeps tracking
+active. Use =M-x agent-shell-studio-global-mode= to turn it off. While
+active, Studio adds a rule to =display-buffer-alist= so file buffers can
+open in the frame's editor pane. Earlier rules keep their priority.
+
+* Sending context and managing prompts
+
+From an editor buffer, send a region or file to the agent in the current
+frame's layout. If the layout does not identify a single agent, Studio
+asks which shell to use. To bind the two commands, add these lines to your init file.
+
+#+begin_src emacs-lisp
+(keymap-global-set "C-c a r" #'agent-shell-studio-state-send-region-to-layout-agent-shell)
+(keymap-global-set "C-c a f" #'agent-shell-studio-state-send-file-to-layout-agent-shell)
+#+end_src
+
+Type =M-x agent-shell-studio-state-send-= and press =TAB= for other
+choices, including screenshots, clipboard images, and shell command
+output. Sending command output from a remote shell requires Agent Shell
+0.98.2 or newer.
+
+=Q= opens the selected agent's prompt queue. With Helm, =C-z= previews a
+prompt, =RET= returns it to input, and =DEL= removes it. =M-RET= copies
+the prompt and steers it into the running turn if the agent supports
+steering. =TAB= offers more actions, including editing and reordering.
+Without Helm you choose a prompt and an action with ordinary completion.
+
+On an Agent tab, =k= stops its process and keeps the transcript.
+=M-x agent-shell-studio-relocate= moves an idle session to another local
+directory. Its session ID stays the same and its new buffer contains
+whatever history the provider replays. Relocation, traffic export, and
+the Codex planning toggle require a newer Agent Shell than 0.84.1.
+
+* Saving and restoring workspaces
+
+=S= saves a named slot, =R= restores one, and =D= deletes one after
+confirmation. Slots live in =agent-shell-studio/slots/= under
+=user-emacs-directory=. A slot remembers your labels, workspace layouts,
+agent and Git selections, Git tab order, and the saving frame's Compact
+view. Restore reopens at most one Magit buffer per workspace. If its
+checkout is gone, Studio uses the main checkout or the first remaining
+worktree of a bare repository.
+
+Downloads sessions are saved. =M-x agent-shell-studio-new-downloads-shell=
+uses =agent-shell-studio-downloads-directory=. Temporary sessions and
+their scratch terminals are skipped. For other terminals, a slot records
+the launch directory. Running processes and scrollback belong to the
+terminal buffer.
+
+A restore reports missing components and whether a provider started a
+fresh conversation. =M-x agent-shell-studio-state-restore-cancel= stops
+the remaining work. Set =agent-shell-studio-state-restore-applies-layout=
+to =nil= to keep your current window arrangement. When using Agent Shell
+0.84.1, enable =(agent-shell-studio-global-mode 1)= before starting shells
+you intend to reuse during a restore, so Studio sees their initialisation.
+
+* Terminal backends
+
+Ghostel is the default backend and is installed separately. Set
+=agent-shell-studio-terminal-backend= to =nil= to disable terminals.
+Selecting a worktree looks for a terminal launched in that checkout.
+=M-x agent-shell-studio-toggle-terminal= opens one on demand.
+=M-x agent-shell-studio-attach-terminal= associates an existing terminal
+with its launch directory if Studio cannot discover it. In Ghostel char
+mode, add shortcuts you want Emacs to handle to =ghostel-keymap-exceptions=
+and bind them in =ghostel-char-mode-map= after loading Ghostel.
+
+To use the built-in Eshell, register a backend whose constructor returns
+a live terminal buffer.
+
+#+begin_src emacs-lisp
+(require 'agent-shell-studio-terminal)
+(defun my-studio-eshell-create (directory)
+  (require 'eshell)
+  (require 'esh-mode)
+  (let ((buffer (generate-new-buffer "*studio eshell*")))
+    (with-current-buffer buffer
+      (setq default-directory directory)
+      (eshell-mode))
+    buffer))
+(agent-shell-studio-register-terminal-backend
+ 'eshell
+ :available-p (lambda () (locate-library "eshell"))
+ :buffer-p (lambda (buffer)
+             (with-current-buffer buffer (derived-mode-p 'eshell-mode)))
+ :create #'my-studio-eshell-create)
+(setq agent-shell-studio-terminal-backend 'eshell)
+#+end_src
+
+In Lisp, =(agent-shell-studio-terminal-for-directory directory)= looks
+up the terminal and =(agent-shell-studio-ensure-terminal directory)=
+creates it if needed. Neither function changes the selected window.
+
+* Extending Studio
+
+Use =(plist-get (agent-shell-studio-current-selection) :agent-buffer)=
+to get the frame's selected agent. The =agent-shell-studio-layout-role=
+window parameter identifies the =:agent-shell=, =:editor=, =:magit=, and
+=:terminal= panes.
+
+These hooks take the first non-nil result. They run during redisplay,
+so return cached data and keep I/O out of the hook.
+
+| Hook                                                 | Arguments                 | Return value                   |
+|------------------------------------------------------+---------------------------+--------------------------------|
+| =agent-shell-studio-shell-workspaces-functions=      | Buffer                    | Ordered workspace IDs          |
+| =agent-shell-studio-shell-parent-functions=          | Buffer, candidate buffers | A parent among the candidates  |
+| =agent-shell-studio-shell-session-display-functions= | Buffer, user label        | =(id-string . title)=          |
+
+To customise what a slot saves, set =agent-shell-studio-state-capture-workspaces-function=.
+Return one record per workspace with =:id=, =:directory=, =:layout=,
+=:agent-buffers=, =:magit-buffers=, and =:terminal-directories=.
+Use =:selected-agent= or =:selected-magit= to choose a buffer.
+An explicit =nil= saves an empty selection.
+
+** Sidebar context menus
+
+The four editable keymaps are =agent-shell-studio-menu-workspace-map=,
+=agent-shell-studio-menu-agent-map=, =agent-shell-studio-menu-git-map=,
+and =agent-shell-studio-menu-background-map=. Install an item relative to
+an existing symbolic key. This example adds “Copy checkout path” after
+“Open Magit status” and works on unopened worktrees.
+
+#+begin_src emacs-lisp
+(defun my-studio-copy-checkout ()
+  (interactive)
+  (kill-new (plist-get agent-shell-studio-menu-context :directory)))
+
+(with-eval-after-load 'agent-shell-studio-menu
+  (define-key-after agent-shell-studio-menu-git-map [copy-path]
+    '(menu-item "Copy checkout path" my-studio-copy-checkout) 'status))
+#+end_src
+
+Replace the binding at =[copy-path]= to edit it, or remove it with
+=(keymap-unset agent-shell-studio-menu-git-map "<copy-path>" t)=. To
+adjust a single popup, add a function to =agent-shell-studio-menu-functions=.
+It receives a fresh copy of the menu and the clicked target.
+
+#+begin_src emacs-lisp
+(defun my-studio-adjust-menu (menu context)
+  (when (and (eq (plist-get context :kind) 'git)
+             (plist-get context :buffer))
+    (keymap-unset menu "<status>" t)))
+
+(add-hook 'agent-shell-studio-menu-functions #'my-studio-adjust-menu)
+#+end_src
+
+Menu commands read that same target from =agent-shell-studio-menu-context=.
+Its =:kind= is =workspace=, =agent=, =git=, or =background=. It also
+provides =:window=, =:workspace-id=, =:directory=, and =:buffer=. A Git
+tab has a directory even before it has a buffer. Agent menus also expose
+=:status= and workspace menus expose =:dismissible=.
+
+* Development profiles
+
+The default build uses Agent Shell 0.84.1 and Magit 4.7.2. Select another
+locked profile with =STUDIO_AGENT_VERSION=0.98.2= or
+=STUDIO_MAGIT_VERSION=4.0.0=. Fetch each profile once before working offline.
+
+#+begin_src sh
+STUDIO_AGENT_VERSION=0.98.2 make deps
+STUDIO_AGENT_VERSION=0.98.2 STUDIO_OFFLINE=1 make doctor
+#+end_src
+
+Use =STUDIO_ELPA=/absolute/path/to/elpa= to test or package against local
+dependencies. The driver copies their sources to a disposable Emacs
+profile. =EMACS= selects the executable. =STUDIO_GIT= selects the Git
+binary for =doctor=, =test=, and =test-helm=.
+
+For screenshots, the first =tools/shot start= installs the demo profile
+in =.build/shot-profile/elpa/=. By default it opens real Claude Code and
+Codex sessions using your configured ACP adapters and logins. Set
+=STUDIO_SHOT_AGENTS=fake= for scripted sessions. While the demo is
+running, use =tools/shot reload= after an edit or =tools/shot keys "C-n RET"=
+to navigate before capturing.

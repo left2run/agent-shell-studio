@@ -5,9 +5,14 @@ import sys
 import tarfile
 
 
+PACKAGE_DOCUMENTS = ("COPYING", "README.org", "GUIDE.org")
+
+
 def pack(out, source):
+    files = list(source.glob("*.el"))
+    files.extend(source / name for name in PACKAGE_DOCUMENTS)
     with tarfile.open(out, "w", format=tarfile.USTAR_FORMAT) as archive:
-        for path in sorted([*source.glob("*.el"), source / "COPYING", source / "README.org"]):
+        for path in sorted(files):
             info = tarfile.TarInfo(f"{out.stem}/{path.name}")
             info.size = path.stat().st_size
             info.mode = 0o644

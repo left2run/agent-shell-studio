@@ -73,6 +73,7 @@ class HarnessTest(unittest.TestCase):
         self.main.write_text(SOURCE)
         (self.root / "COPYING").write_text("Fixture licence\n")
         (self.root / "README.org").write_text("Fixture documentation\n")
+        (self.root / "GUIDE.org").write_text("Fixture user guide\n")
 
     def run_build(self, command, **env):
         result = subprocess.run(
@@ -391,7 +392,7 @@ class HarnessTest(unittest.TestCase):
             with tarfile.open(archive) as tar:
                 self.assertEqual({Path(m.name).name for m in tar if m.isfile()},
                                  {ENTRY + ".el", ENTRY + "-pkg.el", ENTRY + "-picker.el",
-                                  "COPYING", "README.org"})
+                                  "COPYING", "README.org", "GUIDE.org"})
             self.assertTrue((archive.parent / "archive-contents").is_file())
             checksums.append(hashlib.sha256(archive.read_bytes()).hexdigest())
         self.assertEqual(*checksums)

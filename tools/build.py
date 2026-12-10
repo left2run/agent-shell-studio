@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 
+from archive import PACKAGE_DOCUMENTS
 from deps import MAGIT, PROFILES, TOOLS, emacs_executable, stage
 
 
@@ -81,7 +82,7 @@ def run_command(command):
             shutil.copytree(project / "test", source / "test", ignore=shutil.ignore_patterns(
                 "*.elc", "*.eln", "*~", ".#*"))
         if command == "package":
-            for filename in ("COPYING", "README.org"):
+            for filename in PACKAGE_DOCUMENTS:
                 shutil.copyfile(project / filename, source / filename)
         subprocess.run([emacs_executable(), "-Q", "--batch",
                         f"--init-directory={init}", "-l", str(TOOLS / "byte-only.el"),
