@@ -426,6 +426,30 @@ preflight for =doctor= and both ERT targets prints the version found on the
 isolated system path. For a nonstandard Git, set =STUDIO_GIT=/absolute/path/to/git=;
 the driver exposes just that executable, not the rest of your shell's =PATH=.
 
+** Capture Studio screenshots
+
+=tools/shot= opens a disposable graphical Emacs with demo projects, Git
+worktrees, and Agent Shell sessions. To capture both themes with scripted
+agents, run these commands from the checkout.
+
+#+begin_src sh
+STUDIO_SHOT_AGENTS=fake tools/shot start
+tools/shot capture
+tools/shot stop
+#+end_src
+
+The PNGs are written to =.build/shots/latest-light.png= and
+=.build/shots/latest-dark.png=. While the demo is running, use
+=tools/shot reload= after editing Studio, =tools/shot keys "C-n RET"= to
+navigate the sidebar, or =tools/shot capture -t dark .build/shots/sidebar=
+to write a named capture.
+
+The tool needs Bash, Python 3, Git, and a graphical Emacs with Cairo PNG
+export. First start installs its Emacs packages into =.build/shot-profile/elpa=.
+With =STUDIO_SHOT_AGENTS= unset, it starts real Claude Code and Codex
+sessions using your configured ACP adapters and logins. Only the scripted
+agents receive demo prompts.
+
 * Licence and credits
 
 Agent Shell Studio is an independent extension by Alexander Dergachev,

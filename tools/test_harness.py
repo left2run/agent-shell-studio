@@ -1,4 +1,4 @@
-"""Black-box checks of the build entry point, not tests of the Studio runtime."""
+"""Black-box checks of Studio's development tools."""
 
 import hashlib
 import os
@@ -427,6 +427,28 @@ class HarnessTest(unittest.TestCase):
             env={"HOME": str(home), "TMPDIR": str(temp), "PATH": os.defpath, "LANG": "en_US.UTF-8",
                  "DEPS": str(elpa)}, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.assertEqual(result.returncode, 0, result.stdout)
+
+
+class ScreenshotToolTest(unittest.TestCase):
+    def test_stop_preserves_an_unrelated_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / "project"
+            project.mkdir()
+            keep = project / "notes"
+            keep.write_text("keep this file")
+            result = subprocess.run(
+                [TOOLS / "shot", "stop"], capture_output=True,
+                env={"PATH": os.defpath, "HOME": tmp, "STUDIO_SHOT_ROOT": str(project)})
+            self.assertTrue(keep.is_file(), "shot stop deleted an unrelated file")
+            self.assertNotEqual(result.returncode, 0)
+
+    def test_profile_propagates_emacs_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "emacs").symlink_to(shutil.which("false"))
+            result = subprocess.run(
+                [TOOLS / "shot", "profile"], capture_output=True,
+                env={"PATH": tmp + os.pathsep + os.defpath, "HOME": tmp})
+            self.assertNotEqual(result.returncode, 0, "shot profile hid the failed install")
 
 
 if __name__ == "__main__":

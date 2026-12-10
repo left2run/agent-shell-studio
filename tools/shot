@@ -1,0 +1,221 @@
+#!/usr/bin/env bash
+# Screenshot a disposable Emacs running Studio with a demo scene.
+#
+#   tools/shot start      launch the demo Emacs (hidden) and build the scene
+#   tools/shot capture [-t light|dark|both] [STEM]
+#                         write STEM-light.png and/or STEM-dark.png
+#                         (default: both, STEM=.build/shots/latest)
+#   tools/shot theme light|dark
+#                         switch the live theme (what show/eval/keys see)
+#   tools/shot reload     reload Studio's .el files from this checkout, redraw
+#   tools/shot keys KEYS  type KEYS (kbd syntax) into the sidebar, e.g. "C-n RET"
+#   tools/shot eval EXPR  evaluate Lisp in the demo Emacs
+#   tools/shot show|hide  bring the frame on screen to interact, or hide it again
+#   tools/shot stop       kill the demo Emacs and delete its files
+#   tools/shot profile [--update]
+#                         install (or upgrade) the test profile's packages
+#
+# The test profile (tools/shot-init.el) has Modus Operandi/Vivendi, FiraCode,
+# Agent Shell, Helm, Ghostel, Magit, nerd-icons and this checkout's Studio.  Its packages
+# are installed from GNU, NonGNU and MELPA into .build/shot-profile/elpa on
+# first start; your ~/.emacs.d is never read or written.
+#
+# Environment:
+#   STUDIO_SHOT_SIZE=1600x1000      frame size in logical pixels (start)
+#   STUDIO_SHOT_THEME=light|dark    initial live theme (start; default light)
+#   STUDIO_SHOT_CAPTURE=both        default for capture -t
+#   STUDIO_SHOT_FONT="FiraCode Nerd Font"  STUDIO_SHOT_FONT_HEIGHT=100
+#   STUDIO_SHOT_ELPA=DIR            use another package directory
+#   STUDIO_SHOT_STUDIO=DIR          load Studio from another checkout (start)
+#   STUDIO_SHOT_AGENTS=real|fake    real (default): unprompted Claude Code and
+#                                   Codex sessions using your logins; fake:
+#                                   scripted offline agents with transcripts
+#   STUDIO_SHOT_CLAUDE_ACP=PATH  STUDIO_SHOT_CODEX_ACP=PATH
+#                                   adapters for real agents (default: found
+#                                   via mise, even for an inactive node)
+#
+# On Hyprland the frame floats on the hidden workspace special:studio-shot,
+# so it never covers your windows.  Elsewhere it opens as a normal window.
+# Emacs must be a Cairo build (PGTK or X); frames are exported, not grabbed.
+
+set -euo pipefail
+
+source_dir=$(cd "$(dirname "$0")/.." && pwd)
+root=${STUDIO_SHOT_ROOT:-${XDG_RUNTIME_DIR:-/tmp}/agent-shell-studio-shot}
+socket=$root/server
+workspace=special:studio-shot
+elpa=${STUDIO_SHOT_ELPA:-$source_dir/.build/shot-profile/elpa}
+# Studio checkout to load (default: this one), e.g. a worktree under development.
+studio=$(cd "${STUDIO_SHOT_STUDIO:-$source_dir}" && pwd)
+
+client() { emacsclient -s "$socket" "$@"; }
+
+demo_root() {
+  [[ -d $root && -O $root && ! -L $root ]] || return 1
+  # Older sessions predate the marker and contain the generated demo checkout.
+  [[ -f $root/.agent-shell-studio-shot || ( -f $root/ready && -d $root/home/Code/acme-api/.git ) ]]
+}
+
+running() { demo_root && [[ -S $socket ]] && client -e t >/dev/null 2>&1; }
+
+clear_root() {
+  [[ -e $root || -L $root ]] || return 0
+  if demo_root; then
+    rm -rf -- "$root"
+  elif ! rmdir -- "$root" 2>/dev/null; then
+    printf 'Choose a dedicated screenshot runtime directory. Leaving %s untouched.\n' "$root" >&2
+    return 1
+  fi
+}
+
+lisp_string() { local s=${1//\\/\\\\}; printf '"%s"' "${s//\"/\\\"}"; }
+
+# Run the profile in batch with a throwaway HOME.
+profile_batch() {
+  local profile_home status=0
+  profile_home=$(mktemp -d)
+  env HOME="$profile_home" STUDIO_SHOT_SOURCE="$source_dir" STUDIO_SHOT_ELPA="$elpa" \
+    emacs -Q --batch -l "$source_dir/tools/shot-init.el" "$@" || status=$?
+  rm -rf -- "$profile_home"
+  return $status
+}
+
+profile() {
+  if [[ ${1:-} == --update ]]; then
+    profile_batch --eval '(studio-shot-install t)'
+  else
+    profile_batch -f studio-shot-install
+  fi
+}
+
+ensure_profile() {
+  profile_batch --eval '(kill-emacs (if (studio-shot-installed-p) 0 1))' 2>/dev/null && return
+  echo "Installing the test profile into $elpa ..."
+  profile
+  profile_batch --eval '(kill-emacs (if (studio-shot-installed-p) 0 1))' 2>/dev/null \
+    || { echo "Profile installation failed" >&2; exit 1; }
+}
+
+# Find an ACP adapter even when the active mise node version lacks it.
+resolve_acp() {
+  local name=$1 path
+  if path=$(cd / && mise which "$name" 2>/dev/null); then echo "$path"; return; fi
+  path=$(ls -d "${XDG_DATA_HOME:-$HOME/.local/share}"/mise/installs/node/*/bin/"$name" 2>/dev/null | sort -V | tail -1)
+  if [[ -n $path ]]; then echo "$path"; return; fi
+  command -v "$name" || echo "$name"
+}
+
+start() {
+  if running; then echo "Already running ($root)"; return; fi
+  ensure_profile
+  clear_root
+  mkdir -p -- "$(dirname "$root")"
+  mkdir -m 700 -- "$root"
+  touch "$root/.agent-shell-studio-shot"
+  mkdir -p "$root/home/.local/share"
+  # Fontconfig reads per-user fonts from the sandbox HOME; share the real
+  # ones (read-only use) so nerd-icons finds Symbols Nerd Font Mono.
+  local fonts="${XDG_DATA_HOME:-$HOME/.local/share}/fonts"
+  [[ -d $fonts ]] && ln -s "$fonts" "$root/home/.local/share/fonts"
+  local size=${STUDIO_SHOT_SIZE:-1600x1000}
+  local width=${size%x*} height=${size#*x}
+  local cmd=(env
+    HOME="$root/home"
+    XDG_CONFIG_HOME="$root/home/.config" XDG_CACHE_HOME="$root/home/.cache"
+    XDG_STATE_HOME="$root/home/.local/state" XDG_DATA_HOME="$root/home/.local/share"
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+    GIT_AUTHOR_NAME="Studio Demo" GIT_AUTHOR_EMAIL=demo@example.invalid
+    GIT_COMMITTER_NAME="Studio Demo" GIT_COMMITTER_EMAIL=demo@example.invalid
+    STUDIO_SHOT_ROOT="$root" STUDIO_SHOT_SOURCE="$source_dir" STUDIO_SHOT_ELPA="$elpa"
+    STUDIO_SHOT_STUDIO="$studio"
+    STUDIO_SHOT_PYTHON="$(command -v python3)" PATH="$PATH"
+    STUDIO_SHOT_AGENTS="${STUDIO_SHOT_AGENTS:-real}"
+    STUDIO_SHOT_CLAUDE_ACP="${STUDIO_SHOT_CLAUDE_ACP:-$(resolve_acp claude-agent-acp)}"
+    STUDIO_SHOT_CODEX_ACP="${STUDIO_SHOT_CODEX_ACP:-$(resolve_acp codex-acp)}"
+    STUDIO_SHOT_REAL_HOME="$HOME"
+    STUDIO_SHOT_REAL_XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+    STUDIO_SHOT_REAL_XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
+    STUDIO_SHOT_REAL_XDG_STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
+    STUDIO_SHOT_REAL_XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+    STUDIO_SHOT_THEME="${STUDIO_SHOT_THEME:-light}"
+    STUDIO_SHOT_FONT="${STUDIO_SHOT_FONT:-FiraCode Nerd Font}"
+    STUDIO_SHOT_FONT_HEIGHT="${STUDIO_SHOT_FONT_HEIGHT:-100}"
+    emacs -Q --name studio-shot
+    --eval "(setq default-frame-alist '((width . 200) (height . 60)))"
+    # Serve first, so a broken profile or scene can still be inspected.
+    --eval "(progn (require 'server) (setq server-socket-dir $(lisp_string "$root") server-name \"server\") (server-start))"
+    -l "$source_dir/tools/shot-init.el"
+    -l "$source_dir/tools/shot-scene.el")
+  local quoted
+  quoted=$(printf '%q ' "${cmd[@]}")
+  if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] && command -v hyprctl >/dev/null; then
+    hyprctl -q dispatch "hl.dsp.exec_cmd([==[${quoted} >$(printf %q "$root/emacs.log") 2>&1]==], { workspace = '$workspace silent', float = true, size = '$width $height' })"
+  else
+    "${cmd[@]}" >"$root/emacs.log" 2>&1 &
+  fi
+  for _ in $(seq 1 1200); do
+    if [[ -f $root/ready ]]; then
+      if grep -q '^ok' "$root/ready"; then echo "Ready ($root)"; return; fi
+      cat "$root/ready" >&2; exit 1
+    fi
+    sleep 0.1
+  done
+  echo "Timed out waiting for the scene; see $root/emacs.log or: tools/shot show" >&2
+  exit 1
+}
+
+require_running() { running || { echo "Not running; use: tools/shot start" >&2; exit 1; }; }
+
+variants() {
+  case $1 in
+    both) echo "'(light dark)" ;;
+    light|dark) echo "'($1)" ;;
+    *) echo "Theme must be light, dark or both" >&2; exit 2 ;;
+  esac
+}
+
+capture() {
+  local theme=${STUDIO_SHOT_CAPTURE:-both} stem=
+  while (($#)); do
+    case $1 in
+      -t|--theme) theme=$2; shift 2 ;;
+      *) stem=$1; shift ;;
+    esac
+  done
+  local list
+  list=$(variants "$theme")
+  require_running
+  stem=${stem:-$source_dir/.build/shots/latest}
+  stem=${stem%.png}
+  mkdir -p "$(dirname "$stem")"
+  stem=$(cd "$(dirname "$stem")" && pwd)/$(basename "$stem")
+  client -e "(studio-shot-capture $(lisp_string "$stem") $list)" >/dev/null
+  for variant in $(tr -d "'()" <<<"$list"); do echo "$stem-$variant.png"; done
+}
+
+move_window() {
+  hyprctl -q dispatch "hl.dsp.window.move({ workspace = '$1', follow = false, window = 'address:$(hypr_window)' })"
+}
+
+hypr_window() {
+  hyprctl clients -j | python3 -c 'import json,sys
+for c in json.load(sys.stdin):
+    if c["class"] == "studio-shot" or c["initialClass"] == "studio-shot": print(c["address"]); break'
+}
+
+command=${1:-capture}
+(($#)) && shift
+case $command in
+  start) start ;;
+  capture) capture "$@" ;;
+  theme) require_running; variants "${1:-}" >/dev/null
+         client -e "(progn (studio-shot-load-theme '$1) (studio-shot-redraw))" >/dev/null ;;
+  reload) require_running; client -e '(studio-shot-reload)' >/dev/null; echo reloaded ;;
+  keys) require_running; client -e "(studio-shot-keys $(lisp_string "$1"))" >/dev/null ;;
+  eval) require_running; client -e "$1" ;;
+  show) require_running; move_window "$(hyprctl activeworkspace -j | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')" ;;
+  hide) require_running; move_window "$workspace" ;;
+  stop) if running; then client -e '(kill-emacs)' >/dev/null 2>&1 || true; fi; clear_root; echo stopped ;;
+  profile) profile "$@" ;;
+  *) sed -n '2,32p' "$0"; exit 2 ;;
+esac
