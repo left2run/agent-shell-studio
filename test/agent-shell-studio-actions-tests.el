@@ -277,6 +277,35 @@
           (agent-shell-studio-card-page-down)
           (should (= bottom agent-shell-studio-card--viewport-offset)))))))
 
+(ert-deftest agent-shell-studio-actions-wheel-reaches-last-visible-card ()
+  "Wheel over an unfocused sidebar with rows of different pixel heights."
+  (skip-unless (display-graphic-p))
+  (save-window-excursion
+    (with-temp-buffer
+      (let* ((pane (display-buffer-in-side-window (current-buffer) '((side . left))))
+             (last-input-event (list 'wheel-down (list pane 1 '(1 . 1) 0)))
+             (count (+ 10 (window-body-height pane)))
+             (last-label (format "Tab %d" count)))
+        (agent-shell-studio-card-mode)
+        (setq-local agent-shell-studio-card--spec
+                    (make-agent-shell-studio-card-spec
+                     :side 'left :card-rows-fn
+                     (lambda (id _fields _width)
+                       (list (list :left (propertize id 'face '(:height 1.6)) :right ""))))
+                    agent-shell-studio-card--entries
+                    (cl-loop for i from 1 to count collect (cons (format "Tab %d" i) [])))
+        (let ((wheel (lookup-key agent-shell-studio-card-mode-map [wheel-down])))
+          (with-current-buffer (window-buffer (selected-window))
+            (dotimes (_ (* 2 count)) (call-interactively wheel)))
+          (redisplay t)
+          (goto-char (point-min))
+          (should (pos-visible-in-window-p (search-forward last-label) pane))
+          (forward-line 1)
+          (should (pos-visible-in-window-p (point) pane)) ; Bottom border.
+          (let ((last-page (buffer-string)))
+            (call-interactively wheel)
+            (should (equal last-page (buffer-string)))))))))
+
 (ert-deftest agent-shell-studio-actions-layout-cycles-on-the-active-shell ()
   (wmt--with-pane-layout
     (let* ((agent-shell-studio-state-layout-presets '(("Edit" . :editor) ("Chat" . :agent-shell)))

@@ -886,9 +886,7 @@ buffers shown in the selected frame."
                ((>= (cdr range) (+ offset visible))
                 (max (car range) (- (1+ (cdr range)) visible)))
                (t offset))))
-      (setq agent-shell-studio-card--viewport-offset
-            (agent-shell-studio-card--clamp-offset
-             offset (length (plist-get data :lines)) visible))
+      (setq agent-shell-studio-card--viewport-offset offset)
       (agent-shell-studio-card--render)
       (agent-shell-studio--position-at-navigation)
       (force-mode-line-update))))

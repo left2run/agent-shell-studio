@@ -359,15 +359,13 @@ one row per key plus a blank row above and below."
       (pixels spacing))))
 
 (defun agent-shell-studio-card--window-rows (window)
-  "Return how many card rows fit in WINDOW's body.
-Unlike `window-body-height', allow for the buffer's `line-spacing'."
+  "Estimate how many card rows fit using WINDOW's default font and line spacing."
   (let ((spacing (buffer-local-value 'line-spacing (window-buffer window)))
         (frame (window-frame window)))
-    (if (and spacing (display-graphic-p frame))
-        (let ((char-height (frame-char-height frame)))
-          (max 1 (/ (window-body-height window t)
-                    (+ char-height (agent-shell-studio-card--spacing-pixels
-                                    spacing char-height)))))
+    (if (display-graphic-p frame)
+        (max 1 (/ (window-body-height window t)
+                  (+ (window-font-height window)
+                     (agent-shell-studio-card--spacing-pixels spacing (frame-char-height frame)))))
       (window-body-height window))))
 
 (defun agent-shell-studio-card--current-height ()
@@ -539,10 +537,54 @@ CARDS-HEIGHT to locate the card and its dividers."
       (max 0 (- last (1- visible-rows))))
      (t offset))))
 
-(defun agent-shell-studio-card--clamp-offset (offset cards-height visible-rows)
-  "Clamp OFFSET for CARDS-HEIGHT lines of content and VISIBLE-ROWS rows.
-Return zero if all the cards fit; otherwise stop at the last full page."
-  (max 0 (min offset (max 0 (- cards-height visible-rows)))))
+(defun agent-shell-studio-card--insert-row (row)
+  "Insert ROW, extending its card ID and final face across the newline."
+  (let ((start (point))
+        (id (and (> (length row) 0) (get-text-property 0 'tabulated-list-id row))))
+    (insert row (if (zerop (length row)) "\n"
+                  (propertize "\n" 'face (get-text-property (1- (length row)) 'face row))))
+    (when id (put-text-property start (point) 'tabulated-list-id id))))
+
+(defun agent-shell-studio-card--fitting-tail-rows (tail windows)
+  "Return how many rows at the end of TAIL fit in all graphical WINDOWS."
+  (let ((spacing line-spacing)
+        (remapping face-remapping-alist)
+        (table buffer-display-table)
+        (help-spec (and agent-shell-studio-card--show-help agent-shell-studio-card--spec))
+        (width (and agent-shell-studio-card--show-help (agent-shell-studio-card--current-width)))
+        (count (length tail)))
+    (with-temp-buffer
+      (setq-local truncate-lines t line-spacing spacing
+                  face-remapping-alist remapping buffer-display-table table)
+      (mapc #'agent-shell-studio-card--insert-row tail)
+      (when help-spec
+        (agent-shell-studio-card--render-help-bubble
+         width (agent-shell-studio-card-spec-help-keys help-spec)))
+      ;; The newline after the final real row would count as an extra empty line.
+      (delete-char -1)
+      (goto-char (point-min))
+      (dolist (win windows)
+        (let ((height (window-body-height win t)))
+          (while (and (> count 1)
+                      (> (cdr (buffer-text-pixel-size (current-buffer) win nil (1+ height)))
+                         height))
+            (forward-line 1)
+            (narrow-to-region (point) (point-max))
+            (cl-decf count))))
+      count)))
+
+(defun agent-shell-studio-card--clamp-offset (offset lines visible-rows)
+  "Clamp OFFSET to the last page of LINES, estimated at VISIBLE-ROWS."
+  (let* ((count (length lines))
+         (limit (max 0 (- count visible-rows))))
+    ;; Borders, icons and remapped faces can make the final page taller than
+    ;; the default row height.  Only reaching its estimated end needs a fit.
+    (when (and (> offset limit) (> (min visible-rows count) 1))
+      (when-let* ((windows (seq-filter (lambda (win) (display-graphic-p (window-frame win)))
+                                      (agent-shell-studio-card--visible-windows))))
+        (setq limit (- count (agent-shell-studio-card--fitting-tail-rows
+                              (last lines visible-rows) windows)))))
+    (max 0 (min offset limit))))
 
 ;;; --- Render dispatch --------------------------------------------
 
@@ -593,14 +635,12 @@ tallest window when help is hidden.  Navigation changes the shared
              (cards-lines (plist-get data :lines))
              (positions (plist-get data :card-positions))
              (cards-height (length cards-lines))
-             (offset (agent-shell-studio-card--clamp-offset
-                      agent-shell-studio-card--viewport-offset cards-height visible-rows)))
-        ;; If user navigated, ensure the selected card is fully visible.
-        (when (and user-nav selected-id)
-          (setq offset (agent-shell-studio-card--scroll-into-view
-                        offset selected-id
-                        positions cards-height visible-rows))
-          (setq offset (agent-shell-studio-card--clamp-offset offset cards-height visible-rows)))
+             (requested (if (and user-nav selected-id)
+                            (agent-shell-studio-card--scroll-into-view
+                             agent-shell-studio-card--viewport-offset selected-id
+                             positions cards-height visible-rows)
+                          agent-shell-studio-card--viewport-offset))
+             (offset (agent-shell-studio-card--clamp-offset requested cards-lines visible-rows)))
         (setq agent-shell-studio-card--viewport-offset offset)
         (let ((key (agent-shell-studio-card--compute-render-key
                     entries selected-id
@@ -621,18 +661,7 @@ tallest window when help is hidden.  Navigation changes the shared
                               (nth virtual cards-lines))
                              (t
                               (agent-shell-studio-card--make-tail-row manager-side width)))))
-                  (insert str)
-                  ;; Re-extend `tabulated-list-id' across the trailing newline
-                  ;; so mouse clicks anywhere on the row hit the card, and
-                  ;; carry the last face over so `:extend' bands fill the row.
-                  (let ((id (and (> (length str) 0)
-                                 (get-text-property 0 'tabulated-list-id str))))
-                    (insert (if (> (length str) 0)
-                                (propertize "\n" 'face (get-text-property (1- (length str)) 'face str))
-                              "\n"))
-                    (when id
-                      (put-text-property line-start (point)
-                                         'tabulated-list-id id)))
+                  (agent-shell-studio-card--insert-row str)
                   (when (and user-nav sel-pos (= virtual sel-pos))
                     (setq selected-content-line line-start))))
               (when help-active
