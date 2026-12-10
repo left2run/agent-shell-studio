@@ -23,6 +23,7 @@
 (require 'seq)
 (require 'subr-x)
 (require 'agent-shell-studio-core)
+(require 'agent-shell-studio-agent)
 (require 'agent-shell-studio-compat)
 (require 'agent-shell-studio-repository)
 (require 'agent-shell-studio-terminal)
@@ -341,8 +342,7 @@ distinct even if their directories and config or session IDs are equal."
       (let* ((state (agent-shell-studio-compat--state))
              (sid (agent-shell-studio-compat--saved-session-id state))
              (cfg-id (map-nested-elt state '(:agent-config :identifier)))
-             (label (and (boundp 'agent-shell-studio-agent--label)
-                         agent-shell-studio-agent--label)))
+             (label (agent-shell-studio-agent--get-label buffer)))
         (when cfg-id
           (append (list :config-id cfg-id :session-id sid)
                   (when label (list :label (substring-no-properties label)))))))))
@@ -1165,7 +1165,8 @@ An Agent Shell already starting is allowed to finish."
                    (or (plist-get entry :label) (plist-get entry :config-id))
                    (plist-get task :directory) (or actual "no session ID") requested))
       (when-let* ((label (plist-get entry :label)))
-        (with-current-buffer buffer (setq-local agent-shell-studio-agent--label label)))
+        (with-current-buffer buffer
+          (setq-local agent-shell-studio-agent--label (unless (string-blank-p label) label))))
       (dolist (member (plist-get task :memberships))
         (when (and (eq job agent-shell-studio-state--restore-job)
                    (eq task (plist-get job :current))

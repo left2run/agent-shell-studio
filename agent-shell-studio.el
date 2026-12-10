@@ -1691,7 +1691,8 @@ WORKSPACE-ONLY targets the browsed workspace, otherwise its selected Agent."
     (`(workspace . ,id)
      (read-string "Workspace name (empty for path): " (gethash id agent-shell-studio--titles)))
     (`(agent . ,buffer)
-     (read-string "Chat label: " (agent-shell-studio-agent--get-label buffer)))))
+     (read-string "Chat title (empty for Agent Shell title): "
+                  (agent-shell-studio-agent--get-label buffer)))))
 
 ;;;###autoload
 (defun agent-shell-studio-rename-workspace (title)
@@ -1713,11 +1714,11 @@ workspace slots include this name."
 
 (defun agent-shell-studio-rename (label)
   "Rename the selected Agent chat to LABEL, regardless of navigation level.
-An empty LABEL clears the name.  Use `agent-shell-studio-rename-workspace'
-to name its parent workspace."
+A blank LABEL restores the agent's title.  Use
+`agent-shell-studio-rename-workspace' to name its parent workspace."
   (interactive (list (agent-shell-studio--read-rename-label)))
   (with-current-buffer (cdr (agent-shell-studio--rename-target))
-    (setq-local agent-shell-studio-agent--label (unless (string-empty-p label) label)))
+    (setq-local agent-shell-studio-agent--label (unless (string-blank-p label) label)))
   (agent-shell-studio-refresh))
 
 (defun agent-shell-studio--move-magit (delta)

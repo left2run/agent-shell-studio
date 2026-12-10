@@ -35,7 +35,9 @@ Meta prefix is unchanged. =?= shows the sidebar commands. =/= opens the
 jump picker, =g= refreshes the sidebar, and =TAB= toggles collapsing the
 other cards. Agent tabs follow recent prompts; you
 can reorder workspaces with =M-n= / =M-p= and Git tabs with =C-M-S-n= /
-=C-M-S-p=. =N= names a conversation and =n= names the workspace.
+=C-M-S-p=. =N= names a conversation and =n= names the workspace. Clear
+the conversation name to follow the agent's current session title in the
+sidebar and jump picker. A slot saves only the name you assigned.
 
 Every worktree of a Git project has a Git tab, opened or not; selecting
 an inactive one opens Magit for it. A project stays in the sidebar after

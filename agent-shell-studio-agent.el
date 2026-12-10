@@ -249,7 +249,7 @@ Set it with `agent-shell-studio-rename' without renaming the buffer.")
   (with-current-buffer buffer
     (when (and (boundp 'agent-shell-studio-agent--label)
                (stringp agent-shell-studio-agent--label)
-               (not (string-empty-p agent-shell-studio-agent--label)))
+               (not (string-blank-p agent-shell-studio-agent--label)))
       agent-shell-studio-agent--label)))
 
 (defun agent-shell-studio-agent--get-session-title (buffer)
@@ -260,8 +260,10 @@ agent names the session."
               (title (ignore-errors
                        (map-nested-elt (agent-shell-studio-compat--state buffer) '(:session :title))))
               ((stringp title))
-              ((not (string-blank-p title))))
-    title))
+              (line (string-trim (replace-regexp-in-string
+                                  "[[:cntrl:]]+" " " (substring-no-properties title))))
+              ((not (string-empty-p line))))
+    line))
 
 (defun agent-shell-studio-agent--preserve-label-on-restart (original &rest args)
   "Call ORIGINAL with ARGS and transfer Studio metadata across a restart.

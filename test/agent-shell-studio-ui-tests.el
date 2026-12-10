@@ -72,6 +72,21 @@
             (agent-shell-studio--record-completion))
           (should (equal (targets "Needs Attention") (list second first))))))))
 
+(ert-deftest agent-shell-studio-ui/clearing-title-follows-provider-in-jump-and-slot ()
+  "Clearing a custom title makes the current session title searchable and transient."
+  (agent-shell-studio-ui-test--with-panel
+    (with-current-buffer first
+      (setq-local agent-shell--state '((:session . ((:id . "chat") (:title . "  Fix\nlogin  ")))
+                                       (:agent-config . ((:identifier . codex))))))
+    (agent-shell-studio--select first-dir first t)
+    (agent-shell-studio-rename "  ")
+    (let ((candidate (seq-find (lambda (r) (eq first (cddr r))) (agent-shell-studio--jump-candidates))))
+      (should (string-match-p "Fix login" (car candidate)))
+      (should-not (plist-member (agent-shell-studio-state--serialize-agent-shell first) :label)))
+    ;; A spaces-only local label leaves the agent's title visible.
+    (with-current-buffer first (setq-local agent-shell-studio-agent--label "   "))
+    (should-not (plist-member (agent-shell-studio-state--serialize-agent-shell first) :label))))
+
 (defun agent-shell-studio-ui-test--matches (table input)
   "Return the keys actually displayed by stock completion for TABLE and INPUT."
   (save-window-excursion
