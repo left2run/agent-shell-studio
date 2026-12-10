@@ -380,6 +380,20 @@ Cleared when the buffer is shown again or its sub-tab is selected;
 surfaces as the leading done segment in collapsed tabs' activity
 summaries.")
 
+(defvar agent-shell-studio--attention-order (make-hash-table :test #'eq :weakness 'key)
+  "Order in which each shell first needed attention during its current wait.")
+
+(defvar agent-shell-studio--attention-counter 0
+  "Sequence number of the last newly observed attention state.")
+
+(defun agent-shell-studio--observe-attention (buffer active)
+  "Remember when BUFFER first became ACTIVE, or clear its place."
+  (if active
+      (unless (gethash buffer agent-shell-studio--attention-order)
+        (puthash buffer (cl-incf agent-shell-studio--attention-counter)
+                 agent-shell-studio--attention-order))
+    (remhash buffer agent-shell-studio--attention-order)))
+
 (defun agent-shell-studio--shell-visible-p (buf)
   "Whether BUF or its existing Agent Shell viewport is on screen."
   (and (buffer-live-p buf)
@@ -401,6 +415,9 @@ is displayed.  Duration is the current or last turn in seconds."
       (remhash buf agent-shell-studio--unseen-done))
      ((and (equal prev "Working") (equal raw "Ready"))
       (puthash buf t agent-shell-studio--unseen-done)))
+    (agent-shell-studio--observe-attention
+     buf (or (equal raw "Waiting")
+             (and (equal raw "Ready") (gethash buf agent-shell-studio--unseen-done))))
     (let* ((label (agent-shell-studio-agent--get-label buf))
            (display (run-hook-with-args-until-success
                      'agent-shell-studio-shell-session-display-functions buf label)))
@@ -643,7 +660,9 @@ Each sent prompt assigns a new negative rank to put its shell first.")
       global)))
 
 (defun agent-shell-studio--record-prompt ()
-  "Promote the shell that just sent a prompt on the next sidebar refresh."
+  "Promote this shell and retire the previous turn's attention state."
+  (remhash (current-buffer) agent-shell-studio--unseen-done)
+  (agent-shell-studio--observe-attention (current-buffer) nil)
   (puthash (current-buffer) (- (cl-incf agent-shell-studio--shell-order-next))
            agent-shell-studio--shell-order))
 

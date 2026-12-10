@@ -119,8 +119,12 @@ uses ordinary Emacs completion. Set =agent-shell-studio-jump-use-helm= to
 
 By default, each workspace is followed by its tabs. To group results by
 type instead, set =agent-shell-studio-jump-split-by-type= to =t=. In Helm
-this adds separate sections, including Needs Attention and Working when
-applicable. Ordinary completion puts the workspace headers first.
+the grouped picker shows Needs Attention first, with the oldest outstanding
+wait or unseen completion at the top. Working and Agent Shells put the most
+recently sent prompt first. Projects follow the newest prompt from any of
+their agents. Git worktrees with changes or an operation in progress come
+first, including unopened tabs. Ties follow sidebar order. Ordinary
+completion puts the workspace headers first.
 
 Nerd Icons and graphical images are optional. Use =v= in the sidebar to
 cycle styles; =C-u v= chooses one. =L= changes one workspace's layout.

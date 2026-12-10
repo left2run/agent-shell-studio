@@ -229,26 +229,39 @@ all child rows; otherwise each workspace is followed by its children."
   (and (map-elt row :child) (equal (car (map-elt row :status)) "Working")))
 
 (defun agent-shell-studio--jump-helm-sections (rows)
-  "Named Helm sections for jump ROWS, preserving their panel order.
-Waiting shells and unseen completions appear in an additional first
-section, followed by Working shells.  Omit each extra section when it
-has no matching shells; Projects and Agent Shells retain their existing
-contents and order."
-  (let ((attention
-         (seq-filter #'agent-shell-studio--jump-attention-row-p rows))
-        (working
-         (seq-filter #'agent-shell-studio--jump-working-row-p rows)))
-    (append (when attention
-              (list (cons "Needs Attention" attention)))
-            (when working
-              (list (cons "Working" working)))
-            (list (cons "Projects"
-                        (seq-remove (lambda (row) (map-elt row :child)) rows))
-                  (cons "Agent Shells"
-                        (seq-filter (lambda (row) (and (map-elt row :child)
-                                                      (not (agent-shell-studio--git-child-p (map-elt row :child))))) rows)))
-            (when-let* ((git (seq-filter (lambda (row) (agent-shell-studio--git-child-p (map-elt row :child))) rows)))
-              (list (cons "Git worktrees" git))))))
+  "Group ROWS for Helm by activity, preserving sidebar order for ties."
+  (let ((project-ranks (make-hash-table :test #'equal))
+        projects shells git)
+    (cl-flet ((prompt-rank (row)
+                ;; Only a submitted prompt earns a negative rank.  Restoring
+                ;; a tab or first displaying it does not count as activity.
+                (min 0 (gethash (map-elt row :child) agent-shell-studio--shell-order 0))))
+      (dolist (row rows)
+        (let ((child (map-elt row :child)) (project (map-elt row :workspace-id)))
+          (cond ((null child) (push row projects))
+                ((agent-shell-studio--git-child-p child) (push row git))
+                (t (push row shells)
+                   (puthash project (min (prompt-rank row) (gethash project project-ranks 0))
+                            project-ranks)))))
+      (setq shells (nreverse shells))
+      (let ((attention (cl-stable-sort
+                        (seq-filter #'agent-shell-studio--jump-attention-row-p shells) #'<
+                        :key (lambda (row) (gethash (map-elt row :child) agent-shell-studio--attention-order
+                                                    most-positive-fixnum)))))
+        (setq shells (cl-stable-sort shells #'< :key #'prompt-rank)
+              projects (cl-stable-sort (nreverse projects) #'<
+                                       :key (lambda (row) (gethash (map-elt row :workspace-id) project-ranks 0)))
+              git (cl-stable-sort
+                   (nreverse git) #'<
+                   :key (lambda (row)
+                          (if (member (car (map-elt row :status))
+                                      '("Modified" "Merging" "Rebasing" "Reverting" "Cherry-pick"))
+                              0 1))))
+        (append (when attention (list (cons "Needs Attention" attention)))
+                (when-let* ((working (seq-filter #'agent-shell-studio--jump-working-row-p shells)))
+                  (list (cons "Working" working)))
+                (list (cons "Agent Shells" shells) (cons "Projects" projects))
+                (when git (list (cons "Git worktrees" git))))))))
 
 (declare-function helm "helm")
 (declare-function helm-make-source "helm-source")

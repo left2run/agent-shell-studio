@@ -750,7 +750,9 @@ A RESTORED context supplies the exact Agent selection, including nil."
     ;; Git-only selection must not acknowledge an undisplayed Agent.
     (when (and agent (or (and shell (not git-p))
                          (and (buffer-live-p agent) (get-buffer-window agent t))))
-      (remhash agent agent-shell-studio--unseen-done))
+      (remhash agent agent-shell-studio--unseen-done)
+      (unless (equal (gethash agent agent-shell-studio--status-log) "Waiting")
+        (agent-shell-studio--observe-attention agent nil)))
     (agent-shell-studio--resync)))
 
 (defun agent-shell-studio--navigation-target ()
@@ -2068,9 +2070,11 @@ With COLLECT, resolve it against live buffers even if the sidebar is closed."
   "Mark a completed turn unseen unless its shell or viewport is visible.
 The turn may have changed files, so its workspaces' worktrees are read
 again."
-  (if (agent-shell-studio--shell-visible-p (current-buffer))
-      (remhash (current-buffer) agent-shell-studio--unseen-done)
-    (puthash (current-buffer) t agent-shell-studio--unseen-done))
+  (let ((unseen (not (agent-shell-studio--shell-visible-p (current-buffer)))))
+    (if unseen
+        (puthash (current-buffer) t agent-shell-studio--unseen-done)
+      (remhash (current-buffer) agent-shell-studio--unseen-done))
+    (agent-shell-studio--observe-attention (current-buffer) unseen))
   (mapc #'agent-shell-studio-worktrees-invalidate
         (agent-shell-studio-shell-workspace-ids (current-buffer))))
 

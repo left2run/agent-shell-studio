@@ -2215,8 +2215,8 @@
     (let ((agent-shell-studio-jump-split-by-type t))
       (should (equal (wmt--jump-picker-result)
                      (if available '(helm ("Working" ("A" . chat))
-                                          ("Projects" ("A") ("B"))
-                                          ("Agent Shells" ("A" . chat)))
+                                          ("Agent Shells" ("A" . chat))
+                                          ("Projects" ("A") ("B")))
                        '(completion ("A") ("B") ("A" . chat))))))))
 
 (ert-deftest agent-shell-studio-jump/opt-out-never-loads-helm ()
@@ -2255,8 +2255,8 @@
     (should (equal (plist-get captured :buffer) "*helm workspace jump*"))
     (should (equal (mapcar (lambda (source) (cdr (assq 'name source)))
                           (plist-get captured :sources))
-                   '("Projects" "Agent Shells")))
-    (should (equal (cdr (assq 'candidates (car (plist-get captured :sources))))
+                   '("Agent Shells" "Projects")))
+    (should (equal (cdr (assq 'candidates (cadr (plist-get captured :sources))))
                    (agent-shell-studio--jump-format
                     rows (agent-shell-studio--jump-widths rows))))))
 
@@ -2293,11 +2293,11 @@
          (rows (list project ready done working waiting))
          (sections (agent-shell-studio--jump-helm-sections rows)))
     (should (equal (mapcar #'car sections)
-                   '("Needs Attention" "Working" "Projects" "Agent Shells")))
+                   '("Needs Attention" "Working" "Agent Shells" "Projects")))
     (should (equal (cdr (nth 0 sections)) (list done waiting)))
     (should (equal (cdr (nth 1 sections)) (list working)))
-    (should (equal (cdr (nth 2 sections)) (list project)))
-    (should (equal (cdr (nth 3 sections))
+    (should (equal (cdr (assoc "Projects" sections)) (list project)))
+    (should (equal (cdr (assoc "Agent Shells" sections))
                    (list ready done working waiting)))))
 
 (ert-deftest agent-shell-studio--jump-helm-sections/omits-empty-attention ()
@@ -2308,10 +2308,10 @@
           (agent-shell-studio--jump-helm-sections
            (list project ready working))))
     (should (equal (mapcar #'car sections)
-                   '("Working" "Projects" "Agent Shells")))
+                   '("Working" "Agent Shells" "Projects")))
     (should (equal (cdr (nth 0 sections)) (list working)))
-    (should (equal (cdr (nth 1 sections)) (list project)))
-    (should (equal (cdr (nth 2 sections)) (list ready working)))))
+    (should (equal (cdr (assoc "Projects" sections)) (list project)))
+    (should (equal (cdr (assoc "Agent Shells" sections)) (list ready working)))))
 
 (ert-deftest agent-shell-studio--jump-helm-sections/omits-empty-working ()
   "Hide Working independently of the presence of attention rows."
@@ -2323,9 +2323,9 @@
              (sections (agent-shell-studio--jump-helm-sections rows)))
         (should (equal (mapcar #'car sections)
                        (append (when attention '("Needs Attention"))
-                               '("Projects" "Agent Shells"))))))
+                               '("Agent Shells" "Projects"))))))
     (should (equal (mapcar #'car (agent-shell-studio--jump-helm-sections nil))
-                   '("Projects" "Agent Shells")))))
+                   '("Agent Shells" "Projects")))))
 
 (ert-deftest agent-shell-studio--jump-helm-sections/working-status-and-stable-order ()
   "Match shell status, preserve order and keep the complete Agent Shells list."

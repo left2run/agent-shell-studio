@@ -56,8 +56,8 @@ If nil, or if Helm is not installed, use `completing-read' instead."
 
 (defcustom agent-shell-studio-jump-split-by-type nil
   "Group jump candidates by type instead of listing each workspace with its tabs.
-With Helm, show separate sections for Projects, Agent Shells and Git
-worktrees, with Needs Attention and Working sections when applicable.
+With Helm, show Needs Attention and Working when applicable, followed by
+Agent Shells, Projects and Git worktrees, ordered by activity.
 With ordinary completion, list all workspace headers before the child rows."
   :type 'boolean
   :group 'agent-shell-studio)

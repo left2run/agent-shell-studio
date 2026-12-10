@@ -1624,6 +1624,12 @@ The third, second/, has no Magit buffer and is modified."
       (should row)
       (should (string-match-p "second" (substring-no-properties (map-elt row :description))))
       (should (memq row (cdr (assoc "Git worktrees" sections))))
+      (dolist (state '(modified merging rebasing reverting cherry-picking))
+        (let ((changed (copy-alist row)))
+          (setf (map-elt changed :status) (agent-shell-studio--worktree-status-display state))
+          (should (eq changed (cadr (assoc "Git worktrees"
+                                          (agent-shell-studio--jump-helm-sections
+                                           (append (remq row (copy-sequence rows)) (list changed)))))))))
       (should-not (memq row (cdr (assoc "Agent Shells" sections))))
       (cl-letf (((symbol-function 'agent-shell-studio-card--refresh) #'ignore)
                 ((symbol-function 'agent-shell-studio--goto) #'ignore)

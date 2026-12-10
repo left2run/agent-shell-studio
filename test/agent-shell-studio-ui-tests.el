@@ -40,6 +40,38 @@
        (wmt--kill-shell-buffers (list panel first second))
        (delete-directory root t))))
 
+(ert-deftest agent-shell-studio-ui/jump-sorts-observed-activity ()
+  "Across projects, sent prompts and outstanding waits have different orders."
+  (agent-shell-studio-ui-test--with-panel
+    (let ((first-status "Working") (second-status "Working"))
+      (cl-letf (((symbol-function 'agent-shell-studio-agent--get-combined-status)
+                 (lambda (buf) (if (eq buf first) first-status second-status))))
+        (cl-labels ((sections ()
+                      (setq agent-shell-studio-card--entries (agent-shell-studio--entries))
+                      (agent-shell-studio--jump-helm-sections (agent-shell-studio--jump-rows)))
+                    (targets (section)
+                      (mapcar (lambda (r) (or (map-elt r :child) (map-elt r :workspace-id)))
+                              (cdr (assoc section (sections))))))
+          (with-current-buffer first (agent-shell-studio--record-prompt))
+          (with-current-buffer second (agent-shell-studio--record-prompt))
+          (should (equal (targets "Working") (list second first)))
+          (should (equal (targets "Agent Shells") (list second first)))
+          (should (equal (targets "Projects") (list second-dir first-dir)))
+          (setq second-status "Ready")
+          (sections)
+          (setq first-status "Waiting")
+          (should (equal (targets "Needs Attention") (list second first)))
+          (setq second-status "Working")
+          (sections)
+          (setq second-status "Waiting")
+          (should (equal (targets "Needs Attention") (list first second)))
+          ;; A queued turn can start and finish between two sidebar refreshes.
+          (with-current-buffer first
+            (agent-shell-studio--record-prompt)
+            (setq first-status "Ready")
+            (agent-shell-studio--record-completion))
+          (should (equal (targets "Needs Attention") (list second first))))))))
+
 (defun agent-shell-studio-ui-test--matches (table input)
   "Return the keys actually displayed by stock completion for TABLE and INPUT."
   (save-window-excursion
