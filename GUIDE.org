@@ -45,10 +45,11 @@ the token refresh race. =M-G= opens Magit on the changed checkout.
 =M-T= opens a terminal there. Run =python3 -m unittest discover -s tests=
 to try the regression test from the conversation. =M-E= returns to the
 editor. Press =M-J= and type =token= to find the conversation, or
-=fix/ref= to find its worktree. The list narrows as you type. Press =RET=
-to open the selected tab. Moving the mouse over a result uses the same
-highlight as the keyboard selection in either theme.
-In the sidebar, =?= shows its shortcuts.
+=fix/ref= to see both the worktree and its open terminal. From the
+worktree result, press =C-o= to move to “Terminals”, then =RET= to
+return to the test output.
+Moving the mouse over a result uses the same highlight as the keyboard
+selection in either theme. In the sidebar, =?= shows its shortcuts.
 
 Quick Start has buttons to open your own project, read this guide, or
 switch themes during the session. =M-x studio-prelude-quick-start=

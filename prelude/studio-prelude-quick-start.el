@@ -39,7 +39,7 @@
                   "  M-E     Return to the editor.\n"
                   "  M-A     Visit the agent.\n"
                   "  M-T     Open the terminal.\n"
-                  "  M-J     Search by title (token) or branch (fix/ref).\n"
+                  "  M-J     Find the chat (token) or its worktree and terminal (fix/ref).\n"
                   "  M-C     Toggle Compact view.\n\n"
                   "In the sidebar, ? lists shortcuts and ^ returns to projects.\n\n"
                   "Use TAB and RET to follow a link.\n")
