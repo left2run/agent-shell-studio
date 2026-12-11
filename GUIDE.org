@@ -35,6 +35,11 @@ type. In Helm, “Needs Attention” shows the oldest outstanding wait or
 unseen completion first. Changed worktrees and those with a Git operation
 in progress appear first in their group.
 
+Helm fits each result to one line as its window changes width. A narrow
+picker shortens shared directory paths and long titles to keep branches
+and statuses visible. You can still search the full path, title, branch,
+or provider name.
+
 * Layouts and shortcuts
 
 =L= sets a project's layout. For example, “Rows” stacks the agent,

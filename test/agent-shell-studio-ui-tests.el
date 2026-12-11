@@ -156,6 +156,42 @@
                                       (car (helm-fuzzy-default-highlight-match match helm-pattern)))))))))
         (agent-shell-studio-jump)))))
 
+(ert-deftest agent-shell-studio-ui/helm-fits-visible-columns-and-searches-hidden-text ()
+  "Similar titles stay distinct on one line and their hidden ends select the right chat."
+  (skip-unless (featurep 'helm))
+  (agent-shell-studio-ui-test--with-panel
+    (let ((agent-shell-studio-jump-split-by-type nil)
+          (title "Investigate the long-running authentication service failure on ")
+          checked)
+      (with-current-buffer first (setq-local agent-shell-studio-agent--label (concat title "production")))
+      (with-current-buffer second
+        (setq-local default-directory first-dir
+                    agent-shell-studio-agent--label (concat title "staging")))
+      (cl-letf (((symbol-function 'helm-read-from-minibuffer)
+                 (lambda (&rest _)
+                   (let ((win (helm-window)))
+                     (set-window-margins win 0 (max 0 (- (window-body-width win) 34)))
+                     (helm-update)
+                     (with-current-buffer (window-buffer win)
+                       (goto-char (point-min))
+                       (let (labels)
+                         (while (not (eobp))
+                           (when (get-text-property (point) 'helm-realvalue)
+                             (let ((label (buffer-substring (point) (line-end-position))))
+                               (should (<= (agent-shell-studio--string-cols label) (window-body-width win)))
+                               (should-not (string-match-p "production\\|staging" label))
+                               (push (substring-no-properties label) labels)))
+                           (forward-line))
+                         (should (= (length labels) 3))
+                         (should (= (length (delete-dups labels)) 3))))
+                     (setq helm-pattern "staging")
+                     (helm-update)
+                     (should (equal (helm-get-selection) (cons first-dir second)))
+                     (setq checked t))
+                   (signal 'quit nil))))
+        (agent-shell-studio-jump))
+      (should checked))))
+
 (ert-deftest agent-shell-studio-ui/hidden-jump-recollects ()
   "Both pickers see a newly opened workspace instead of a cached dead child."
   (agent-shell-studio-ui-test--with-panel

@@ -65,14 +65,12 @@ or nil for a workspace header."
 (defun agent-shell-studio--jump-rows ()
   "Return workspace, Agent and Git jump rows in sidebar order.
 See `agent-shell-studio--jump-row' for the display and target fields."
-  (let ((folder (agent-shell-studio--folder-icon))
-        (git-icon (agent-shell-studio-git--git-icon))
+  (let ((git-icon (agent-shell-studio-git--git-icon))
         rows)
     (dolist (entry agent-shell-studio-card--entries)
       (let* ((dir (car entry))
              (fields (cdr entry))
-             (label (agent-shell-studio-card--single-line (agent-shell-studio--workspace-label dir)))
-             (path (if folder (concat folder " " label) label)))
+             (path (agent-shell-studio-card--single-line (agent-shell-studio--workspace-label dir))))
         (push (agent-shell-studio--jump-row :path path :workspace-id dir
                                            :detail (agent-shell-studio--jump-project-detail dir))
               rows)
@@ -102,7 +100,7 @@ See `agent-shell-studio--jump-row' for the display and target fields."
           (let ((checkout (agent-shell-studio--git-row-checkout mf))
                 (status (agent-shell-studio--git-row-status mf)))
             (push (agent-shell-studio--jump-row
-                   :path (concat (when folder (concat folder " ")) (agent-shell-studio-card--single-line (or checkout dir)))
+                   :path (agent-shell-studio-card--single-line (or checkout dir))
                    :workspace-id dir :child (agent-shell-studio--git-row-buffer mf)
                    :description (concat (when git-icon (concat git-icon " "))
                                         (agent-shell-studio-card--single-line
@@ -112,21 +110,21 @@ See `agent-shell-studio--jump-row' for the display and target fields."
                   rows)))))
     (nreverse rows)))
 
-(defun agent-shell-studio--jump-widths (rows)
+(defun agent-shell-studio--jump-widths (rows &optional folder)
   "Column widths (PATH-W DESC-W BADGE-W) over ROWS.
 Handed to every `agent-shell-studio--jump-format' call for one table,
 so the helm sources lay their sections out on one shared column
 grid.  PATH-W and DESC-W are pixel-measured display columns — cells
 carrying two-cell icon images pad correctly.  BADGE-W is the widest
 status content plus a space of padding either side, with the shared
-panel pill width as its minimum."
+panel pill width as its minimum.  FOLDER is the optional path icon and space."
   (let ((path 1) (description 0) (badge 1))
     (dolist (row rows)
       (setq path (max path (agent-shell-studio--string-cols (map-elt row :path)))
             description (max description (agent-shell-studio--string-cols (map-elt row :description))))
       (when-let* ((status (map-elt row :status)))
         (setq badge (max badge (agent-shell-studio--string-cols (car status))))))
-    (list path description
+    (list (+ path (agent-shell-studio--string-cols (or folder ""))) description
           (max agent-shell-studio-card-status-pill-width (+ 2 badge)))))
 
 (defun agent-shell-studio--unique-jump-candidates (candidates)
@@ -173,45 +171,53 @@ Reserve original labels too, so an annotation cannot shadow a natural name."
       (concat label "\t" paths)
     label))
 
-(defun agent-shell-studio--jump-format (rows widths)
+(defun agent-shell-studio--jump-label (path desc status detail widths &optional gap)
+  "Lay out PATH, DESC, STATUS and DETAIL using WIDTHS and a GAP between columns."
+  (pcase-let* ((`(,path-w ,desc-w ,badge-w) widths)
+               (gap (or gap 2))
+               (has-detail (not (string-empty-p detail)))
+               (badge (and status (agent-shell-studio--jump-badge (car status) (cdr status) badge-w))))
+    (concat path
+            (when (or (not (string-empty-p desc)) badge has-detail)
+              (make-string (+ gap (- path-w (agent-shell-studio--string-cols path))) ?\s))
+            desc
+            (when (and (> desc-w 0) (or badge has-detail))
+              (make-string (+ gap (- desc-w (agent-shell-studio--string-cols desc))) ?\s))
+            (or badge (and has-detail (make-string badge-w ?\s)))
+            (when (and has-detail (> badge-w 0)) (make-string gap ?\s))
+            detail)))
+
+(defun agent-shell-studio--jump-format (rows widths &optional folder)
   "Format ROWS into (DISPLAY . TARGET) jump candidates.
 WIDTHS is (PATH-W DESC-W BADGE-W), computed by
 `agent-shell-studio--jump-widths' over the whole table rather than
 over ROWS — the helm sources pass the same WIDTHS, so their sections
 align into one column grid.  A table with no descriptions at all
 spends no width on that column.  Rows assemble left to right,
-stopping at the last non-empty column, so no padding dangles after
-it."
-  (when rows
-    (pcase-let ((`(,path-w ,desc-w ,badge-w) widths))
-      (mapcar
-       #'agent-shell-studio--jump-index-paths
-       (agent-shell-studio--unique-jump-candidates
-        (seq-map
-         (lambda (row)
-           (map-let ((:path path) (:description desc) (:status status) (:detail detail)) row
-             (let* ((cols (concat path (make-string (- (+ 2 path-w) (agent-shell-studio--string-cols path)) ?\s)
-                                  (when (> desc-w 0)
-                                    (concat desc (make-string (- (+ 2 desc-w) (agent-shell-studio--string-cols desc)) ?\s)))))
-                    (badge (and status (agent-shell-studio--jump-badge (car status) (cdr status) badge-w))))
-               (cons (cond ((not (string-empty-p detail))
-                            (concat cols (or badge (make-string badge-w ?\s)) "  " detail))
-                           (badge (concat cols badge))
-                           (t path))
-                     (cons (map-elt row :workspace-id) (map-elt row :child))))))
-         rows))))))
+stopping at the last non-empty column.  FOLDER is the optional path icon
+and space."
+  (mapcar #'agent-shell-studio--jump-index-paths
+          (agent-shell-studio--unique-jump-candidates
+           (seq-map
+            (lambda (row)
+              (cons (agent-shell-studio--jump-label
+                     (concat folder (map-elt row :path)) (map-elt row :description)
+                     (map-elt row :status) (map-elt row :detail) widths)
+                    (cons (map-elt row :workspace-id) (map-elt row :child))))
+            rows))))
 
 (defun agent-shell-studio--jump-candidates ()
   "Return (DISPLAY . TARGET) candidates for `completing-read'.
 With `agent-shell-studio-jump-split-by-type', workspace headers precede
 all child rows; otherwise each workspace is followed by its children."
-  (let ((rows (agent-shell-studio--jump-rows)))
+  (let ((rows (agent-shell-studio--jump-rows))
+        (folder (when-let* ((icon (agent-shell-studio--folder-icon))) (concat icon " "))))
     (when agent-shell-studio-jump-split-by-type
       (let ((groups (seq-group-by (lambda (row) (null (map-elt row :child))) rows)))
         (setq rows (append (map-elt groups t) (map-elt groups nil)))))
     (mapcar (lambda (candidate)
               (cons (agent-shell-studio--jump-search-text (car candidate)) (cdr candidate)))
-            (agent-shell-studio--jump-format rows (agent-shell-studio--jump-widths rows)))))
+            (agent-shell-studio--jump-format rows (agent-shell-studio--jump-widths rows folder) folder))))
 
 (defun agent-shell-studio--jump-display-label (key transform)
   "Return the visible portion of KEY when TRANSFORM is non-nil."
@@ -266,7 +272,139 @@ all child rows; otherwise each workspace is followed by its children."
 (declare-function helm "helm")
 (declare-function helm-make-source "helm-source")
 (declare-function helm-mm-match "helm-multi-match" (candidate &optional pattern))
+(declare-function helm-window "helm-lib" ())
+(declare-function helm-get-current-source "helm-core" ())
+(declare-function helm-get-selection "helm-core" (&optional buffer force-display-part source))
+(declare-function helm-update "helm-core" (&optional preselect source candidates))
 (defvar helm-after-update-hook)
+(defvar helm-alive-p)
+(defvar helm-buffer)
+
+(defun agent-shell-studio--jump-relative-rows (rows)
+  "Remove the shared parent directory from the path column of ROWS."
+  (let* ((parents (delete-dups
+                   (seq-keep (lambda (row)
+                               (let ((path (map-elt row :path)))
+                                 (when (file-name-absolute-p path)
+                                   (file-name-directory (directory-file-name path)))))
+                             rows)))
+         (completion-regexp-list nil)
+         (completion-ignore-case nil)
+         (prefix (and parents (file-name-directory (try-completion "" parents)))))
+    (if (member prefix '(nil "/" "~/"))
+        rows
+      (seq-map (lambda (row)
+                 (let ((relative (copy-alist row)))
+                   (setf (map-elt relative :path) (string-remove-prefix prefix (map-elt row :path)))
+                   relative))
+               rows))))
+
+(defun agent-shell-studio--jump-fit-text (text width &optional tail)
+  "Fit TEXT in WIDTH display columns, keeping its end when TAIL is non-nil.
+Measure the actual substrings so image, wide and fractional glyphs fit too."
+  (cond ((<= width 0) "")
+        ((<= (agent-shell-studio--string-cols text) width) text)
+        (t
+         (let ((low 0) (high (length text))
+               (ellipsis (agent-shell-studio--string-cols "…")))
+           (while (< low high)
+             (let* ((count (/ (+ low high 1) 2))
+                    (part (if tail (substring text (- count)) (substring text 0 count))))
+               (if (<= (+ (agent-shell-studio--string-cols part) ellipsis) width)
+                   (setq low count)
+                 (setq high (1- count)))))
+           (cond ((< width ellipsis) "")
+                 (tail (concat "…" (substring text (- (length text) low))))
+                 (t (concat (substring text 0 low) "…")))))))
+
+(defun agent-shell-studio--jump-fitted-labels (rows folder width)
+  "Fit relative ROWS and their FOLDER icon to WIDTH columns.
+Keep the status visible.  Drop the provider or checkout kind when it
+would crowd the names.  In a very narrow pane use one name column for
+projects, conversations and branches.  Return a table keyed by target."
+  (pcase-let* ((`(,path ,desc ,_) (agent-shell-studio--jump-widths rows folder))
+               (badge (cl-loop for row in rows for status = (map-elt row :status)
+                               maximize (if status (+ 2 (agent-shell-studio--string-cols (car status))) 0)))
+               (detail (cl-loop for row in rows maximize (agent-shell-studio--string-cols (map-elt row :detail))))
+               ;; Leave room for a useful name even on a very small terminal.
+               (badge (if (>= width (+ badge 10)) badge 0))
+               (gap (if (<= (+ path desc badge detail 6) width) 2 1))
+               (show-detail (and (> detail 0)
+                                 (<= (+ (min path 24) (min desc 24) badge detail (* 3 gap)) width)))
+               (space (- width (if (> badge 0) (+ gap badge) 0)
+                         (if show-detail (+ gap detail) 0)))
+               (split (and (> desc 0) (>= space 26)))
+               (fields (if split (- space gap) space))
+               ;; Give the title at least half the name columns if it needs them.
+               (path-w (if split (min path (max (- fields desc) (/ fields 2))) fields))
+               (desc-w (if split (min desc (- fields path-w)) 0))
+               (folder-w (agent-shell-studio--string-cols (or folder "")))
+               (widths (list path-w desc-w badge))
+               (counts (make-hash-table :test #'equal))
+               (labels (make-hash-table :test #'equal)))
+    (dolist (row rows)
+      (let* ((name (map-elt row :path))
+             (title (map-elt row :description))
+             (primary-title (and (not split) (not (string-empty-p title))))
+             (icon (and (not primary-title) (> path-w folder-w) folder))
+             (path-cell (if primary-title
+                            (agent-shell-studio--jump-fit-text title path-w)
+                          (concat icon (agent-shell-studio--jump-fit-text
+                                        name (- path-w (if icon folder-w 0)) (string-search "/" name)))))
+             (desc-cell (agent-shell-studio--jump-fit-text title desc-w))
+             (status (and (> badge 0) (map-elt row :status)))
+             (kind (if show-detail (map-elt row :detail) ""))
+             (label (agent-shell-studio--jump-label path-cell desc-cell status kind widths gap))
+             (count (1+ (gethash label counts 0))))
+        (puthash label count counts)
+        ;; Two distinct targets can acquire the same visible abbreviation.
+        (when (> count 1)
+          (setq label (agent-shell-studio--jump-label
+                       (agent-shell-studio--jump-fit-text (format "[%d] %s" count path-cell) path-w)
+                       desc-cell status kind widths gap)))
+        (puthash (cons (map-elt row :workspace-id) (map-elt row :child)) label labels)))
+    labels))
+
+(defvar-local agent-shell-studio--jump-window-width nil
+  "Last body width used to display the active Helm jump table.")
+
+(defun agent-shell-studio--jump-window-resized (window)
+  "Refit the active picker in WINDOW, keeping its selected target and source."
+  (when (and (bound-and-true-p helm-alive-p) (eq window (helm-window))
+             (not (equal (window-body-width window) agent-shell-studio--jump-window-width)))
+    (setq agent-shell-studio--jump-window-width (window-body-width window))
+    (let ((target (helm-get-selection)) (source (helm-get-current-source)))
+      (helm-update (when target
+                     (lambda ()
+                       (when-let* ((hit (text-property-search-forward 'helm-realvalue target #'equal)))
+                         (goto-char (prop-match-beginning hit)))))
+                   source))))
+
+(defun agent-shell-studio--jump-helm-formatter (rows folder full-width)
+  "Format Helm matches for its results window after matching full ROWS.
+Use FOLDER for the path icon.  Keep the original labels whenever
+FULL-WIDTH fits.  All sources and filtered results share the same grid."
+  (let (relative cached-width labels)
+    (lambda (matches _source)
+      (when-let* ((buffer (get-buffer helm-buffer)))
+        (with-current-buffer buffer
+          ;; Helm can collect matches before it creates the results window.
+          (add-hook 'window-size-change-functions #'agent-shell-studio--jump-window-resized nil t)
+          (when-let* ((window (get-buffer-window buffer 0))
+                      (width (max 1 (1- (window-body-width window)))))
+            (setq agent-shell-studio--jump-window-width (window-body-width window))
+            (unless (equal width cached-width)
+              (setq cached-width width
+                    labels (when (< width full-width)
+                             (unless relative (setq relative (agent-shell-studio--jump-relative-rows rows)))
+                             (agent-shell-studio--jump-fitted-labels relative folder width)))))))
+      (if labels
+          (mapcar (lambda (match)
+                    (cons (propertize (gethash (cdr match) labels) 'help-echo
+                                      (substring-no-properties (car match)))
+                          (cdr match)))
+                  matches)
+        matches))))
 
 (defun agent-shell-studio--jump-stripe-rows ()
   "Shade alternating displayed candidates in the current Helm buffer.
@@ -320,20 +458,29 @@ requests separate sections."
          (sections (if agent-shell-studio-jump-split-by-type
                        (agent-shell-studio--jump-helm-sections rows)
                      (list (cons "Workspaces" rows))))
-         (widths (agent-shell-studio--jump-widths rows))
+         (folder (when-let* ((icon (agent-shell-studio--folder-icon))) (concat icon " ")))
+         (widths (agent-shell-studio--jump-widths rows folder))
+         (candidates (mapcar (lambda (section)
+                               (cons (car section) (agent-shell-studio--jump-format (cdr section) widths folder)))
+                             sections))
+         (full-width (cl-loop for section in candidates maximize
+                              (or (cl-loop for (label) in (cdr section)
+                                           maximize (agent-shell-studio--string-cols label)) 0)))
+         (formatter (agent-shell-studio--jump-helm-formatter rows folder full-width))
          (panel (current-buffer))
          (action (lambda (target) (agent-shell-studio--jump-activate panel target))))
     (helm :sources
           (mapcar
            (lambda (section)
              (helm-make-source (car section) 'helm-source-sync
-               :candidates (agent-shell-studio--jump-format
-                            (cdr section) widths)
+               :candidates (cdr section)
+               :filtered-candidate-transformer formatter
                :match (lambda (label)
                         (when (get-text-property 0 'agent-shell-studio-jump-paths label)
                           (helm-mm-match (agent-shell-studio--jump-search-text label))))
                :action action))
-           sections)
+           candidates)
+          :truncate-lines t
           :after-update-hook (cons #'agent-shell-studio--jump-stripe-rows
                                    helm-after-update-hook)
           :buffer "*helm workspace jump*"
