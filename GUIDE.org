@@ -2,6 +2,68 @@
 
 For installation and a first workspace, see the [[file:README.org][README]].
 
+* Try the prelude
+
+The prelude is a separate Emacs configuration with Studio, Agent Shell,
+Magit, Helm, Ghostel and the Modus light and dark themes. It opens a
+local scripted conversation and a real Git worktree with a diff to inspect.
+
+** Download and launch
+
+Use Emacs 29.1 or later, Git 2.28 or later, Python 3 (as =python3=),
+and a POSIX shell. Download and unpack the [[https://github.com/left2run/agent-shell-studio/archive/refs/heads/master.zip][source ZIP]], then start the
+demo from the unpacked directory in either theme. The same commands work
+from a clone.
+
+#+begin_src sh
+./prelude/launch --light   # Modus Operandi
+./prelude/launch --dark    # Modus Vivendi
+#+end_src
+
+With no option, the prelude opens in light mode. To make dark mode your
+default, set =STUDIO_PRELUDE_THEME= to =dark= in your environment. An
+explicit theme flag takes precedence. Pass additional Emacs arguments
+after the theme flag, as in =./prelude/launch --dark -nw= for a terminal.
+
+The first launch needs internet access to install packages from GNU ELPA,
+NonGNU ELPA, and MELPA and download Ghostel's native terminal module.
+Later launches reuse those downloads. If your platform needs a local
+module build, use =M-x ghostel-module-compile=. The rest of the tour
+works without the terminal. A Nerd Font is optional.
+
+The launcher uses =-Q= with a dedicated init directory and loads the
+bundled Studio sources. Packages and saved slots live under
+=~/.local/share/agent-shell-studio/prelude/= (or the corresponding
+=XDG_DATA_HOME=). Set =STUDIO_PRELUDE_HOME= to choose another directory,
+or =EMACS= to choose a different Emacs executable.
+
+** Take the tour
+
+Start in *Studio Quick Start*. Press =M-S= (usually Alt+Shift+S),
+enter =acme-api= with =RET=, then press =RET= on the conversation about
+the token refresh race. =M-G= opens Magit on the changed checkout.
+=M-T= opens a terminal there. Run =python3 -m unittest discover -s tests=
+to try the regression test from the conversation. =M-E= returns to the
+editor. Press =M-J= and type =token= to find the conversation, or
+=fix/ref= to find its worktree. The list narrows as you type. Press =RET=
+to open the selected tab.
+In the sidebar, =?= shows its shortcuts.
+
+Quick Start has buttons to open your own project, read this guide, or
+switch themes during the session. =M-x studio-prelude-quick-start=
+reopens it.
+
+To try a different layout, press =C-c l l= to choose a default preset.
+=C-c l n= and =C-c l p= cycle through the presets, and =C-c l 1= through
+=C-c l 8= select the eight bundled presets directly. =C-c l L= sets the
+selected project's layout.
+
+The sample is fresh on each launch. Its local Python agent replays a
+scripted response without credentials. Quitting with =C-x C-c= removes
+the temporary sample checkouts. Open your own repository to keep working
+between launches. Press =c= in that workspace to start an agent from your
+own configured provider.
+
 * Workspaces and worktrees
 
 Press =o= to open a directory. For a Git checkout, Studio opens Magit and

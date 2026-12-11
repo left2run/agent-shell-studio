@@ -10,6 +10,14 @@ are working, need your input or have finished since you last looked.
 
 * Try it
 
+For a configured demo, unpack the [[https://github.com/left2run/agent-shell-studio/archive/refs/heads/master.zip][source ZIP]] or use a checkout and run
+=./prelude/launch --light= or =./prelude/launch --dark= from its root.
+The prelude opens a Quick Start beside a sample Git project with a
+scripted agent. It has its own Emacs profile.
+The [[file:GUIDE.org][Studio guide]] covers requirements, shortcuts, and using your own projects.
+
+* Install in your own Emacs
+
 Install [[https://github.com/xenodium/agent-shell][Agent Shell]] 0.84.1+ and [[https://magit.vc/][Magit]] 4.0+ in Emacs 29.1+ and
 make sure Git is on your path. To load Studio from a checkout, add this
 to your init file and evaluate it.

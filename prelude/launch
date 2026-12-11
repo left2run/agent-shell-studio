@@ -1,0 +1,19 @@
+#!/bin/sh
+# Start the demo with its own Emacs package, state and customisation directory.
+set -eu
+case ${1-} in
+    --light|--dark)
+        export STUDIO_PRELUDE_THEME="${1#--}"
+        shift
+        ;;
+    -h|--help)
+        printf 'Run %s [--light|--dark] [Emacs arguments...]\n' "$0"
+        printf 'STUDIO_PRELUDE_THEME sets the default. It starts light when unset.\n'
+        exit 0
+        ;;
+esac
+prelude_dir=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+profile_dir=${STUDIO_PRELUDE_HOME:-${XDG_DATA_HOME:-"$HOME/.local/share"}/agent-shell-studio/prelude}
+emacs_bin=${EMACS:-emacs}
+mkdir -p "$profile_dir"
+exec "$emacs_bin" -Q --init-directory="$profile_dir" -l "$prelude_dir/init.el" "$@"
