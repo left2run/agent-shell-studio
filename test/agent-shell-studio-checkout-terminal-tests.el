@@ -20,6 +20,31 @@
          (setq agent-shell-studio-card--entries (agent-shell-studio--entries))
          ,@body)))))
 
+(ert-deftest workspace-terminal/worktree-tabs-mark-live-launch-checkouts ()
+  "Open and placeholder Git tabs track terminals by their launch checkout."
+  (wmft--with-worktrees
+    (cl-labels ((marked-tabs ()
+                  (cl-loop for row in (agent-shell-studio--card-rows
+                                       id (cdr (assoc id (agent-shell-studio--entries))) 40)
+                           for line = (plist-get row :left)
+                           for child = (get-text-property 0 'agent-shell-studio-magit line)
+                           when (and child (equal (get-text-property (- (length line) 3) 'help-echo line)
+                                                  "Terminal open in this worktree"))
+                           collect child)))
+      (should-not (marked-tabs))
+      (let ((other (generate-new-buffer " *wmtt-placeholder-terminal*")))
+        (push other buffers)
+        (dolist (pair (list (cons terminal main) (cons other second)))
+          (with-current-buffer (car pair)
+            (setq major-mode 'ghostel-mode)
+            (agent-shell-studio-attach-terminal (current-buffer) (cdr pair))
+            (setq default-directory wt)))
+        (should (equal (marked-tabs) (list g placeholder)))
+        (kill-buffer terminal)
+        (should (equal (marked-tabs) (list placeholder)))
+        (kill-buffer other)
+        (should-not (marked-tabs))))))
+
 (ert-deftest workspace-terminal/magit-only-switch-preserves-other-views ()
   (wmtt--with-terminals
     (agent-shell-studio--apply-layout main a)

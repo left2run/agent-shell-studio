@@ -23,8 +23,8 @@ context-usage string."
 
 (cl-defstruct (agent-shell-studio--git-row
                (:type vector) (:constructor agent-shell-studio--make-git-row) (:copier nil))
-  "One Magit status buffer and its checkout."
-  buffer branch status face divergence checkout)
+  "One worktree's Git tab.  TERMINAL-P marks a live terminal for its checkout."
+  buffer branch status face divergence checkout terminal-p)
 
 (cl-defstruct (agent-shell-studio--workspace-row
                (:type vector) (:constructor agent-shell-studio--make-workspace-row) (:copier nil))

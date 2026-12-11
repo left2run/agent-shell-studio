@@ -78,6 +78,8 @@ workspace outside Git, it starts an Agent Shell in that directory. The
 agent and Git selections are independent, so you can inspect another
 branch while keeping a conversation in view.
 
+The terminal icon at the bottom right of a worktree tab means a terminal
+is open for that checkout, even when its pane is hidden.
 Closing Magit leaves the worktree tab available. Select it to reopen
 status. When a project has no open agent or Magit buffers, =x= dismisses
 its card. Opening one of those buffers brings it back. After running

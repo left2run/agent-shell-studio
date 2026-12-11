@@ -1905,6 +1905,17 @@
                           (plist-get row :right-visual-len) 1)
                        width))))))))
 
+(ert-deftest agent-shell-studio--git-header-rows/terminal-keeps-right-edge ()
+  "The terminal mark fits at narrow widths and follows upstream counts."
+  (cl-letf (((symbol-function 'display-graphic-p) #'ignore))
+    (let ((fields (agent-shell-studio--make-git-row
+                   :buffer t :checkout "~/project/" :branch (make-string 60 ?b)
+                   :status "Clean" :face 'success :divergence "↑17 ↓4" :terminal-p t)))
+      (dolist (width '(9 32))
+        (let ((line (plist-get (cadr (agent-shell-studio--sub-rows-for-magit fields t width t)) :left)))
+          (should (= (string-width line) width))
+          (should (string-suffix-p (if (= width 9) ">_  " "↑17 ↓4 >_  ") line)))))))
+
 (ert-deftest agent-shell-studio--git-header-rows/preserves-short-branch ()
   "Leave short branch names and their icon intact on the second row."
   (dolist (icon '(nil "⑂"))

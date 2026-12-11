@@ -778,7 +778,8 @@ are separate top-level tabs."
   "Return ordered workspace IDs paired with their current display rows."
   (let ((agent-shell-studio-repository--collection-names (make-hash-table :test #'equal))
         (table (make-hash-table :test #'equal))
-        (git-children (make-hash-table :test #'eq)))
+        (git-children (make-hash-table :test #'eq))
+        (terminal-dirs (make-hash-table :test #'equal)))
     (cl-labels ((add (id buffer role checkout)
                   (let ((cell (or (gethash id table) (list nil nil))))
                     (unless (gethash checkout agent-shell-studio--checkout-order)
@@ -790,6 +791,8 @@ are separate top-level tabs."
       ;; Reverse the MRU buffer list only for first discovery; stored ranks
       ;; keep subsequent focus changes from affecting checkout order.
       (dolist (buf (reverse (buffer-list)))
+        (when-let* ((dir (agent-shell-studio-terminal-launch-directory buf)))
+          (puthash dir t terminal-dirs))
         (when (agent-shell-studio--magit-child-p buf)
           (with-current-buffer buf
             (unless (equal default-directory agent-shell-studio--observed-magit-directory)
@@ -839,7 +842,7 @@ are separate top-level tabs."
                 (git-fields (mapcar (lambda (buffer) (gethash buffer git-children)) magits))
                 (checkouts (delete-dups
                             (mapcar #'agent-shell-studio--checkout (append magits shell-bufs))))
-                worktrees)
+                worktrees children)
            (setq checkouts (sort checkouts (lambda (a b) (agent-shell-studio--checkout-lessp a b id))))
            (when active (setq agent-shell-studio--selected-shell selected-shell))
            (when selected-shell (puthash id selected-shell agent-shell-studio--last-shell))
@@ -858,17 +861,21 @@ are separate top-level tabs."
                (puthash id (or (car checkouts) (gethash id agent-shell-studio--known-families))
                         agent-shell-studio--known-families)
              (remhash id agent-shell-studio--known-families))
+           (setq children
+                 (if-let* ((placeholders (agent-shell-studio--placeholder-rows worktrees git-fields)))
+                     (agent-shell-studio--sort-magits
+                      (append git-fields placeholders) id #'agent-shell-studio--git-row-checkout)
+                   git-fields))
+           (unless (zerop (hash-table-count terminal-dirs))
+             (dolist (row children)
+               (setf (agent-shell-studio--git-row-terminal-p row)
+                     (gethash (agent-shell-studio-terminal-canonical-directory
+                               (agent-shell-studio--git-row-checkout row))
+                              terminal-dirs))))
            (cons id (agent-shell-studio--make-workspace-row
                      :shells shells :selected-shell (and active selected-shell)
                      :selected-p active :magits git-fields :selected-magit selected-magit :checkouts checkouts
-                     :worktrees worktrees
-                     :git-children
-                     (if-let* ((placeholders (agent-shell-studio--placeholder-rows
-                                              worktrees git-fields)))
-                       (agent-shell-studio--sort-magits
-                        (append git-fields placeholders) id
-                        #'agent-shell-studio--git-row-checkout)
-                       git-fields)))))
+                     :worktrees worktrees :git-children children))))
        (sort ids #'agent-shell-studio-project-lessp)))))
 
 (provide 'agent-shell-studio-model)

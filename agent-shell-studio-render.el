@@ -523,9 +523,9 @@ fractional column offsets.  COLS is the value to declare as the row's
 
 (defun agent-shell-studio--git-header-rows (dir fields inner-width _expanded)
   "Return the two rows of the Git tab for DIR from FIELDS.
-The first row shows the checkout and its status, the second the branch
-and its distance from upstream, within INNER-WIDTH columns.  The tab of
-a worktree without a Magit buffer is dimmed."
+The first row shows the checkout and its status.  The second fits the
+branch, upstream distance and any terminal icon within INNER-WIDTH
+columns.  The tab of a worktree without a Magit buffer is dimmed."
   (let* ((mbuf (agent-shell-studio--git-row-buffer fields))
          (inactive (agent-shell-studio--git-placeholder-p mbuf))
          (branch (if mbuf (agent-shell-studio--git-row-branch fields)
@@ -542,14 +542,23 @@ a worktree without a Magit buffer is dimmed."
          (checkout (agent-shell-studio-card--single-line
                     (agent-shell-studio--checkout-label
                      dir (max 1 (- inner-width badge-width 1)))))
-         (ahead (if mbuf (or (agent-shell-studio--git-row-divergence fields) "") ""))
-         (ahead (truncate-string-to-width ahead (max 0 (- inner-width 4)) nil nil "…"))
-         (ahead-width (string-width ahead))
+         (terminal (when (agent-shell-studio--git-row-terminal-p fields)
+                     (agent-shell-studio--right-align
+                      (propertize (agent-shell-studio--activity-icon
+                                   "nf-oct-terminal" ">_" 'agent-shell-studio-secondary-face)
+                                  'help-echo "Terminal open in this worktree"))))
+         (ahead-limit (- inner-width 4 (if terminal (1+ (cdr terminal)) 0)))
+         (ahead (if (and mbuf (> ahead-limit 0))
+                    (truncate-string-to-width (or (agent-shell-studio--git-row-divergence fields) "")
+                                              ahead-limit nil nil "…")
+                  ""))
+         (gap (if (and terminal (not (string-empty-p ahead))) " " ""))
+         (right-width (+ (string-width ahead) (length gap) (or (cdr terminal) 0)))
          (icon (and mbuf (agent-shell-studio-git--git-icon 'agent-shell-studio-secondary-face)))
          (icon-width (if icon 3 0))
          (branch-display (truncate-string-to-width
                           (agent-shell-studio-card--single-line branch)
-                          (max 1 (- inner-width icon-width ahead-width 1))
+                          (max 1 (- inner-width icon-width right-width 1))
                           nil nil "…")))
     (list
      (list :left (if inactive
@@ -560,7 +569,7 @@ a worktree without a Magit buffer is dimmed."
      (list :left (concat (when icon (concat icon " "))
                          (propertize branch-display 'face 'agent-shell-studio-secondary-face))
            :left-visual-len (+ icon-width (string-width branch-display))
-           :right ahead :right-visual-len ahead-width))))
+           :right (concat ahead gap (car terminal)) :right-visual-len right-width))))
 
 (defun agent-shell-studio--sub-rows-for-magit (fields selected width left-is-same
                                                      &optional directory focused overline)
