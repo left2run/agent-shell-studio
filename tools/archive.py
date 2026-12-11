@@ -7,7 +7,7 @@ import tarfile
 import tempfile
 
 
-PACKAGE_DOCUMENTS = ("COPYING", "README.org", "GUIDE.org")
+PACKAGE_DOCUMENTS = ("COPYING", "README.org", "GUIDE.org", "prelude/walkthrough.gif")
 
 
 def add_file(archive, path, name, mode=0o644):
@@ -23,7 +23,7 @@ def pack(out, source):
     files.extend(source / name for name in PACKAGE_DOCUMENTS)
     with tarfile.open(out, "w", format=tarfile.USTAR_FORMAT) as archive:
         for path in sorted(files):
-            add_file(archive, path, f"{out.stem}/{path.name}")
+            add_file(archive, path, f"{out.stem}/{path.relative_to(source)}")
 
 
 def pack_prelude(project):

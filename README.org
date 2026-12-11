@@ -16,6 +16,9 @@ The prelude opens a Quick Start beside a sample Git project with a
 scripted agent. It has its own Emacs profile.
 The [[file:GUIDE.org][Studio guide]] covers requirements, shortcuts, and using your own projects.
 
+#+ATTR_HTML: :alt Studio walkthrough showing an agent’s reply, its diff in Magit, a passing test in Ghostel, and tabs filtering by conversation title and Git branch.
+[[file:prelude/walkthrough.gif]]
+
 * Install in your own Emacs
 
 Install [[https://github.com/xenodium/agent-shell][Agent Shell]] 0.84.1+ and [[https://magit.vc/][Magit]] 4.0+ in Emacs 29.1+ and

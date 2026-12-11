@@ -83,7 +83,9 @@ def run_command(command):
                 "*.elc", "*.eln", "*~", ".#*"))
         if command == "package":
             for filename in PACKAGE_DOCUMENTS:
-                shutil.copyfile(project / filename, source / filename)
+                destination = source / filename
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(project / filename, destination)
         subprocess.run([emacs_executable(), "-Q", "--batch",
                         f"--init-directory={init}", "-l", str(TOOLS / "byte-only.el"),
                         "-l", str(TOOLS / "batch.el")],
