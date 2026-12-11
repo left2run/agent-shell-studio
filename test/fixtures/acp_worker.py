@@ -69,9 +69,6 @@ def main():
                               "cwd": params.get("cwd"), "session": params.get("sessionId"),
                               "text": "".join(item.get("text", "") for item in params.get("prompt", []))}), file=log)
         print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
-        if method in ("session/load", "session/resume") and os.path.isfile("exit-on-resume"):
-            time.sleep(0.025)
-            return
 
 
 if __name__ == "__main__":

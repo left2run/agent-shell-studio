@@ -488,7 +488,7 @@
     (let* ((dir (expand-file-name "target/" wmt-root))
            (buf (agent-shell-studio-process-tests--start wmt-root config))
            (id (agent-shell-session-id :shell-buffer buf))
-           observed
+           handoff observed
            (agent-shell-studio-relocate-finished-hook
             (cons (lambda (_old new)
                     (push (list (buffer-local-value 'default-directory new)
@@ -498,18 +498,19 @@
                           observed))
                   agent-shell-studio-relocate-finished-hook)))
       (make-directory dir)
-      (write-region "" nil (expand-file-name "exit-on-resume" dir) nil 'silent)
-      ;; The peer acknowledges the resume before exiting.  If the handoff
-      ;; runs first, deliver the real exit before checking the transcript.
-      (let ((finish (symbol-function 'agent-shell-studio-relocate--finish)))
-        (cl-letf (((symbol-function 'agent-shell-studio-relocate--finish)
-                   (lambda (job)
-                     (when (eq (plist-get job :phase) 'relocate)
-                       (when-let* ((worker (agent-shell-studio-relocate--worker (plist-get job :new))))
-                         (agent-shell-studio-process-tests--wait (lambda () (not (process-live-p worker))))))
-                     (funcall finish job))))
-          (with-current-buffer buf (agent-shell-studio-relocate dir))
-          (agent-shell-studio-process-tests--wait (lambda () (not agent-shell-studio-relocate--job)))))
+      ;; Pause just before the ready candidate would replace the source.
+      ;; EOF lets the real peer exit while the Emacs event loop is free.
+      (cl-letf (((symbol-function 'agent-shell-studio-relocate--finish)
+                 (lambda (job) (setq handoff job))))
+        (with-current-buffer buf (agent-shell-studio-relocate dir))
+        (agent-shell-studio-process-tests--wait (lambda () handoff))
+        (should (eq (plist-get handoff :phase) 'relocate))
+        (let ((worker (agent-shell-studio-relocate--live-worker (plist-get handoff :new))))
+          (should (processp worker))
+          (process-send-eof worker)
+          (agent-shell-studio-process-tests--wait (lambda () (not (process-live-p worker))))))
+      (agent-shell-studio-relocate--step handoff)
+      (agent-shell-studio-process-tests--wait (lambda () (not agent-shell-studio-relocate--job)))
       ;; Recovery is allowed to replace the old buffer only with a live
       ;; client back in the source directory, never with the dead candidate.
       (should (or (buffer-live-p buf)
