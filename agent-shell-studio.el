@@ -592,6 +592,47 @@ unchanged panes and restore focus when possible."
            (set-window-buffer window (get-buffer-create " *Workspace Empty*")))
           (t (delete-window window)))))
 
+(defun agent-shell-studio--repair-closed-agent (selection)
+  "Replace the dead Agent of frame SELECTION with a sibling, or close its pane.
+Run in the sidebar buffer before following Emacs's window history."
+  (when-let* ((closed (plist-get selection :agent-buffer))
+              ((not (buffer-live-p closed)))
+              (pane (agent-shell-studio-state--layout-window-for-role :agent-shell))
+              (id (plist-get selection :workspace-id)))
+    (let* ((previous (cdr (assoc id agent-shell-studio-card--entries)))
+           (following (and previous (cdr (memq closed (agent-shell-studio--children previous)))))
+           (focused (eq pane (selected-window)))
+           (browsed (and (equal agent-shell-studio--navigation-id id)
+                         (eq agent-shell-studio--navigation-child closed)))
+           (agent-shell-studio--selecting t)
+           (agent-shell-studio-state-side-panels nil))
+      (agent-shell-studio-card--refresh)
+      (let* ((fields (cdr (assoc id agent-shell-studio-card--entries)))
+             (agents (and fields (mapcar #'agent-shell-studio--shell-row-buffer
+                                         (agent-shell-studio--workspace-row-shells fields))))
+             (next (or (seq-find (lambda (buffer) (memq buffer agents)) following) (car agents))))
+        (if next
+            (agent-shell-studio--select id next)
+          (setf (plist-get selection :agent-buffer) nil
+                (alist-get :agent-shell (plist-get selection :role-buffers)) nil)
+          (when (eq agent-shell-studio--selected-shell closed)
+            (setq agent-shell-studio--selected-shell nil))
+          (when (or focused browsed
+                    (and (not fields) (eq agent-shell-studio--selection-frame (selected-frame))))
+            ;; A non-Git workspace can disappear with its only agent.
+            (unless fields
+              (setq agent-shell-studio-card--selection-cleared t
+                    agent-shell-studio-card--selected-id nil
+                    agent-shell-studio--selected-shell nil))
+            (setq agent-shell-studio--navigation-child nil agent-shell-studio--navigation-role nil)
+            (agent-shell-studio-navigate-up))
+          (when-let* (focused (sidebar (get-buffer-window (current-buffer) (selected-frame))))
+            (select-window sidebar))
+          (if (frame-parameter nil 'agent-shell-studio-compact-role)
+              (agent-shell-studio--reapply-compact selection)
+            (agent-shell-studio--reconcile-pane :agent-shell nil)))
+        t))))
+
 (defun agent-shell-studio--reconcile-dead-checkouts ()
   "After collection, repair visible panes whose frame's selected Magit died."
   (dolist (frame (frame-list))
@@ -787,7 +828,8 @@ Recover missing family or child cursors without activating a layout."
                  agent-shell-studio-card--selected-id agent-shell-studio--navigation-id))
          (entry (or (assoc id agent-shell-studio-card--entries)
                     (assoc agent-shell-studio-card--selected-id agent-shell-studio-card--entries)
-                    (car agent-shell-studio-card--entries))))
+                    (unless agent-shell-studio-card--selection-cleared
+                      (car agent-shell-studio-card--entries)))))
     (setq agent-shell-studio--navigation-id (car entry))
     (when entry
       (cons (car entry)
@@ -2101,7 +2143,10 @@ With COLLECT, resolve it against live buffers even if the sidebar is closed."
       (when (and (not (buffer-live-p buffer)) (frame-live-p frame)
                  (eq role (frame-parameter frame 'agent-shell-studio-compact-role))
                  (eq selection (frame-parameter frame 'agent-shell-studio-selection)))
-        (with-selected-frame frame (agent-shell-studio--reapply-compact selection t)))))
+        (unless (and (eq frame (selected-frame)) (eq role :agent-shell)
+                     (when-let* ((panel (agent-shell-studio--buffer)))
+                       (with-current-buffer panel (agent-shell-studio--repair-closed-agent selection))))
+          (with-selected-frame frame (agent-shell-studio--reapply-compact selection t))))))
   (agent-shell-studio--refresh-visible))
 
 (defun agent-shell-studio--schedule-refresh (delay)
@@ -2162,9 +2207,13 @@ with the scan, and still shows a rebase or merge in progress."
   (agent-shell-studio--schedule-refresh 0))
 
 (defun agent-shell-studio--track-visible-selection (&rest _)
-  "Synchronise the focused buffer only on frames showing the sidebar."
-  (when (get-buffer-window agent-shell-studio-buffer-name (selected-frame))
-    (agent-shell-studio--auto-select)))
+  "Repair a closed Agent pane, then follow focus when the sidebar is visible."
+  (unless agent-shell-studio--selecting
+    (when-let* ((panel (agent-shell-studio--buffer)))
+      (with-current-buffer panel
+        (agent-shell-studio--repair-closed-agent (frame-parameter nil 'agent-shell-studio-selection)))
+      (when (get-buffer-window panel (selected-frame))
+        (agent-shell-studio--auto-select)))))
 
 (defconst agent-shell-studio--hooks
   '((window-size-change-functions . agent-shell-studio-card--on-size-change)

@@ -77,7 +77,12 @@ Press =o= to open a directory. For a Git checkout, Studio opens Magit and
 groups the repository's linked worktrees under one card. For a new
 workspace outside Git, it starts an Agent Shell in that directory. The
 agent and Git selections are independent, so you can inspect another
-branch while keeping a conversation in view.
+branch while keeping a conversation in view. Closing the agent buffer
+you're viewing selects the next agent in the same workspace. When the
+last agent closes, its pane closes too. If that pane had focus, the
+cursor returns to the workspace header in the open sidebar. If the
+workspace itself disappears, the sidebar waits for you to choose another.
+Compact view shows the editor in its remaining window.
 
 The terminal icon at the bottom right of a worktree tab means a terminal
 is open for that checkout, even when its pane is hidden.

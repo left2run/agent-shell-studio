@@ -62,6 +62,9 @@ Slots:
 (defvar-local agent-shell-studio-card--selected-id nil
   "Id of the currently-selected card.")
 
+(defvar-local agent-shell-studio-card--selection-cleared nil
+  "Non-nil when the sidebar should wait for an explicit card selection.")
+
 (defvar-local agent-shell-studio-card--show-help nil
   "When non-nil, render the help bubble at the bottom.")
 
@@ -384,12 +387,12 @@ one row per key plus a blank row above and below."
       (or (and spec (agent-shell-studio-card-spec-default-width spec)) 45))))
 
 (defun agent-shell-studio-card--ensure-selected (entries)
-  "Select the first of ENTRIES if the current selection is absent.
-An empty list of entries clears the selection."
-  (unless (and agent-shell-studio-card--selected-id
-               (seq-find (lambda (e) (equal (car e) agent-shell-studio-card--selected-id))
-                         entries))
-    (setq agent-shell-studio-card--selected-id (car (car entries)))))
+  "Keep a valid selection in ENTRIES, respecting an explicitly cleared one."
+  (when agent-shell-studio-card--selected-id
+    (setq agent-shell-studio-card--selection-cleared nil))
+  (unless (or agent-shell-studio-card--selection-cleared
+              (assoc agent-shell-studio-card--selected-id entries))
+    (setq agent-shell-studio-card--selected-id (caar entries))))
 
 ;;; --- Card rendering (one card's content rows) -------------------
 

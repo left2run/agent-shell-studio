@@ -26,6 +26,113 @@
                         (window-parameter w 'agent-shell-studio-layout-role)))
                 (window-list nil 'no-minibuf))))
 
+(defun agent-shell-studio-test--close-agents-in-project (compact)
+  "Close the two agents of a project, using COMPACT or the normal layout."
+  (wmft--with-family
+    (let ((agent-shell-studio-shell-workspaces-functions
+           (list (lambda (buffer) (when (eq buffer c) (list root))))))
+      (with-current-buffer c (rename-buffer "Previous project agent" t))
+      (with-current-buffer a (agent-shell-studio--record-prompt))
+      (agent-shell-studio-test--with-second-frame frame
+        (with-selected-frame frame
+          (agent-shell-studio)
+          (agent-shell-studio--jump-activate manager (cons main g))
+          (agent-shell-studio--jump-activate manager (cons root c))
+          (agent-shell-studio--jump-activate manager (cons main a))
+          (when compact (agent-shell-studio-toggle-compact))
+          (with-current-buffer manager
+            (setq agent-shell-studio--navigation-level 'shells)
+            (let ((fields (cdr (assoc main agent-shell-studio-card--entries))))
+              (should (eq (car (agent-shell-studio--children fields)) a))))
+          (kill-buffer a)
+          ;; Redisplay can report Emacs's history buffer before timers run.
+          (agent-shell-studio--track-visible-selection)
+          (should (eq (window-buffer) b))
+          (should (equal (with-current-buffer manager (agent-shell-studio--navigation-target)) (cons main b)))
+          (let ((git-window (get-buffer-window g frame)))
+            (kill-buffer b)
+            (when compact (agent-shell-studio--run-pending-refresh))
+            (agent-shell-studio--track-visible-selection)
+            (agent-shell-studio-refresh)
+            (agent-shell-studio--track-visible-selection)
+            (should-not (agent-shell-studio-state--layout-window-for-role :agent-shell))
+            (should (eq (window-buffer) manager))
+            (should (equal (with-current-buffer manager (agent-shell-studio--navigation-target)) (list main)))
+            (let ((selection (frame-parameter frame 'agent-shell-studio-selection)))
+              (should (equal (plist-get selection :workspace-id) main))
+              (should-not (plist-get selection :agent-buffer))
+              (should-not (alist-get :agent-shell (plist-get selection :role-buffers)))
+              (should (eq (plist-get selection :magit-buffer) g)))
+            (should (eq (get-buffer-window g frame) git-window))
+            (when compact
+              (should (eq (frame-parameter frame 'agent-shell-studio-compact-role) :editor))
+              (should (get-buffer-window editor frame)))))))))
+
+(ert-deftest agent-shell-studio-frame-layout/closing-agent-stays-in-project ()
+  (agent-shell-studio-test--close-agents-in-project nil))
+
+(ert-deftest agent-shell-studio-frame-layout/closing-agent-stays-in-project-in-compact ()
+  (agent-shell-studio-test--close-agents-in-project t))
+
+(ert-deftest agent-shell-studio-frame-layout/closing-last-agent-keeps-unopened-worktrees-and-editor ()
+  (wmft--with-worktrees
+    (mapc #'kill-buffer (list b c g h))
+    (agent-shell-studio-test--with-second-frame frame
+      (with-selected-frame frame
+        (agent-shell-studio)
+        (agent-shell-studio--jump-activate manager (cons id a))
+        (let ((editor-window (get-buffer-window editor frame)))
+          (select-window editor-window)
+          (kill-buffer a)
+          (agent-shell-studio--track-visible-selection)
+          (should (eq (selected-window) editor-window))
+          (should-not (agent-shell-studio-state--layout-window-for-role :agent-shell))
+          (with-current-buffer manager
+            (let* ((fields (cdr (assoc id agent-shell-studio-card--entries)))
+                   (children (agent-shell-studio--children fields)))
+              (should (= (length children) 3))
+              (should (seq-every-p #'agent-shell-studio--git-placeholder-p children))
+              (should (equal (agent-shell-studio--navigation-target) (list id))))))))))
+
+(ert-deftest agent-shell-studio-frame-layout/closing-only-agent-outside-git-removes-pane ()
+  (wmft--with-family
+    (with-current-buffer c (setq default-directory root))
+    (agent-shell-studio-test--with-second-frame frame
+      (with-selected-frame frame
+        (agent-shell-studio)
+        (agent-shell-studio--jump-activate manager (cons main a))
+        (agent-shell-studio--jump-activate manager (cons root c))
+        (kill-buffer c)
+        (agent-shell-studio--track-visible-selection)
+        (agent-shell-studio-refresh)
+        (should-not (agent-shell-studio-state--layout-window-for-role :agent-shell))
+        (should-not (get-buffer-window a frame))
+        (should-not (agent-shell-studio-current-selection))
+        (with-current-buffer manager
+          (should-not (assoc root agent-shell-studio-card--entries))
+          (should-not (agent-shell-studio--navigation-target))
+          (agent-shell-studio-next)
+          (should (equal (agent-shell-studio--navigation-target) (list main)))
+          (agent-shell-studio-activate)
+          (should (equal agent-shell-studio-card--selected-id main)))))))
+
+(ert-deftest agent-shell-studio-frame-layout/closing-agent-from-sidebar-keeps-keyboard-focus ()
+  (wmft--with-family
+    (with-current-buffer c (agent-shell-studio--record-prompt))
+    (with-current-buffer a (agent-shell-studio--record-prompt))
+    (agent-shell-studio-test--with-second-frame frame
+      (with-selected-frame frame
+        (agent-shell-studio)
+        (agent-shell-studio--jump-activate manager (cons main c))
+        (select-window (get-buffer-window manager frame))
+        (let ((fields (cdr (assoc main agent-shell-studio-card--entries))))
+          (should (equal (seq-take (agent-shell-studio--children fields) 3) (list a c b))))
+        (kill-buffer c)
+        (agent-shell-studio--track-visible-selection)
+        (should (eq (window-buffer) manager))
+        (should (eq (window-buffer (agent-shell-studio-state--layout-window-for-role :agent-shell)) b))
+        (should (eq (buffer-local-value 'agent-shell-studio--navigation-child manager) b))))))
+
 (ert-deftest agent-shell-studio-frame-layout/failed-render-restores-invoking-frame ()
   "A real split failure or quit restores the editor split, roles and side panels."
   (wmft--with-family
