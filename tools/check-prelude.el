@@ -15,6 +15,31 @@
 (add-hook 'agent-shell-studio-agent-turn-completed-hook
           (lambda () (setq studio-prelude-check--answered (current-buffer))))
 
+(defun studio-prelude-check--helm ()
+  "Check the selected and hovered candidate while switching a live picker."
+  (let (samples)
+    (minibuffer-with-setup-hook
+        (lambda ()
+          (unwind-protect
+              (with-current-buffer (window-buffer (helm-window))
+                (dotimes (_ 2)
+                  (let* ((row (overlay-start helm-selection-overlay))
+                         (hover (get-char-property row 'mouse-face))
+                         (selection (overlay-get helm-selection-overlay 'face)))
+                    (push (list (and hover (face-background hover nil t))
+                                (face-background selection nil t)
+                                (face-background 'hl-line nil t))
+                          samples))
+                  (studio-prelude-toggle-theme)))
+            (push ?\C-g unread-command-events)))
+      (call-interactively (key-binding (kbd "M-J"))))
+    (should (= (length samples) 2))
+    (pcase-dolist (`(,hover ,selection ,line) samples)
+      (should (equal hover line))
+      (should (equal selection line)))
+    (when (display-graphic-p)
+      (should-not (equal (car samples) (cadr samples))))))
+
 (defun studio-prelude-check--tour ()
   "Follow the Quick Start keys from the initial frame."
   (condition-case err
@@ -35,6 +60,7 @@
         (ghostel-char-mode)
         (execute-kbd-macro (kbd "M-E"))
         (should (eq (window-buffer) welcome))
+        (studio-prelude-check--helm)
         (princ "Studio prelude tour passed\n" #'external-debugging-output)
         (kill-emacs 0))
     (error

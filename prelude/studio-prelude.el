@@ -45,11 +45,13 @@
                  studio-prelude-themes)))
 
 (defun studio-prelude-load-theme (variant)
-  "Apply the Modus palette for VARIANT."
+  "Apply the Modus palette for VARIANT and its matching Helm faces."
   (let ((theme (or (alist-get variant studio-prelude-themes)
                    (user-error "Unknown Studio theme %s (choose light or dark)" variant))))
+    (add-to-list 'custom-theme-load-path (expand-file-name "prelude" studio-prelude-root))
     (mapc #'disable-theme custom-enabled-themes)
     (load-theme theme t)
+    (load-theme 'studio-prelude-helm t)
     (frame-set-background-mode (selected-frame))
     (when (fboundp 'agent-shell-buffers)
       (dolist (buffer (agent-shell-buffers))
@@ -61,6 +63,22 @@
   "Switch between the prelude's light and dark themes."
   (interactive)
   (studio-prelude-load-theme (if (eq (studio-prelude-theme-variant) 'light) 'dark 'light)))
+
+(defun studio-prelude--helm-match-hover-to-selection ()
+  "Use the current-line face for Helm's default candidate hover."
+  (when-let* ((name (bound-and-true-p helm-buffer))
+              (buffer (get-buffer name)))
+    (with-current-buffer buffer
+      (with-silent-modifications
+        (let ((pos (point-min)))
+          (while (< pos (point-max))
+            (let ((next (next-single-property-change pos 'mouse-face nil (point-max))))
+              (when (eq (get-text-property pos 'mouse-face) 'highlight)
+                (put-text-property pos next 'mouse-face 'hl-line))
+              (setq pos next))))
+        (dolist (overlay (overlays-in (point-min) (point-max)))
+          (when (eq (overlay-get overlay 'mouse-face) 'highlight)
+            (overlay-put overlay 'mouse-face 'hl-line)))))))
 
 (defconst studio-prelude-pane-bindings
   '(("M-S" . agent-shell-studio)
@@ -74,12 +92,14 @@
 (defun studio-prelude-configure (source &optional font height)
   "Load Studio from SOURCE, bind its shortcuts and apply FONT and HEIGHT."
   (add-to-list 'load-path source)
+  (require 'hl-line)
   (require 'helm)
   (require 'magit)
   (require 'ghostel)
   (require 'nerd-icons)
   (require 'agent-shell)
   (require 'agent-shell-studio)
+  (add-hook 'helm-after-update-hook #'studio-prelude--helm-match-hover-to-selection)
   (helm-mode 1)
   (setq agent-shell-studio-side 'left
         agent-shell-studio-width 55

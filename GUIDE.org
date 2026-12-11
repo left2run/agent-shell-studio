@@ -46,7 +46,8 @@ the token refresh race. =M-G= opens Magit on the changed checkout.
 to try the regression test from the conversation. =M-E= returns to the
 editor. Press =M-J= and type =token= to find the conversation, or
 =fix/ref= to find its worktree. The list narrows as you type. Press =RET=
-to open the selected tab.
+to open the selected tab. Moving the mouse over a result uses the same
+highlight as the keyboard selection in either theme.
 In the sidebar, =?= shows its shortcuts.
 
 Quick Start has buttons to open your own project, read this guide, or
