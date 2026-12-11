@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Build a checksum-verified GNU Emacs release in the runner tool cache.
+set -euo pipefail
+
+version=${1:?expected an Emacs version}
+case "$version" in
+  29.1) digest=d2f881a5cc231e2f5a03e86f4584b0438f83edd7598a09d24a21bd8d003e2e01 ;;
+  30.2) digest=b3f36f18a6dd2715713370166257de2fae01f9d38cfe878ced9b1e6ded5befd9 ;;
+  31.1) digest=1da5790d9580c81932b5bf700633114468da7b3412d69faa767daebf974f4586 ;;
+  *) echo "Unsupported Emacs release: $version" >&2; exit 1 ;;
+esac
+
+cache=${RUNNER_TOOL_CACHE:?expected the runner tool cache}/studio-emacs
+[[ "$cache" == /* ]] || { echo "RUNNER_TOOL_CACHE must be absolute" >&2; exit 1; }
+prefix="$cache/$version"
+mkdir -p "$cache"
+exec 9>"$prefix.lock"
+flock 9
+
+if [[ ! -x "$prefix/bin/emacs" ]]; then
+  work=$(mktemp -d "$cache/.build-$version-XXXXXXXX")
+  trap 'rm -rf -- "$work"' EXIT
+  (
+    cd "$work"
+    archive="emacs-$version.tar.xz"
+    curl --fail --location --silent --show-error --retry 3 \
+      --output "$archive" "https://ftp.gnu.org/gnu/emacs/$archive"
+    printf '%s  %s\n' "$digest" "$archive" | sha256sum --check
+    tar -xf "$archive"
+    cd "emacs-$version"
+    ./configure --prefix="$prefix" --without-x --without-native-compilation --with-gnutls
+    make -j2
+    make install DESTDIR="$work/stage"
+    mv -T "$work/stage$prefix" "$prefix"
+  ) >&2
+fi
+
+actual=$("$prefix/bin/emacs" -Q --batch --eval '(princ emacs-version)')
+[[ "$actual" == "$version" ]] || { echo "Expected Emacs $version, found $actual" >&2; exit 1; }
+printf '%s\n' "$prefix/bin/emacs"

@@ -1,13 +1,20 @@
 name: Package checks
 
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -23,9 +30,16 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: purcell/setup-emacs@34c6ded44899fd1bf74d2889558befd1750e61a7
-        with:
-          version: ${{ matrix.emacs }}
+      - name: Install Emacs build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config texinfo xz-utils libncurses-dev \
+            libgnutls28-dev libjansson-dev libxml2-dev libsqlite3-dev
+      - name: Build and verify Emacs
+        run: |
+          emacs=$(tools/ci-emacs "$STUDIO_EXPECT_EMACS")
+          echo "EMACS=$emacs" >> "$GITHUB_ENV"
       - name: Fetch and verify locked dependency sources
         run: make deps
       - name: Check real dependency versions and capabilities

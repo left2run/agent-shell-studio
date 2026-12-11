@@ -304,6 +304,11 @@ dependencies. The driver copies their sources to a disposable Emacs
 profile. =EMACS= selects the executable. =STUDIO_GIT= selects the Git
 binary for =doctor=, =test=, and =test-helm=.
 
+GitHub Actions tests GNU Emacs 29.1, 30.2, and 31.1 against both locked
+Agent Shell versions on GitHub-hosted Ubuntu 26.04 runners. Each job
+uses =tools/ci-emacs= to verify the GNU source checksum and build Emacs.
+Use =Run workflow= for a manual check.
+
 For screenshots, the first =tools/shot start= installs the demo profile
 in =.build/shot-profile/elpa/=. By default it opens real Claude Code and
 Codex sessions using your configured ACP adapters and logins. Set
