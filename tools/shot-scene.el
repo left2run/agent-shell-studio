@@ -13,6 +13,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'studio-prelude-sample)
 
 (defvar studio-shot-root (file-name-as-directory (getenv "STUDIO_SHOT_ROOT")))
 ;; Inside the throwaway HOME so the sidebar abbreviates paths to ~/Code/...
@@ -74,95 +75,20 @@ Restore the theme that was active before.  Return the files written."
 
 ;;;; Demo checkouts
 
-(defun studio-shot--git (dir &rest args)
-  "Run git ARGS in DIR, failing loudly."
-  (let ((default-directory dir))
-    (with-temp-buffer
-      (unless (zerop (apply #'process-file "git" nil t nil args))
-        (error "git %S failed: %s" args (buffer-string))))))
-
-(defun studio-shot--write (dir file text)
-  "Write TEXT to FILE under DIR."
-  (let ((path (expand-file-name file dir)))
-    (make-directory (file-name-directory path) t)
-    (with-temp-file path (insert text))))
-
-(defun studio-shot--repo (name files &optional commits)
-  "Create repository NAME with FILES, an alist of (PATH . TEXT), and COMMITS."
-  (let ((dir (file-name-as-directory (expand-file-name name studio-shot-work))))
-    (make-directory dir t)
-    (studio-shot--git dir "init" "-q" "-b" "main")
-    (pcase-dolist (`(,file . ,text) files) (studio-shot--write dir file text))
-    (studio-shot--git dir "add" "-A")
-    (studio-shot--git dir "commit" "-q" "-m" "Initial import")
-    (dolist (message commits)
-      (studio-shot--write dir "CHANGELOG.md" (concat "- " message "\n"))
-      (studio-shot--git dir "commit" "-q" "-am" message))
-    dir))
-
-(defconst studio-shot--session-py "\
-import threading
-import time
-
-
-class Session:
-    def __init__(self, store, token):
-        self.store = store
-        self.token = token
-        self.lock = threading.Lock()
-
-    def refresh_session(self):
-        if self.token.expires_at < time.time():
-            with self.lock:
-                self.token = self.store.rotate(self.token)
-        return self.token
-")
-
 (defun studio-shot--build-checkouts ()
   "Create the demo checkouts and return their directories."
-  (let ((api (studio-shot--repo
-              "acme-api"
-              `(("src/auth/session.py" . ,studio-shot--session-py)
-                ("src/auth/__init__.py" . "")
-                ("tests/test_session.py" . "def test_refresh():\n    assert True\n")
-                ("README.md" . "# acme-api\n")
-                ("CHANGELOG.md" . ""))
-              '("Add session store" "Rotate tokens on refresh" "Expose /healthz")))
-        (worktree (expand-file-name "acme-api-refresh-race/" studio-shot-work))
-        (site (studio-shot--repo
-               "website"
+  (let ((api (studio-prelude-sample-create studio-shot-work))
+        (site (studio-prelude-sample-repo
+               studio-shot-work "website"
                '(("index.html" . "<h1>Acme</h1>\n") ("CHANGELOG.md" . ""))
                '("Landing page copy" "Dark mode")))
         (notes (file-name-as-directory (expand-file-name "notes" studio-shot-work))))
-    (studio-shot--git api "worktree" "add" "-q" "-b" "fix/refresh-race" worktree)
-    ;; Uncommitted work so Magit has something to show.
-    (studio-shot--write worktree "src/auth/session.py"
-                        (replace-regexp-in-string
-                         "        if self.token.expires_at < time.time():\n            with self.lock:\n"
-                         "        with self.lock:\n            if self.token.expires_at < time.time():\n"
-                         studio-shot--session-py t t))
-    (studio-shot--write worktree "tests/test_concurrent_refresh.py"
-                        "def test_concurrent_refresh():\n    ...\n")
-    (studio-shot--write site "index.html" "<h1>Acme</h1>\n<p>Ship faster.</p>\n")
+    (studio-prelude-sample-write site "index.html" "<h1>Acme</h1>\n<p>Ship faster.</p>\n")
     (make-directory notes t)
-    (studio-shot--write notes "todo.org" "* TODO Write release notes\n")
-    (list :api api :worktree worktree :site site :notes notes)))
+    (studio-prelude-sample-write notes "todo.org" "* TODO Write release notes\n")
+    (append api (list :site site :notes notes))))
 
 ;;;; Demo agents
-
-(defun studio-shot--config (mode name)
-  "Return an Agent Shell config running the scripted agent in MODE."
-  (agent-shell-make-agent-config
-   :identifier (intern (format "studio-shot-%s" mode))
-   :mode-line-name name :buffer-name name
-   :shell-prompt "❯ " :shell-prompt-regexp "❯ "
-   :client-maker
-   (lambda (buffer)
-     (acp-make-client :context-buffer buffer
-                      :command (or (getenv "STUDIO_SHOT_PYTHON") "python3")
-                      :command-params
-                      (list (expand-file-name "tools/shot_agent.py" studio-shot-source)
-                            (symbol-name mode))))))
 
 (defun studio-shot--wait (predicate &optional seconds)
   "Wait up to SECONDS for PREDICATE."
@@ -195,7 +121,8 @@ class Session:
   (let ((default-directory (plist-get spec :dir)))
     (agent-shell-studio-compat--start
      :config (if (plist-get spec :mode)
-                 (studio-shot--config (plist-get spec :mode) (plist-get spec :name))
+                 (studio-prelude-sample-agent-config (plist-get spec :mode) (plist-get spec :name)
+                                                    (getenv "STUDIO_SHOT_PYTHON"))
                (studio-shot--real-config (plist-get spec :kind)))
      :session-strategy 'new :new-session t :no-focus t)))
 

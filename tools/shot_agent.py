@@ -1,4 +1,4 @@
-"""Scripted ACP agent for screenshots: plausible transcripts, no account or network.
+"""Local scripted ACP agent for the Studio prelude and screenshots.
 
 Usage: shot_agent.py MODE, where MODE decides how each prompt ends:
   done        finish the turn normally
@@ -10,17 +10,18 @@ import json
 import sys
 import time
 
-REPLY = """I traced the failure to the token refresh path. `refresh_session` reads
+TEST_COMMAND = "python3 -m unittest discover -s tests"
+
+REPLY = f"""I traced the failure to the token refresh path. `refresh_session` reads
 the expiry before the lock is held, so two concurrent requests can both decide
 the token is stale and race to rotate it.
 
-The fix:
+The change moves the expiry check inside the lock. The second caller sees
+the renewed token and skips rotation.
 
-1. Take the session lock before reading `expires_at`.
-2. Re-check expiry after acquiring the lock.
-3. Add a regression test that fires two refreshes at once.
-
-All 48 tests pass, including the new `test_concurrent_refresh`."""
+The regression test starts two callers together and checks that the store
+rotates the token once. You can inspect the diff in Magit or run the test
+from this checkout with `{TEST_COMMAND}`."""
 
 
 def send(message):
@@ -46,7 +47,7 @@ def respond(session, mode, turn):
     tool(session, f"{tag}-read", "Read src/auth/session.py", "read")
     tool(session, f"{tag}-grep", "Search for refresh_session", "search", "rg -n refresh_session src")
     if mode == "working":
-        tool(session, f"{tag}-test", "Run the test suite", "execute", "pytest -q", status="in_progress")
+        tool(session, f"{tag}-test", "Run the test suite", "execute", TEST_COMMAND, status="in_progress")
         update(session, {"sessionUpdate": "agent_message_chunk",
                          "content": {"type": "text", "text": "Running the full suite to confirm the race…"}})
         return None
@@ -61,7 +62,7 @@ def respond(session, mode, turn):
                                      {"optionId": "always", "name": "Always allow", "kind": "allow_always"},
                                      {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]}})
         return None
-    tool(session, f"{tag}-test", "Run the test suite", "execute", "pytest -q")
+    tool(session, f"{tag}-test", "Run the test suite", "execute", TEST_COMMAND)
     for chunk in REPLY.split(" "):
         update(session, {"sessionUpdate": "agent_message_chunk",
                          "content": {"type": "text", "text": chunk + " "}})
