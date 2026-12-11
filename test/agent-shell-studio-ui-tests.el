@@ -161,8 +161,7 @@
   (skip-unless (featurep 'helm))
   (agent-shell-studio-ui-test--with-panel
     (let ((agent-shell-studio-jump-split-by-type nil)
-          (title "Investigate the long-running authentication service failure on ")
-          checked)
+          (title "Investigate the long-running authentication service failure on "))
       (with-current-buffer first (setq-local agent-shell-studio-agent--label (concat title "production")))
       (with-current-buffer second
         (setq-local default-directory first-dir
@@ -187,12 +186,10 @@
                      (setq helm-pattern "staging")
                      (helm-update)
                      (should (equal (helm-get-selection) (cons first-dir second)))
-                     (setq checked t))
-                   (signal 'quit nil))))
-        (condition-case nil
-            (agent-shell-studio-jump)
-          (quit nil)))
-      (should checked))))
+                     (throw 'studio-picker-checked t)))))
+        (should (catch 'studio-picker-checked
+                  (agent-shell-studio-jump)
+                  nil))))))
 
 (ert-deftest agent-shell-studio-ui/hidden-jump-recollects ()
   "Both pickers see a newly opened workspace instead of a cached dead child."
