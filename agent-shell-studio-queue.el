@@ -25,7 +25,7 @@
   "Actions offered for one pending prompt, with the default first.")
 
 (defun agent-shell-studio-queue--check (snapshot)
-  "Check the current shell still owns the same pending prompts as SNAPSHOT."
+  "Verify each pending queue entry against SNAPSHOT by identity."
   (agent-shell-studio-compat--check-stopped)
   (let ((pending (agent-shell-studio-compat--pending-prompts)))
     ;; Equal text does not identify a prompt: one copy could have been
@@ -132,7 +132,7 @@ Restore its position in the live queue if ACTION exits before succeeding."
 
 ;;;###autoload
 (defun agent-shell-studio-manage-queue ()
-  "Inspect or manage the active agent's queued prompts.
+  "Inspect or edit the active agent's prompt queue.
 In the sidebar, use the selected agent.  With Helm, restore to input by
 default or preview the full prompt using the persistent action.
 Otherwise choose a prompt and action with ordinary completion."

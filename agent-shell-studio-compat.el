@@ -362,7 +362,8 @@ request a fresh ID once.  RETRIED prevents a misbehaving provider looping."
   (map-elt agent-shell--state :pending-prompts))
 
 (defun agent-shell-studio-compat--set-pending-prompts (prompts)
-  "Replace the current shell's pending queue with PROMPTS."
+  "Replace the current shell's pending queue.
+Use PROMPTS as the new queue."
   (map-put! agent-shell--state :pending-prompts prompts))
 
 (defun agent-shell-studio-compat--prompt-text (prompt)

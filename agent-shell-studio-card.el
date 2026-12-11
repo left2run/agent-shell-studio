@@ -351,7 +351,7 @@ one row per key plus a blank row above and below."
               (get-buffer-window-list (current-buffer) 'no-minibuf t)))
 
 (defun agent-shell-studio-card--spacing-pixels (spacing char-height)
-  "Return the pixels `line-spacing' value SPACING adds to a line CHAR-HEIGHT tall."
+  "Return the extra height in pixels for a line of CHAR-HEIGHT at SPACING."
   (cl-flet ((pixels (value) (cond ((floatp value) (round (* value char-height)))
                                   ((integerp value) value)
                                   (t 0))))

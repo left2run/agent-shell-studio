@@ -82,7 +82,7 @@ They are kept until the next read replaces them, which the next
     (maphash (lambda (_ cached) (setcar cached 0)) agent-shell-studio-worktrees--cache)))
 
 (defun agent-shell-studio-worktrees-clear ()
-  "Forget every family's worktrees and abandon the reads in progress."
+  "Forget cached worktrees for every family and abandon pending lookups."
   (clrhash agent-shell-studio-worktrees--jobs)
   (clrhash agent-shell-studio-worktrees--cache))
 

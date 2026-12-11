@@ -189,7 +189,9 @@
                      (should (equal (helm-get-selection) (cons first-dir second)))
                      (setq checked t))
                    (signal 'quit nil))))
-        (agent-shell-studio-jump))
+        (condition-case nil
+            (agent-shell-studio-jump)
+          (quit nil)))
       (should checked))))
 
 (ert-deftest agent-shell-studio-ui/hidden-jump-recollects ()

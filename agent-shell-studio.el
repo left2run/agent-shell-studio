@@ -831,7 +831,7 @@ Recover missing family or child cursors without activating a layout."
         spacing))))
 
 (defun agent-shell-studio--render-context ()
-  "Return the sidebar state that changes how its rows are drawn.
+  "Return the sidebar state used to draw its rows.
 The plist has :focused, whether this sidebar has keyboard focus (or had
 it when the minibuffer opened), :level, the navigation level, :child,
 the browsed child while browsing a workspace's tabs, and :shown, the
