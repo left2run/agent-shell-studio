@@ -3,7 +3,7 @@ EMACS ?= emacs
 export EMACS
 
 .DEFAULT_GOAL := test
-.PHONY: test test-helm lint package deps doctor harness-test
+.PHONY: test test-helm lint package deps doctor harness-test prelude
 
 # STUDIO_AGENT_VERSION=0.84.1 (default) or 0.98.2 selects a locked profile.
 # STUDIO_MAGIT_VERSION=4.7.2 (default) or 4.0.0 (tested floor on Emacs 29.1).
@@ -15,3 +15,6 @@ test test-helm lint package deps doctor:
 
 harness-test:
 	$(PYTHON) -B tools/test_harness.py
+
+prelude:
+	$(PYTHON) -B tools/archive.py --prelude

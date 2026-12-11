@@ -13,7 +13,7 @@ local scripted conversation and a real Git worktree with a diff to inspect.
 Use Emacs 29.1 or later, Git 2.28 or later, Python 3 (as =python3=),
 and a POSIX shell. Download and unpack the [[https://github.com/left2run/agent-shell-studio/archive/refs/heads/master.zip][source ZIP]], then start the
 demo from the unpacked directory in either theme. The same commands work
-from a clone.
+from a clone or a copy of the standalone prelude archive.
 
 #+begin_src sh
 ./prelude/launch --light   # Modus Operandi
@@ -63,6 +63,11 @@ scripted response without credentials. Quitting with =C-x C-c= removes
 the temporary sample checkouts. Open your own repository to keep working
 between launches. Press =c= in that workspace to start an agent from your
 own configured provider.
+
+To build the standalone download from a source checkout, run
+=make prelude=. The output is =.build/agent-shell-studio-prelude.tar.gz=.
+It contains the launcher, matching Studio sources, scripted agent, and
+guide. The ordinary =make package= target builds the Emacs library.
 
 * Workspaces and worktrees
 
