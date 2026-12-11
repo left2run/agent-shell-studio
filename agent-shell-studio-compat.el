@@ -358,7 +358,7 @@ request a fresh ID once.  RETRIED prevents a misbehaving provider looping."
       (not (string-blank-p (or (map-elt agent-shell-viewport--compose-snapshot :content) "")))))
 
 (defun agent-shell-studio-compat--pending-prompts ()
-  "Return the current shell's pending prompts."
+  "Return the current shell's prompt queue."
   (map-elt agent-shell--state :pending-prompts))
 
 (defun agent-shell-studio-compat--set-pending-prompts (prompts)
