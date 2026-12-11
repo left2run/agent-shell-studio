@@ -967,6 +967,39 @@ the command again to focus the selected Agent or Magit pane if visible."
   "Spec `on-select-changed' hook — card-level selection fell back to DIR."
   (agent-shell-studio--select dir nil))
 
+(defun agent-shell-studio--visit-terminal (buffer)
+  "Focus terminal BUFFER on this frame, using its workspace pane when available."
+  (let* ((origin (agent-shell-studio-terminal-launch-directory buffer))
+         (dir (or (agent-shell-studio--terminal-directory-key origin)
+                  (buffer-local-value 'default-directory buffer)))
+         (repository (agent-shell-studio-repository-context origin))
+         (id (or (plist-get repository :id) dir))
+         (fields (and origin (cdr (assoc id agent-shell-studio-card--entries))))
+         (frame (frame-parameter nil 'agent-shell-studio-selection))
+         (compact (frame-parameter nil 'agent-shell-studio-compact-role))
+         (same-workspace (equal id (plist-get frame :workspace-id))))
+    (when (and (or fields compact)
+               (not (and same-workspace (get-buffer-window buffer (selected-frame)))))
+      (let* ((context (cond ((and fields same-workspace)
+                             (agent-shell-studio--frame-layout-context frame t))
+                            (fields (agent-shell-studio--selection-context id))
+                            (t (list :workspace-id id :directory dir
+                                     :role-buffers (list (list :agent-shell) (list :magit))))))
+             (roles (plist-get context :role-buffers))
+             (row (agent-shell-studio--terminal-worktree repository))
+             (child (and row (agent-shell-studio--git-row-buffer row)))
+             (git (and (buffer-live-p child) child)))
+        (when git (setf (alist-get :magit roles) git))
+        (setf (alist-get :terminal roles) buffer
+              (plist-get context :role-buffers) roles)
+        (when fields (agent-shell-studio--select id git t context))
+        (if compact
+            (agent-shell-studio-state--apply-context context :view (cons :terminal buffer))
+          (agent-shell-studio--apply-layout id (plist-get context :agent-buffer) context))))
+    (select-window (or (get-buffer-window buffer (selected-frame))
+                       (display-buffer buffer '(display-buffer-pop-up-window (reusable-frames . nil)))
+                       (user-error "Cannot display %s on this frame" (buffer-name buffer))))))
+
 (cl-defun agent-shell-studio--goto (dir &key visit header)
   "Focus DIR's selected child if visible on this frame.
 With VISIT, ensure the target is displayed.  A hidden or omitted role
@@ -1068,10 +1101,11 @@ Studio pane for it to replace."
 
 ;;;###autoload
 (defun agent-shell-studio-jump ()
-  "Select a workspace, Agent session or Git checkout by completion.
+  "Select a workspace, Agent session, Git checkout or open terminal.
 Search by workspace name, path, shell label, Git branch, status or kind.
-Use Helm if available and `agent-shell-studio-jump-use-helm' is non-nil,
-otherwise use `completing-read'.  In either picker,
+Helm also lists live terminals by buffer name and launch directory.
+Use Helm if available and `agent-shell-studio-jump-use-helm' is
+non-nil, otherwise use `completing-read'.  In either picker,
 `agent-shell-studio-jump-split-by-type' controls the grouping."
   (interactive)
   (agent-shell-studio--ensure-enabled)

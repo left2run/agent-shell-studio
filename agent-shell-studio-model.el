@@ -304,6 +304,13 @@ Magit buffer determines the terminal checkout independently of SHELL."
       (agent-shell-studio--checkout git)
     (plist-get context :directory)))
 
+(defun agent-shell-studio--terminal-worktree (repository)
+  "Return the sidebar Git row for a terminal's launch REPOSITORY context."
+  (when-let* ((fields (cdr (assoc (plist-get repository :id) agent-shell-studio-card--entries))))
+    (seq-find (lambda (row) (equal (agent-shell-studio--git-row-checkout row)
+                                   (plist-get repository :checkout)))
+              (agent-shell-studio--workspace-row-git-children fields))))
+
 (defvar agent-shell-studio--magit-fields-cache (make-hash-table :test #'equal)
   "Git display fields keyed by checkout directory.
 Sidebar refreshes reuse these fields until a Magit hook or an explicit

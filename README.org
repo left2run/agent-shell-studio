@@ -47,7 +47,7 @@ an agent account. To start a conversation, select a checkout and press =c=.
 | =↑= / =↓=   | Browse projects or the tabs of an open project      |
 | =RET=       | Enter a project or focus the selected tab           |
 | =^=         | Return to the project list                          |
-| =/=         | Jump to a project, conversation, or worktree        |
+| =/=         | Jump to a tab or, with Helm, an open terminal       |
 | =Q=         | Edit or reorder the selected agent's queued prompts |
 | =z=         | Toggle between one pane and the workspace layout    |
 | =S= / =R=   | Save or restore a named workspace snapshot          |

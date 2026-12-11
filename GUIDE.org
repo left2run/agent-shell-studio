@@ -103,7 +103,10 @@ The jump picker (=/=) uses Helm when available. Set
 Set =agent-shell-studio-jump-split-by-type= to =t= to group results by
 type. In Helm, “Needs Attention” shows the oldest outstanding wait or
 unseen completion first. Changed worktrees and those with a Git operation
-in progress appear first in their group.
+in progress appear first in their group. Helm lists open terminals in a
+final “Terminals” section, one row per buffer even if several share a
+checkout. Search by buffer name, launch directory, or known worktree
+branch and press =RET= to focus that terminal.
 
 Helm fits each result to one line as its window changes width. A narrow
 picker shortens shared directory paths and long titles to keep branches

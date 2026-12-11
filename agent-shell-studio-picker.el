@@ -16,6 +16,7 @@
 
 (declare-function agent-shell-studio--select "agent-shell-studio" (dir shell &optional skip-layout restored))
 (declare-function agent-shell-studio--goto "agent-shell-studio")
+(declare-function agent-shell-studio--visit-terminal "agent-shell-studio" (buffer))
 
 (defface agent-shell-studio-jump-alternate-row-face
   '((((class color) (background dark)) (:background "#252526" :extend t))
@@ -45,7 +46,8 @@ the next column even when the glyph has a fractional character width."
   "Make a jump row for WORKSPACE-ID with PATH as its first column.
 DESCRIPTION, STATUS and DETAIL supply the remaining columns.  STATUS
 is nil or a (LABEL . FACE) pair.  CHILD is a buffer or Git placeholder,
-or nil for a workspace header."
+or nil for a workspace header.  Terminal rows use their directory as
+WORKSPACE-ID so the full path remains searchable."
   `((:path . ,path) (:description . ,description) (:status . ,status)
     (:detail . ,detail) (:workspace-id . ,workspace-id) (:child . ,child)))
 
@@ -109,6 +111,23 @@ See `agent-shell-studio--jump-row' for the display and target fields."
                    :detail (or (and checkout (agent-shell-studio--repo-kind checkout)) ""))
                   rows)))))
     (nreverse rows)))
+
+(defun agent-shell-studio--jump-terminal-rows ()
+  "Return one jump row per live terminal of the configured backend."
+  (let ((icon (agent-shell-studio--grid-glyph "nf-oct-terminal" ">_" 'font-lock-keyword-face))
+        rows)
+    (dolist (buffer (buffer-list) (nreverse rows))
+      (when (agent-shell-studio-terminal-buffer-p buffer)
+        (let* ((origin (agent-shell-studio-terminal-launch-directory buffer))
+               (dir (or origin (buffer-local-value 'default-directory buffer)))
+               (path (if (file-remote-p dir) dir (abbreviate-file-name dir)))
+               (git (agent-shell-studio--terminal-worktree (agent-shell-studio-repository-context origin))))
+          (push (agent-shell-studio--jump-row
+                 :path (agent-shell-studio-card--single-line path) :workspace-id path :child buffer
+                 :description (concat icon " " (agent-shell-studio-card--single-line (buffer-name buffer)))
+                 :detail (agent-shell-studio-card--single-line
+                          (or (and git (agent-shell-studio--git-row-branch git)) "")))
+                rows))))))
 
 (defun agent-shell-studio--jump-widths (rows &optional folder)
   "Column widths (PATH-W DESC-W BADGE-W) over ROWS.
@@ -435,29 +454,37 @@ extends across the window without adding searchable padding."
             (setq alternate (not alternate))))
           (forward-line 1))))))
 
-(defun agent-shell-studio--jump-activate (panel target)
-  "Activate TARGET only if it still belongs to a workspace in PANEL."
+(defun agent-shell-studio--jump-activate (panel target &optional terminal)
+  "Visit TARGET from PANEL.  TERMINAL selects a live terminal buffer."
   (unless (buffer-live-p panel) (user-error "The workspace sidebar was closed"))
   (with-current-buffer panel
     (agent-shell-studio-card--refresh)
     (let* ((id (car target)) (child (cdr target))
            (entry (assoc id agent-shell-studio-card--entries)))
-      (unless (and entry (or (not child)
-                             (and (or (buffer-live-p child)
-                                      (agent-shell-studio--git-placeholder-p child))
-                                  (memq child (agent-shell-studio--children (cdr entry))))))
-        (user-error "The selected workspace or tab is no longer available"))
-      (agent-shell-studio--select id child)
-      (agent-shell-studio--goto id :visit t :header (not child)))))
+      (cond (terminal
+             (unless (agent-shell-studio-terminal-buffer-p child)
+               (user-error "The selected terminal is no longer available"))
+             (agent-shell-studio--visit-terminal child))
+            ((and entry (or (not child)
+                            (and (or (buffer-live-p child)
+                                     (agent-shell-studio--git-placeholder-p child))
+                                 (memq child (agent-shell-studio--children (cdr entry))))))
+             (agent-shell-studio--select id child)
+             (agent-shell-studio--goto id :visit t :header (not child)))
+            (t (user-error "The selected workspace or tab is no longer available"))))))
 
 (defun agent-shell-studio--jump-helm ()
   "Open the Helm jump picker from the current sidebar buffer.
-Use one source in sidebar order unless `agent-shell-studio-jump-split-by-type'
-requests separate sections."
-  (let* ((rows (or (agent-shell-studio--jump-rows) (user-error "No workspace tabs")))
-         (sections (if agent-shell-studio-jump-split-by-type
-                       (agent-shell-studio--jump-helm-sections rows)
-                     (list (cons "Workspaces" rows))))
+Group workspace tabs according to `agent-shell-studio-jump-split-by-type'.
+Show open terminals in the last source."
+  (let* ((tabs (agent-shell-studio--jump-rows))
+         (terminals (agent-shell-studio--jump-terminal-rows))
+         (rows (or (append tabs terminals) (user-error "No workspace tabs or terminals")))
+         (sections (append (when tabs
+                             (if agent-shell-studio-jump-split-by-type
+                                 (agent-shell-studio--jump-helm-sections tabs)
+                               (list (cons "Workspaces" tabs))))
+                           (when terminals (list (cons "Terminals" terminals)))))
          (folder (when-let* ((icon (agent-shell-studio--folder-icon))) (concat icon " ")))
          (widths (agent-shell-studio--jump-widths rows folder))
          (candidates (mapcar (lambda (section)
@@ -467,8 +494,7 @@ requests separate sections."
                               (or (cl-loop for (label) in (cdr section)
                                            maximize (agent-shell-studio--string-cols label)) 0)))
          (formatter (agent-shell-studio--jump-helm-formatter rows folder full-width))
-         (panel (current-buffer))
-         (action (lambda (target) (agent-shell-studio--jump-activate panel target))))
+         (panel (current-buffer)))
     (helm :sources
           (mapcar
            (lambda (section)
@@ -478,7 +504,8 @@ requests separate sections."
                :match (lambda (label)
                         (when (get-text-property 0 'agent-shell-studio-jump-paths label)
                           (helm-mm-match (agent-shell-studio--jump-search-text label))))
-               :action action))
+               :action (lambda (target)
+                         (agent-shell-studio--jump-activate panel target (equal (car section) "Terminals")))))
            candidates)
           :truncate-lines t
           :after-update-hook (cons #'agent-shell-studio--jump-stripe-rows
