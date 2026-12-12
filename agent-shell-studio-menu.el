@@ -11,11 +11,12 @@
 ;;; Code:
 
 (require 'agent-shell-studio-model)
+(require 'agent-shell-studio-picker)
 (require 'mouse)
 
 (defvar agent-shell-studio-menu-context nil
   "Target of the current Studio popup, also bound while its command runs.
-The plist has :kind (workspace, agent, git or background), the sidebar
+The plist has :kind (workspace, agent, git, terminal or background), the sidebar
 :window, :workspace-id, :directory, and :buffer.  A Git
 tab has a checkout directory even before it has a Magit buffer.  A
 virtual workspace header has no directory.  Agent contexts also have a
@@ -71,6 +72,18 @@ with normal keymap operations.  CONTEXT is `agent-shell-studio-menu-context'.")
      (push "Push…" agent-shell-studio-push)))
   "Menu keymap for Git tabs, including unopened checkouts.")
 
+(defun agent-shell-studio-menu-open-terminal ()
+  "Visit the terminal targeted by the current Studio menu."
+  (interactive)
+  (agent-shell-studio--jump-activate
+   (current-buffer) (cons (plist-get agent-shell-studio-menu-context :directory)
+                          (plist-get agent-shell-studio-menu-context :buffer)) t))
+
+(defvar agent-shell-studio-menu-terminal-map
+  (agent-shell-studio-menu--map
+   "Terminal" '((open "Focus terminal" agent-shell-studio-menu-open-terminal)))
+  "Menu keymap for open terminal tabs.")
+
 (defvar agent-shell-studio-menu-background-map
   (agent-shell-studio-menu--map
    "Studio"
@@ -97,11 +110,13 @@ with normal keymap operations.  CONTEXT is `agent-shell-studio-menu-context'.")
   "Identify the sidebar row at POS in WINDOW without moving point."
   (let* ((row (and (integer-or-marker-p pos)
                    (save-excursion (goto-char pos) (line-beginning-position))))
-         (id (and row (agent-shell-studio-card--mouse-target-id row)))
+         (id (and row (or (get-text-property row 'agent-shell-studio-workspace-id)
+                          (agent-shell-studio-card--mouse-target-id row))))
          (agent (and id (get-text-property row 'agent-shell-studio-shell)))
+         (terminal (and id (get-text-property row 'agent-shell-studio-terminal)))
          (git (and id (get-text-property row 'agent-shell-studio-magit))))
-    (list :kind (cond (agent 'agent) (git 'git) (id 'workspace) (t 'background))
-          :workspace-id id :window window :buffer (or agent (and (bufferp git) git))
+    (list :kind (cond (agent 'agent) (git 'git) (terminal 'terminal) (id 'workspace) (t 'background))
+          :workspace-id (unless terminal id) :window window :buffer (or agent terminal (and (bufferp git) git))
           :directory (and (agent-shell-studio--git-placeholder-p git) (cadr git)))))
 
 (defun agent-shell-studio-menu--resolve (target)
@@ -109,8 +124,15 @@ with normal keymap operations.  CONTEXT is `agent-shell-studio-menu-context'.")
   (let* ((id (plist-get target :workspace-id))
          (buffer (plist-get target :buffer))
          (fields (cdr (assoc id agent-shell-studio-card--entries))))
-    (when (and id (not fields)) (user-error "This workspace has closed"))
+    (when (and id (not fields) (not (eq (plist-get target :kind) 'terminal)))
+      (user-error "This workspace has closed"))
     (pcase (plist-get target :kind)
+      ('terminal
+       (unless (agent-shell-studio-terminal-buffer-p buffer)
+         (user-error "This terminal has closed"))
+       (let ((dir (agent-shell-studio-terminal-launch-directory buffer)))
+         (setf (plist-get target :directory) (or dir (buffer-local-value 'default-directory buffer))
+               (plist-get target :workspace-id) (and dir (agent-shell-studio--family-id dir)))))
       ('workspace
        (setf (plist-get target :directory)
              (unless (agent-shell-studio--virtual-workspace-p id)
@@ -153,6 +175,7 @@ with normal keymap operations.  CONTEXT is `agent-shell-studio-menu-context'.")
                       ('workspace agent-shell-studio-menu-workspace-map)
                       ('agent agent-shell-studio-menu-agent-map)
                       ('git agent-shell-studio-menu-git-map)
+                      ('terminal agent-shell-studio-menu-terminal-map)
                       (_ agent-shell-studio-menu-background-map)))))
         (run-hook-with-args 'agent-shell-studio-menu-functions menu agent-shell-studio-menu-context)
         (when-let* ((choice (x-popup-menu (or event (popup-menu-normalize-position (posn-at-point pos window))) menu))

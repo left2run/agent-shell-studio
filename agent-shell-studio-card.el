@@ -86,6 +86,11 @@ Equal means nothing visual changed and we skip even the slicing.")
 When nil, highlight the committed selection in
 `agent-shell-studio-card--selected-id' instead.")
 
+(defvar-local agent-shell-studio-card-display-entries-function nil
+  "Optional function returning visible entries in place of the full catalogue.
+Like `agent-shell-studio-card-display-selected-id-function', this affects
+rendering only.  Selection and activation still use the full catalogue.")
+
 (defvar-local agent-shell-studio-card-render-context-function nil
   "Optional zero-argument function returning extra rendering state.
 It runs in the card buffer before rendering, for state such as keyboard
@@ -494,7 +499,9 @@ Return a plist with :lines, the propertised rows without newlines, and
   (let* ((spec agent-shell-studio-card--spec)
          (manager-side (agent-shell-studio-card-spec-side spec))
          (width (agent-shell-studio-card--current-width))
-         (entries agent-shell-studio-card--entries)
+         (entries (if agent-shell-studio-card-display-entries-function
+                      (funcall agent-shell-studio-card-display-entries-function)
+                    agent-shell-studio-card--entries))
          (selected-id (agent-shell-studio-card--display-selected-id))
          (context (and agent-shell-studio-card-render-context-function
                        (funcall agent-shell-studio-card-render-context-function)))
@@ -516,12 +523,13 @@ Return a plist with :lines, the propertised rows without newlines, and
 
 ;;; --- Viewport / scroll ------------------------------------------
 
-(defun agent-shell-studio-card--card-line-range (card-id positions cards-height)
+(defun agent-shell-studio-card--card-line-range (card-id positions cards-height &optional omit-top)
   "Return the inclusive row range (FIRST . LAST) for CARD-ID.
 POSITIONS maps IDs to zero-based content rows.  Include both dividers,
-using CARDS-HEIGHT to locate the last one.  Return nil for an unknown ID."
+using CARDS-HEIGHT to locate the last one.  With OMIT-TOP start at the
+first content row.  Return nil for an unknown ID."
   (when-let* ((tail (seq-drop-while (lambda (entry) (not (equal (car entry) card-id))) positions)))
-    (let ((first (max 0 (1- (cdar tail))))
+    (let ((first (if omit-top (cdar tail) (max 0 (1- (cdar tail)))))
           (last (1- (or (cdr (cadr tail)) cards-height))))
       (cons first (max first last)))))
 

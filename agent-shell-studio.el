@@ -23,6 +23,7 @@
 (require 'agent-shell-studio-render)
 (require 'agent-shell-studio-picker)
 (require 'agent-shell-studio-menu)
+(require 'agent-shell-studio-views)
 
 (defvar agent-shell-studio-global-mode)
 (defvar agent-shell-studio-relocate-finished-hook)
@@ -31,17 +32,35 @@
 
 ;;; --- Mode & keymap ----------------------------------------------
 
-(defvar agent-shell-studio-mode-map
+(defvar agent-shell-studio--common-map
   (let ((map (make-sparse-keymap)))
     (set-keymap-parent map (make-composed-keymap agent-shell-studio-menu--bindings
                                                  agent-shell-studio-card-mode-map))
-    ;; Two-level navigation replaces the flat card navigation.
+    (cl-loop for view in agent-shell-studio--sidebar-views
+             for number from 1
+             do (define-key map (kbd (format "M-%d" number))
+                            (agent-shell-studio--view-command view)))
     (define-key map (kbd "C-n")    #'agent-shell-studio-next)
     (define-key map (kbd "C-p")    #'agent-shell-studio-prev)
+    (define-key map (kbd "n")      #'undefined)
     (define-key map (kbd "p")      #'undefined)
     (define-key map (kbd "<down>") #'agent-shell-studio-next)
     (define-key map (kbd "<up>")   #'agent-shell-studio-prev)
     (define-key map (kbd "RET")    #'agent-shell-studio-activate)
+    (define-key map [mouse-1]      #'agent-shell-studio-mouse-select)
+    (define-key map (kbd "/")      #'agent-shell-studio-jump)
+    (define-key map (kbd "g")      #'agent-shell-studio-refresh-full)
+    (define-key map (kbd "o")      #'agent-shell-studio-new-project)
+    (define-key map (kbd "z")      #'agent-shell-studio-toggle-compact)
+    (define-key map (kbd "S")      #'agent-shell-studio-state-save)
+    (define-key map (kbd "R")      #'agent-shell-studio-state-restore)
+    (define-key map (kbd "D")      #'agent-shell-studio-state-delete)
+    map)
+  "Navigation and commands shared by all sidebar views.")
+
+(defvar agent-shell-studio-mode-map
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map agent-shell-studio--common-map)
     (define-key map [escape]       #'agent-shell-studio-navigate-up)
     (define-key map (kbd "^")      #'agent-shell-studio-navigate-up)
     ;; Workspace and Magit tabs can be moved manually.
@@ -50,12 +69,7 @@
     (define-key map (kbd "C-M-S-n") #'agent-shell-studio-move-magit-down)
     (define-key map (kbd "C-M-S-p") #'agent-shell-studio-move-magit-up)
     (define-key map (kbd "M-<home>") #'agent-shell-studio-promote-project)
-    (define-key map [mouse-1]      #'agent-shell-studio-mouse-select)
     (define-key map (kbd "TAB")    #'agent-shell-studio-toggle-collapse)
-    (define-key map (kbd "/")      #'agent-shell-studio-jump)
-    ;; Full refresh including git — the timer keeps shells fresh but
-    ;; never shells out to git.
-    (define-key map (kbd "g")      #'agent-shell-studio-refresh-full)
     ;; Shell-level commands (dispatch on the selected sub-tab).
     (define-key map (kbd "k")       #'agent-shell-studio-kill)
     (define-key map (kbd "c")       #'agent-shell-studio-new-shell)
@@ -76,12 +90,7 @@
     (define-key map (kbd "f") #'agent-shell-studio-fetch)
     (define-key map (kbd "b") #'agent-shell-studio-branch)
     (define-key map (kbd "s") #'agent-shell-studio-magit-status)
-    (define-key map (kbd "o") #'agent-shell-studio-new-project)
     (define-key map (kbd "L") #'agent-shell-studio-set-layout)
-    (define-key map (kbd "z") #'agent-shell-studio-toggle-compact)
-    (define-key map (kbd "S") #'agent-shell-studio-state-save)
-    (define-key map (kbd "R") #'agent-shell-studio-state-restore)
-    (define-key map (kbd "D") #'agent-shell-studio-state-delete)
     map)
   "Keymap for `agent-shell-studio-mode'.
 Inherits refresh/help/scroll keys from `agent-shell-studio-card-mode-map'.")
@@ -100,13 +109,14 @@ Inherits refresh/help/scroll keys from `agent-shell-studio-card-mode-map'.")
   ;; this list to be processed sequentially.  Without a string first,
   ;; mode-line-format would interpret `(SYMBOL THEN ELSE)' as a
   ;; conditional and the prefix would never render.
-  (setq mode-line-format
+  (setq header-line-format '(:eval (agent-shell-studio--view-header))
+        mode-line-format
         '("%e"
           agent-shell-studio-card-modeline-prefix
           " Studio  "
-          (:eval (if (eq agent-shell-studio--navigation-level 'shells)
-                     "RET focus · ^ back  "
-                   "RET enter  "))
+          (:eval (cond ((not (eq agent-shell-studio--sidebar-view 'workspaces)) "RET visit  ")
+                       ((eq agent-shell-studio--navigation-level 'shells) "RET focus · ^ back  ")
+                       (t "RET enter  ")))
           (:propertize "?" face bold) " help"))
   (setq agent-shell-studio-card--spec
         (make-agent-shell-studio-card-spec
@@ -114,10 +124,9 @@ Inherits refresh/help/scroll keys from `agent-shell-studio-card-mode-map'.")
          :side (if (memq agent-shell-studio-side '(left right))
                    agent-shell-studio-side 'left)
          :default-width agent-shell-studio-width
-         :entries-fn #'agent-shell-studio--entries
-         :card-rows-fn #'agent-shell-studio--card-rows
-         :empty-message "No workspaces"
-         :help-keys (append '(("RET" . "Enter workspace / focus shell")
+         :entries-fn #'agent-shell-studio--sidebar-entries
+         :help-keys (append '(("M-1/2/3/4" . "Workspaces / Agents / Git / Terminals")
+                              ("RET" . "Enter workspace / focus shell")
                               ("^ / ESC" . "Back to workspaces")
                               ("S-F10" . "Open tab menu (also right-click)")
                               ("C-n/p, ↑/↓" . "Navigate current level")
@@ -155,6 +164,7 @@ Inherits refresh/help/scroll keys from `agent-shell-studio-card-mode-map'.")
          :on-goto #'agent-shell-studio--goto
          :divider-fn #'agent-shell-studio--divider-fn))
 
+  (agent-shell-studio--configure-view)
   (setq agent-shell-studio-card-display-selected-id-function
         #'agent-shell-studio--display-selected-id
         agent-shell-studio-card-render-context-function
@@ -748,7 +758,7 @@ are collected again so that it replaces the placeholder."
                        (magit-status-setup-buffer (expand-file-name checkout))))))
     (when-let* ((manager (agent-shell-studio--buffer)))
       (with-current-buffer manager
-        (setq agent-shell-studio-card--entries (agent-shell-studio--entries))))
+        (setq agent-shell-studio-card--entries (agent-shell-studio--sidebar-entries))))
     buffer))
 
 (defun agent-shell-studio--idle-git-tab (id)
@@ -792,6 +802,10 @@ A RESTORED context supplies the exact Agent selection, including nil."
          (agent-shell-studio--selecting t))
     (when (or agent restored) (puthash dir agent agent-shell-studio--last-shell))
     (when git-p (puthash dir shell agent-shell-studio--last-magit))
+    (cond ((and git-p (eq agent-shell-studio--sidebar-view 'git))
+           (setq agent-shell-studio--view-cursor (agent-shell-studio--checkout shell)))
+          ((and shell (not git-p) (eq agent-shell-studio--sidebar-view 'agents))
+           (setq agent-shell-studio--view-cursor shell)))
     (setq agent-shell-studio--selection-frame (selected-frame)
           agent-shell-studio-card--selected-id dir agent-shell-studio--selected-shell agent
           agent-shell-studio--navigation-id dir
@@ -845,8 +859,13 @@ Recover missing family or child cursors without activating a layout."
                             (agent-shell-studio--default-magit agent-shell-studio-card--entries (car entry)))))
                 (setq agent-shell-studio--navigation-child child)))))))
 
-(defun agent-shell-studio--navigation-range (data)
+(cl-defun agent-shell-studio--navigation-range (data)
   "Return the browsing target's inclusive line range in card DATA."
+  (unless (eq agent-shell-studio--sidebar-view 'workspaces)
+    (cl-return-from agent-shell-studio--navigation-range
+      (agent-shell-studio-card--card-line-range agent-shell-studio--view-cursor
+                                                (plist-get data :card-positions)
+                                                (length (plist-get data :lines)) t)))
   (when-let* ((target (agent-shell-studio--navigation-target))
               (start (cdr (assoc (car target)
                                  (plist-get data :card-positions)))))
@@ -873,17 +892,18 @@ Recover missing family or child cursors without activating a layout."
         spacing))))
 
 (defun agent-shell-studio--render-context ()
-  "Return the sidebar state used to draw its rows.
-The plist has :focused, whether this sidebar has keyboard focus (or had
-it when the minibuffer opened), :level, the navigation level, :child,
-the browsed child while browsing a workspace's tabs, and :shown, the
-buffers shown in the selected frame."
+  "Return the view, browsing state and visible buffers used to draw rows.
+The Agents view also needs the workspace catalogue for branch labels.
+While the minibuffer is open, keep the focus of its original window."
   (let ((window (if (minibufferp (window-buffer (selected-window)))
                     (minibuffer-selected-window)
                   (selected-window))))
-    (list :focused (and (window-live-p window) (eq (window-buffer window) (current-buffer)))
+    (list :view agent-shell-studio--sidebar-view
+          :workspaces (and (eq agent-shell-studio--sidebar-view 'agents) agent-shell-studio-card--entries)
+          :focused (and (window-live-p window) (eq (window-buffer window) (current-buffer)))
           :level agent-shell-studio--navigation-level
-          :child (and (eq agent-shell-studio--navigation-level 'shells)
+          :child (and (eq agent-shell-studio--sidebar-view 'workspaces)
+                      (eq agent-shell-studio--navigation-level 'shells)
                       (cdr (agent-shell-studio--navigation-target)))
           :shown (mapcar #'window-buffer (window-list nil 'never)))))
 
@@ -897,8 +917,10 @@ buffers shown in the selected frame."
         (agent-shell-studio--position-at-navigation)))))
 
 (defun agent-shell-studio--display-selected-id ()
-  "Return the workspace to highlight and expand in the panel."
-  (car (agent-shell-studio--navigation-target)))
+  "Return the workspace or flat tab to highlight in the panel."
+  (if (eq agent-shell-studio--sidebar-view 'workspaces)
+      (car (agent-shell-studio--navigation-target))
+    agent-shell-studio--view-cursor))
 
 (defun agent-shell-studio--position-at-navigation ()
   "Place point on the visible navigation target without scrolling."
@@ -944,10 +966,12 @@ buffers shown in the selected frame."
       (agent-shell-studio--position-at-navigation)
       (force-mode-line-update))))
 
-(defun agent-shell-studio--move (delta)
+(cl-defun agent-shell-studio--move (delta)
   "Move DELTA headers, or shells within the entered workspace.
 Header browsing highlights and expands the tab only in the manager;
 shell browsing previews it in normal layouts, but never visits it in Compact."
+  (unless (eq agent-shell-studio--sidebar-view 'workspaces)
+    (cl-return-from agent-shell-studio--move (agent-shell-studio--view-move delta)))
   (let* ((shells-p (eq agent-shell-studio--navigation-level 'shells))
          (target (agent-shell-studio--navigation-target))
          (entry (assoc agent-shell-studio-card--selected-id agent-shell-studio-card--entries))
@@ -969,11 +993,14 @@ shell browsing previews it in normal layouts, but never visits it in Compact."
                 (if (agent-shell-studio--git-child-p (cdr new)) :magit :agent-shell)))
         (agent-shell-studio--show-navigation)))))
 
-(defun agent-shell-studio-activate ()
-  "Enter the highlighted workspace, or focus its selected child pane.
+(cl-defun agent-shell-studio-activate ()
+  "Visit a flat tab, enter a workspace or focus its selected child pane.
 Entering applies the layout and keeps focus in the sidebar.  Invoke
 the command again to focus the selected Agent or Magit pane if visible."
   (interactive)
+  (unless (eq agent-shell-studio--sidebar-view 'workspaces)
+    (cl-return-from agent-shell-studio-activate
+      (agent-shell-studio--view-visit agent-shell-studio--view-cursor)))
   (when-let* ((target (agent-shell-studio--navigation-target)))
     (if (eq agent-shell-studio--navigation-level 'shells)
         (progn
@@ -996,12 +1023,12 @@ the command again to focus the selected Agent or Magit pane if visible."
   (agent-shell-studio--show-navigation))
 
 (defun agent-shell-studio-next ()
-  "Browse the next workspace header or preview the next shell."
+  "Browse the next workspace or tab in this sidebar view."
   (interactive)
   (agent-shell-studio--move 1))
 
 (defun agent-shell-studio-prev ()
-  "Browse the previous workspace header or preview the previous shell."
+  "Browse the previous workspace or tab in this sidebar view."
   (interactive)
   (agent-shell-studio--move -1))
 
@@ -1011,6 +1038,8 @@ the command again to focus the selected Agent or Magit pane if visible."
 
 (defun agent-shell-studio--visit-terminal (buffer)
   "Focus terminal BUFFER on this frame, using its workspace pane when available."
+  (when (eq agent-shell-studio--sidebar-view 'terminals)
+    (setq agent-shell-studio--view-cursor buffer))
   (let* ((origin (agent-shell-studio-terminal-launch-directory buffer))
          (dir (or (agent-shell-studio--terminal-directory-key origin)
                   (buffer-local-value 'default-directory buffer)))
@@ -1028,7 +1057,7 @@ the command again to focus the selected Agent or Magit pane if visible."
                             (t (list :workspace-id id :directory dir
                                      :role-buffers (list (list :agent-shell) (list :magit))))))
              (roles (plist-get context :role-buffers))
-             (row (agent-shell-studio--terminal-worktree repository))
+             (row (agent-shell-studio--terminal-worktree repository agent-shell-studio-card--entries))
              (child (and row (agent-shell-studio--git-row-buffer row)))
              (git (and (buffer-live-p child) child)))
         (when git (setf (alist-get :magit roles) git))
@@ -1081,10 +1110,12 @@ Studio pane for it to replace."
   (mouse-set-point event)
   (when-let* ((row (line-beginning-position))
               (dir (agent-shell-studio-card--mouse-target-id row)))
-    (let ((shell (or (get-text-property row 'agent-shell-studio-shell)
-                     (get-text-property row 'agent-shell-studio-magit))))
-      (agent-shell-studio--select dir shell)
-      (agent-shell-studio--goto dir :visit shell :header (not shell)))))
+    (if (eq agent-shell-studio--sidebar-view 'workspaces)
+        (let ((shell (or (get-text-property row 'agent-shell-studio-shell)
+                         (get-text-property row 'agent-shell-studio-magit))))
+          (agent-shell-studio--select dir shell)
+          (agent-shell-studio--goto dir :visit shell :header (not shell)))
+      (agent-shell-studio--view-visit dir))))
 
 (defun agent-shell-studio--auto-select (&rest _)
   "Synchronise the focused child.  Only a family switch rebuilds the layout."
@@ -1502,6 +1533,7 @@ In Compact, show TARGET or the role's current buffer without hiding it."
   "Reject actions on a browsed workspace that has not been activated.
 Commands invoked outside the sidebar still use the active workspace."
   (when (and (eq (current-buffer) (window-buffer (selected-window)))
+             (eq agent-shell-studio--sidebar-view 'workspaces)
              (eq agent-shell-studio--navigation-level 'workspaces)
              agent-shell-studio--navigation-id
              (not (equal agent-shell-studio--navigation-id
@@ -1553,7 +1585,7 @@ When NO-DISPLAY is non-nil, leave the windows unchanged."
 (defun agent-shell-studio--new-shell-directory (id child frame-context)
   "Return the launch directory for workspace ID, CHILD and FRAME-CONTEXT."
   (cond
-   ((eq (plist-get agent-shell-studio-menu-context :kind) 'git)
+   ((memq (plist-get agent-shell-studio-menu-context :kind) '(git agent))
     (plist-get agent-shell-studio-menu-context :directory))
    ((buffer-live-p child) (agent-shell-studio--buffer-dir child id))
    (t

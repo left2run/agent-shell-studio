@@ -13,6 +13,12 @@
   "Manage workspaces for Agent Shell sessions, Git worktrees and terminals."
   :group 'tools)
 
+(defconst agent-shell-studio--sidebar-views '(workspaces agents git terminals)
+  "Sidebar views in shortcut and header order.")
+
+(defvar agent-shell-studio--sidebar-view 'workspaces
+  "Current view of the sidebar shared by all frames.")
+
 (defcustom agent-shell-studio-side 'left
   "Side of the frame on which to display the workspace sidebar.
 Can be `left' or `right'."

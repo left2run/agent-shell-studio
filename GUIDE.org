@@ -71,6 +71,23 @@ To build the standalone download from a source checkout, run
 It contains the launcher, matching Studio sources, scripted agent, and
 guide. The ordinary =make package= target builds the Emacs library.
 
+* Sidebar views
+
+Click a button at the top of the sidebar or use these keys while it has
+focus. The selected view is shared across frames.
+
+| Key   | View       | What you see                                        |
+|-------+------------+-----------------------------------------------------|
+| =M-1= | Workspaces | Project cards with agent and Git tabs (the default) |
+| =M-2= | Agents     | One tab per conversation, most recent prompt first  |
+| =M-3= | Git        | All known worktrees, including unopened Magit tabs   |
+| =M-4= | Terminals  | One tab per open terminal of the configured backend |
+
+Switching views keeps the current panes in place. In a flat list, use
+=↑= and =↓= to browse, then =RET= or a click to visit a tab. Press =^= to
+return to Workspaces. =?= lists shortcuts for the current view.
+In narrow sidebars, the selected view's name appears beside the buttons.
+
 * Workspaces and worktrees
 
 Press =o= to open a directory. For a Git checkout, Studio opens Magit and
@@ -184,8 +201,9 @@ the Codex planning toggle require a newer Agent Shell than 0.84.1.
 =S= saves a named slot, =R= restores one, and =D= deletes one after
 confirmation. Slots live in =agent-shell-studio/slots/= under
 =user-emacs-directory=. A slot remembers your labels, workspace layouts,
-agent and Git selections, Git tab order, and the saving frame's Compact
-view. Restore reopens at most one Magit buffer per workspace. If its
+agent and Git selections, Git tab order, sidebar view, and the saving
+frame's Compact pane. Slots saved before sidebar views open in Workspaces.
+Restore reopens at most one Magit buffer per workspace. If its
 checkout is gone, Studio uses the main checkout or the first remaining
 worktree of a bare repository.
 
@@ -263,9 +281,10 @@ An explicit =nil= saves an empty selection.
 
 ** Sidebar context menus
 
-The four editable keymaps are =agent-shell-studio-menu-workspace-map=,
+The editable keymaps are =agent-shell-studio-menu-workspace-map=,
 =agent-shell-studio-menu-agent-map=, =agent-shell-studio-menu-git-map=,
-and =agent-shell-studio-menu-background-map=. Install an item relative to
+=agent-shell-studio-menu-terminal-map=, and
+=agent-shell-studio-menu-background-map=. Install an item relative to
 an existing symbolic key. This example adds “Copy checkout path” after
 “Open Magit status” and works on unopened worktrees.
 
@@ -294,7 +313,7 @@ It receives a fresh copy of the menu and the clicked target.
 #+end_src
 
 Menu commands read that same target from =agent-shell-studio-menu-context=.
-Its =:kind= is =workspace=, =agent=, =git=, or =background=. It also
+Its =:kind= is =workspace=, =agent=, =git=, =terminal=, or =background=. It also
 provides =:window=, =:workspace-id=, =:directory=, and =:buffer=. A Git
 tab has a directory even before it has a buffer. Agent menus also expose
 =:status= and workspace menus expose =:dismissible=.

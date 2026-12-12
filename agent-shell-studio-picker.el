@@ -114,20 +114,14 @@ See `agent-shell-studio--jump-row' for the display and target fields."
 
 (defun agent-shell-studio--jump-terminal-rows ()
   "Return one jump row per live terminal of the configured backend."
-  (let ((icon (agent-shell-studio--grid-glyph "nf-oct-terminal" ">_" 'font-lock-keyword-face))
-        rows)
-    (dolist (buffer (buffer-list) (nreverse rows))
-      (when (agent-shell-studio-terminal-buffer-p buffer)
-        (let* ((origin (agent-shell-studio-terminal-launch-directory buffer))
-               (dir (or origin (buffer-local-value 'default-directory buffer)))
-               (path (if (file-remote-p dir) dir (abbreviate-file-name dir)))
-               (git (agent-shell-studio--terminal-worktree (agent-shell-studio-repository-context origin))))
-          (push (agent-shell-studio--jump-row
-                 :path (agent-shell-studio-card--single-line path) :workspace-id path :child buffer
-                 :description (concat icon " " (agent-shell-studio-card--single-line (buffer-name buffer)))
-                 :detail (agent-shell-studio-card--single-line
-                          (or (and git (agent-shell-studio--git-row-branch git)) "")))
-                rows))))))
+  (let ((icon (agent-shell-studio--grid-glyph "nf-oct-terminal" ">_" 'font-lock-keyword-face)))
+    (cl-loop for tab in (agent-shell-studio--terminal-tabs agent-shell-studio-card--entries)
+             for path = (plist-get tab :path)
+             collect (agent-shell-studio--jump-row
+                      :path (agent-shell-studio-card--single-line path)
+                      :workspace-id path :child (plist-get tab :buffer)
+                      :description (concat icon " " (plist-get tab :name))
+                      :detail (agent-shell-studio-card--single-line (or (plist-get tab :branch) ""))))))
 
 (defun agent-shell-studio--jump-widths (rows &optional folder)
   "Column widths (PATH-W DESC-W BADGE-W) over ROWS.

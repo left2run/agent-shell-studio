@@ -42,9 +42,12 @@ an agent account. To start a conversation, select a checkout and press =c=.
 
 * In the sidebar
 
+Click a view at the top or press =M-1= for Workspaces, =M-2= for Agents,
+=M-3= for Git, or =M-4= for Terminals. Saved slots remember the view.
+
 | Key         | Action                                              |
 |-------------+-----------------------------------------------------|
-| =↑= / =↓=   | Browse projects or the tabs of an open project      |
+| =↑= / =↓=   | Browse projects or tabs                             |
 | =RET=       | Enter a project or focus the selected tab           |
 | =^=         | Return to the project list                          |
 | =/=         | Jump to a tab or, with Helm, an open terminal       |

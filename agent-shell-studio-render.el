@@ -273,8 +273,25 @@ a hairline above the row.  LEFT-VISUAL-LEN and RIGHT-VISUAL-LEN
 override plain widths.  Rows look the same on either side, so
 LEFT-IS-SAME is ignored."
   (ignore left-is-same)
-  (agent-shell-studio--panel-row width left right left-visual-len right-visual-len
-                                 selected focused overline))
+  (if (memq (plist-get agent-shell-studio-card-render-context :view) '(agents git))
+      (agent-shell-studio--item-row width left right left-visual-len right-visual-len
+                                    0 selected focused overline)
+    (agent-shell-studio--panel-row width left right left-visual-len right-visual-len
+                                   selected focused overline)))
+
+(defun agent-shell-studio--tab-label (directory width)
+  "Label DIRECTORY within WIDTH, including its workspace in flat views."
+  (if (and agent-shell-studio--workspace-context
+           (memq (plist-get agent-shell-studio-card-render-context :view) '(agents git)))
+      (let* ((project (car (agent-shell-studio--workspace-name agent-shell-studio--workspace-context)))
+             (checkout (file-name-nondirectory (directory-file-name directory)))
+             (label (cond ((or (equal project checkout)
+                               (equal agent-shell-studio--workspace-context directory))
+                           project)
+                          ((string-prefix-p (concat project "-") checkout) checkout)
+                          (t (concat project " / " checkout)))))
+        (truncate-string-to-width label (or width (string-width label)) nil nil "…"))
+    (agent-shell-studio--checkout-label directory width)))
 
 (defun agent-shell-studio--content-width (width)
   "Return the content columns of a child row WIDTH columns wide."
@@ -421,7 +438,7 @@ the record returned by `agent-shell-studio--shell-fields'."
          (status (agent-shell-studio--agent-status-cell shell-fields))
          (status-width (or (cdr status) (string-width (car status))))
          (checkout (if (buffer-live-p buf)
-                       (agent-shell-studio--checkout-label
+                       (agent-shell-studio--tab-label
                         (agent-shell-studio--checkout buf)
                         (and width (max 1 (- (agent-shell-studio--content-width width)
                                              status-width 1))))
@@ -540,7 +557,7 @@ columns.  The tab of a worktree without a Magit buffer is dimmed."
          (badge (truncate-string-to-width badge (max 1 (1- inner-width)) nil nil "…"))
          (badge-width (string-width badge))
          (checkout (agent-shell-studio-card--single-line
-                    (agent-shell-studio--checkout-label
+                    (agent-shell-studio--tab-label
                      dir (max 1 (- inner-width badge-width 1)))))
          (terminal (when (agent-shell-studio--git-row-terminal-p fields)
                      (agent-shell-studio--right-align

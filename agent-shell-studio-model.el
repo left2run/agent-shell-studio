@@ -304,12 +304,27 @@ Magit buffer determines the terminal checkout independently of SHELL."
       (agent-shell-studio--checkout git)
     (plist-get context :directory)))
 
-(defun agent-shell-studio--terminal-worktree (repository)
-  "Return the sidebar Git row for a terminal's launch REPOSITORY context."
-  (when-let* ((fields (cdr (assoc (plist-get repository :id) agent-shell-studio-card--entries))))
+(defun agent-shell-studio--terminal-worktree (repository entries)
+  "Return the Git row in ENTRIES for a terminal's launch REPOSITORY context."
+  (when-let* ((fields (cdr (assoc (plist-get repository :id) entries))))
     (seq-find (lambda (row) (equal (agent-shell-studio--git-row-checkout row)
                                    (plist-get repository :checkout)))
               (agent-shell-studio--workspace-row-git-children fields))))
+
+(defun agent-shell-studio--terminal-tabs (entries)
+  "List live terminals with display paths and any known branch in ENTRIES.
+Only a recorded launch directory can associate a terminal with a worktree."
+  (let (tabs)
+    (dolist (buffer (buffer-list) (nreverse tabs))
+      (when (agent-shell-studio-terminal-buffer-p buffer)
+        (let* ((origin (agent-shell-studio-terminal-launch-directory buffer))
+               (dir (or origin (buffer-local-value 'default-directory buffer)))
+               (path (if (file-remote-p dir) dir (abbreviate-file-name dir)))
+               (git (agent-shell-studio--terminal-worktree (agent-shell-studio-repository-context origin) entries)))
+          (push (list :buffer buffer :path path
+                      :name (agent-shell-studio-card--single-line (buffer-name buffer))
+                      :branch (and git (agent-shell-studio--git-row-branch git)))
+                tabs))))))
 
 (defvar agent-shell-studio--magit-fields-cache (make-hash-table :test #'equal)
   "Git display fields keyed by checkout directory.

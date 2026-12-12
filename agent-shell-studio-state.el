@@ -9,6 +9,7 @@
 ;; buffer; :agent-keys and :selected-agent-key are local to this file.
 ;; A top-level :compact-role records the saving frame's Compact pane.
 ;; Slots without a Compact role use the normal workspace view.
+;; The optional :sidebar-view defaults to the workspace tree.
 ;; Only launch directories are saved for terminals, never a backend name.
 ;; A workspace saves at most one Magit directory, its selected Git tab
 ;; (or its first one when the selection is deliberately empty): every
@@ -32,6 +33,7 @@
 (require 'agent-shell-studio-worktrees)
 
 (autoload 'agent-shell-studio--ensure-enabled "agent-shell-studio")
+(declare-function agent-shell-studio-set-sidebar-view "agent-shell-studio-views" (view))
 (declare-function agent-shell-studio-capture-workspaces "agent-shell-studio" ())
 (declare-function agent-shell-studio-restore-workspaces-begin "agent-shell-studio" (records))
 (declare-function agent-shell-studio-restore-shell "agent-shell-studio" (id buffer ordinal))
@@ -236,9 +238,12 @@ Duplicate keys are rejected."
                                       owners id))))
 
 (defun agent-shell-studio-state--validate-presentation (state)
-  "Check the default layout and Compact role of STATE."
+  "Check the layout, sidebar view and Compact role of STATE."
   (unless (agent-shell-studio-state--layout-valid-p (plist-get state :default-layout))
     (error "Invalid default workspace layout: %S" (plist-get state :default-layout)))
+  (when (and (plist-member state :sidebar-view)
+             (not (memq (plist-get state :sidebar-view) agent-shell-studio--sidebar-views)))
+    (error "Invalid sidebar view: %S" (plist-get state :sidebar-view)))
   (when-let* ((role (plist-get state :compact-role))
               ((not (memq role agent-shell-studio-state--roles))))
     (error "Invalid Compact role: %S" role)))
@@ -246,7 +251,7 @@ Duplicate keys are rejected."
 (defun agent-shell-studio-state-validate (state)
   "Return validated native slot STATE, or signal before changing live state."
   (unless (and (agent-shell-studio-state--exact-plist-p
-                state '(:schema :version :default-layout :agents :workspaces) '(:compact-role))
+                state '(:schema :version :default-layout :agents :workspaces) '(:compact-role :sidebar-view))
                (eq (plist-get state :schema) agent-shell-studio-state--schema)
                (equal (plist-get state :version) agent-shell-studio-state--version))
     (error "Unsupported Studio slot format"))
@@ -290,8 +295,8 @@ Duplicate keys are rejected."
   (cl-loop for key in '(:id :directory :layout :title :hidden :git-tab-order)
            when (plist-member record key) append (list key (plist-get record key))))
 
-(defun agent-shell-studio-state--slot-from-records (records layout &optional compact-role)
-  "Pack sidebar RECORDS with LAYOUT and the frame's optional COMPACT-ROLE.
+(defun agent-shell-studio-state--slot-from-records (records layout &optional compact-role sidebar-view)
+  "Pack RECORDS with LAYOUT, optional COMPACT-ROLE and SIDEBAR-VIEW.
 The same agent entry object denotes one buffer.  Distinct objects stay
 distinct even if their directories and config or session IDs are equal."
   (let ((keys (make-hash-table :test #'eq)) agents workspaces)
@@ -320,7 +325,9 @@ distinct even if their directories and config or session IDs are equal."
               workspaces)))
     (append (list :schema agent-shell-studio-state--schema :version agent-shell-studio-state--version
                   :default-layout layout :agents (nreverse agents) :workspaces (nreverse workspaces))
-            (when compact-role (list :compact-role compact-role)))))
+            (when compact-role (list :compact-role compact-role))
+            (when (and sidebar-view (not (eq sidebar-view 'workspaces)))
+              (list :sidebar-view sidebar-view)))))
 
 (defun agent-shell-studio-state--restore-records (state)
   "Expand validated STATE into the record-shaped lists consumed by the sidebar."
@@ -528,7 +535,8 @@ distinct even if their directories and config or session IDs are equal."
   "Return a validated native slot for the workspaces and invoking frame's view."
   (when (and (fboundp 'agent-shell-studio-relocate--active-p) (agent-shell-studio-relocate--active-p))
     (user-error "Cannot capture while agent relocation or recovery is active"))
-  (let ((compact-role (frame-parameter nil 'agent-shell-studio-compact-role)))
+  (let ((compact-role (frame-parameter nil 'agent-shell-studio-compact-role))
+        (sidebar-view agent-shell-studio--sidebar-view))
     (when (eq agent-shell-studio-state-capture-workspaces-function #'agent-shell-studio-capture-workspaces)
       (agent-shell-studio--ensure-enabled))
     (let ((descriptors (if agent-shell-studio-state-capture-workspaces-function
@@ -538,7 +546,7 @@ distinct even if their directories and config or session IDs are equal."
       (agent-shell-studio-state-validate
        (agent-shell-studio-state--slot-from-records
         (agent-shell-studio-state--serialize-workspaces descriptors)
-        (copy-tree agent-shell-studio-state-layout) compact-role)))))
+        (copy-tree agent-shell-studio-state-layout) compact-role sidebar-view)))))
 
 (defun agent-shell-studio-state--slot-file (slot)
   "Return the local file for the exact SLOT key; never silently rewrite it."
@@ -1361,8 +1369,10 @@ An Agent Shell already starting is allowed to finish."
         (or (cl-position agent-shell-studio-state-layout agent-shell-studio-state-layout-presets
                          :key #'cdr :test #'equal) 0))
   (let ((job agent-shell-studio-state--restore-job))
-    ;; Redraw cached entries; closed shells may still be in them.
-    (agent-shell-studio-state--restore-refresh)
+    (let ((view (or (plist-get state :sidebar-view) 'workspaces)))
+      (if (eq view agent-shell-studio--sidebar-view)
+          (agent-shell-studio-state--restore-refresh)
+        (agent-shell-studio-set-sidebar-view view)))
     (when (eq job agent-shell-studio-state--restore-job)
       (dolist (workspace workspaces)
         (let ((id (plist-get workspace :id)) (hidden (plist-get workspace :hidden)))
