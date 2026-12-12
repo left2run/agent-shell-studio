@@ -86,6 +86,7 @@
     ("M-C" . agent-shell-studio-toggle-compact)
     ("M-A" . agent-shell-studio-toggle-agent-shell)
     ("M-E" . agent-shell-studio-toggle-editor)
+    ("M-D" . agent-shell-studio-toggle-dired)
     ("M-G" . agent-shell-studio-toggle-magit)
     ("M-T" . agent-shell-studio-toggle-terminal)))
 

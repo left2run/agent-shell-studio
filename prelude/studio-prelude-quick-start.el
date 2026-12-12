@@ -37,6 +37,7 @@
                   (propertize "Explore the change\n" 'face 'bold)
                   "  M-G     Inspect fix/refresh-race in Magit.\n"
                   "  M-E     Return to the editor.\n"
+                  "  M-D     Browse the selected worktree in Dired.\n"
                   "  M-A     Visit the agent.\n"
                   "  M-T     Open the terminal.\n"
                   "  M-J     Find the chat (token) or its worktree and terminal (fix/ref).\n"
