@@ -139,7 +139,7 @@ or provider name.
 * Layouts and shortcuts
 
 =L= sets a project's layout. For example, “Rows” stacks the agent,
-editor, Magit, and terminal vertically. =z= switches to Compact view,
+editor, Dired, Magit, and terminal vertically. =z= switches to Compact view,
 where selecting a tab replaces the single pane beside the sidebar.
 Press =z= again to return to the project's layout. Compact view applies
 to the current frame and stays active when you switch projects.
@@ -153,6 +153,7 @@ add whichever of these global bindings you want to your init file.
 (keymap-global-set "M-C" #'agent-shell-studio-toggle-compact)
 (keymap-global-set "M-A" #'agent-shell-studio-toggle-agent-shell)
 (keymap-global-set "M-E" #'agent-shell-studio-toggle-editor)
+(keymap-global-set "M-D" #'agent-shell-studio-toggle-dired)
 (keymap-global-set "M-G" #'agent-shell-studio-toggle-magit)
 (keymap-global-set "M-T" #'agent-shell-studio-toggle-terminal)
 #+end_src
@@ -162,6 +163,16 @@ focused, or opens it if hidden. In Compact view the shortcut switches the
 single pane. The sidebar defaults to the left with a preferred width of
 55 columns. Customise =agent-shell-studio-side= and =agent-shell-studio-width=
 to change this.
+
+=M-D= opens Dired at the selected Git checkout, or at the workspace
+directory when no Git tab is selected. The default “Stacked” layout
+splits the editor column equally, with Dired below. Hide Dired to give
+the editor its full height back. Switching worktrees brings back each
+checkout's open Dired buffer, just like its terminal. New Studio listings
+hide file details to leave room for names. Press =(= to toggle details.
+
+For a custom layout, use =(top-bottom :editor :dired)= in place of
+=:editor= to get the same split. A pane takes no space until you open it.
 
 Opening Studio starts tracking sessions. Hiding the sidebar keeps tracking
 active. Use =M-x agent-shell-studio-global-mode= to turn it off. While
@@ -209,9 +220,9 @@ worktree of a bare repository.
 
 Downloads sessions are saved. =M-x agent-shell-studio-new-downloads-shell=
 uses =agent-shell-studio-downloads-directory=. Temporary sessions and
-their scratch terminals are skipped. For other terminals, a slot records
-the launch directory. Running processes and scrollback belong to the
-terminal buffer.
+their scratch terminals are skipped. Slots record the launch directories
+of terminals and Dired panes. Running processes and scrollback belong to
+the terminal buffer.
 
 A restore reports missing components and whether a provider started a
 fresh conversation. =M-x agent-shell-studio-state-restore-cancel= stops
@@ -261,7 +272,7 @@ creates it if needed. Neither function changes the selected window.
 
 Use =(plist-get (agent-shell-studio-current-selection) :agent-buffer)=
 to get the frame's selected agent. The =agent-shell-studio-layout-role=
-window parameter identifies the =:agent-shell=, =:editor=, =:magit=, and
+window parameter identifies the =:agent-shell=, =:editor=, =:dired=, =:magit=, and
 =:terminal= panes.
 
 These hooks take the first non-nil result. They run during redisplay,

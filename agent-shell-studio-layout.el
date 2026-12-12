@@ -20,14 +20,20 @@
 (declare-function agent-shell-studio-current-selection "agent-shell-studio" ())
 (declare-function agent-shell-studio-layout-resolver "agent-shell-studio-model" (id dir buffer))
 (declare-function agent-shell-studio--workspace-id-for-context "agent-shell-studio-model" (id dir buffer))
+(declare-function agent-shell-studio--checkout-directory "agent-shell-studio-model" (context))
 (declare-function agent-shell-studio-state--layout-valid-p "agent-shell-studio-state" (spec))
 (declare-function agent-shell-studio-state--layout-has-leaf-p "agent-shell-studio-state" (spec leaf))
 (declare-function agent-shell-studio-state--existing-magit "agent-shell-studio-state" (dir))
 (declare-function agent-shell-studio-state--canonical-directory "agent-shell-studio-state" (dir))
+(declare-function dired-hide-details-mode "dired" (&optional arg))
+(defvar dired-hide-details-mode)
+
+(defconst agent-shell-studio-state--roles '(:agent-shell :editor :dired :magit :terminal)
+  "Pane roles recognised by layouts, visibility preferences and slots.")
 
 (defcustom agent-shell-studio-state-layout
   '(left-right 70
-               (left-right 50 :agent-shell :editor)
+               (left-right 50 :agent-shell (top-bottom :editor :dired))
                (top-bottom :magit :terminal))
   "Spec for arranging managed buffers in the main (non-side) area.
 Side panels (see `agent-shell-studio-state-side-panels') are not configurable
@@ -35,7 +41,7 @@ here — they always sit at the frame edges.
 
 Spec grammar:
 
-  LEAF   ::= :agent-shell | :editor | :magit | :terminal
+  LEAF   ::= :agent-shell | :editor | :dired | :magit | :terminal
   SPLIT  ::= (DIRECTION [RATIO] SPEC SPEC)
   DIRECTION ::= left-right | top-bottom
   RATIO  ::= integer 1–99, percentage allocated to the first child.
@@ -45,16 +51,16 @@ Spec grammar:
 Hidden components and components with no live buffer collapse out —
 their sibling fills the freed space.  The editor preserves its last file
 buffer, or uses `*scratch*' when no file is open.  Its buffer survives
-hiding the editor window.
+hiding the editor window.  Dired opens on demand in the selected checkout.
 
 Examples:
 
-  ;; Agent Shell 35%, editor 35%, Magit/terminal stack 30%.
+  ;; Agent Shell 35%, editor/Dired 35%, Magit/terminal 30%.
   (left-right 70
-              (left-right 50 :agent-shell :editor)
+              (left-right 50 :agent-shell (top-bottom :editor :dired))
               (top-bottom :magit :terminal))
 
-  ;; Same but with a taller magit window.
+  ;; Taller Magit window and no Dired pane.
   (left-right 70
               (left-right 50 :agent-shell :editor)
               (top-bottom 70 :magit :terminal))
@@ -71,25 +77,25 @@ Examples:
 
 (defvar agent-shell-studio-state-layout-presets
   '(("Stacked"       . (left-right 70
-                                    (left-right 50 :agent-shell :editor)
+                                    (left-right 50 :agent-shell (top-bottom :editor :dired))
                                     (top-bottom :magit :terminal)))
-    ("Columns"       . (left-right (left-right :agent-shell :editor)
+    ("Columns"       . (left-right (left-right :agent-shell (left-right :editor :dired))
                                     (left-right :magit :terminal)))
-    ("Rows"          . (top-bottom (top-bottom :agent-shell :editor)
+    ("Rows"          . (top-bottom (top-bottom :agent-shell (top-bottom :editor :dired))
                                     (top-bottom :magit :terminal)))
     ("Wide agent"    . (left-right 60 :agent-shell
-                                    (left-right 50 :editor
+                                    (left-right 50 (top-bottom :editor :dired)
                                                 (top-bottom 70 :magit :terminal))))
     ("Narrow agent"  . (left-right 25 :agent-shell
-                                    (left-right 50 :editor
+                                    (left-right 50 (top-bottom :editor :dired)
                                                 (top-bottom 70 :magit :terminal))))
     ("Tall magit"    . (left-right 70
-                                    (left-right 50 :agent-shell :editor)
+                                    (left-right 50 :agent-shell (top-bottom :editor :dired))
                                     (top-bottom 70 :magit :terminal)))
     ("Tall terminal" . (left-right 70
-                                    (left-right 50 :agent-shell :editor)
+                                    (left-right 50 :agent-shell (top-bottom :editor :dired))
                                     (top-bottom 30 :magit :terminal)))
-    ("Quadrants"     . (left-right (top-bottom :agent-shell :editor)
+    ("Quadrants"     . (left-right (top-bottom :agent-shell (top-bottom :editor :dired))
                                    (top-bottom :magit :terminal))))
   "Named layout presets for `agent-shell-studio-state-layout-set'.
 Each entry is (NAME . SPEC).  Extend or reorder to taste; the
@@ -100,8 +106,7 @@ number keys 1–9 and n/p cycling follow the list order.")
 
 (defvar agent-shell-studio-state--hidden-roles (make-hash-table :test 'equal)
   "Workspace IDs mapped to lists of hidden layout roles.
-Roles are `:agent-shell', `:editor', `:magit', and `:terminal'.  Missing
-entries mean that all available components are shown.")
+Missing entries mean that all available components are shown.")
 
 (defvar agent-shell-studio-state--last-editor-buffer nil
   "Last live buffer used in the global editor layout window.
@@ -115,7 +120,7 @@ Retained while the editor is hidden so showing it restores its content.")
   "Set whether WORKSPACE-ID's layout ROLE is HIDDEN.
 Only the visibility preference changes; the component buffer stays alive.
 Return the workspace's updated hidden-role list."
-  (unless (memq role '(:agent-shell :editor :magit :terminal))
+  (unless (memq role agent-shell-studio-state--roles)
     (error "Invalid layout role: %S" role))
   (let ((roles (agent-shell-studio-state-hidden-roles workspace-id)))
     (if hidden
@@ -240,6 +245,50 @@ can differ from its launch directory and does not establish a workspace."
    (lambda (window)
      (eq (window-parameter window 'agent-shell-studio-layout-role) role))
    (window-list (selected-frame) 'no-minibuf)))
+
+(defvar agent-shell-studio-state--dired-buffers (make-hash-table :test #'equal :weakness 'value)
+  "Checkout directories mapped to the Dired buffers opened through Studio.
+Visiting a directory outside Studio does not add a pane to the layout.")
+
+(defvar agent-shell-studio-state--opening-dired nil
+  "Non-nil while creating a Studio Dired listing.")
+
+(defun agent-shell-studio-state--setup-dired ()
+  "Keep names visible in new Studio listings and when descending into folders."
+  (when (or agent-shell-studio-state--opening-dired
+            (and (eq (window-parameter (selected-window) 'agent-shell-studio-layout-role) :dired)
+                 (buffer-local-value 'dired-hide-details-mode (window-buffer))))
+    (dired-hide-details-mode 1)))
+
+(defun agent-shell-studio-state--dired-buffer (directory)
+  "Return the live Dired pane buffer for DIRECTORY without opening it."
+  (when-let* (directory
+              (buffer (gethash (agent-shell-studio-state--canonical-directory directory)
+                               agent-shell-studio-state--dired-buffers))
+              ((buffer-live-p buffer))
+              ((provided-mode-derived-p (buffer-local-value 'major-mode buffer) 'dired-mode)))
+    buffer))
+
+(defun agent-shell-studio-state--open-dired (directory)
+  "Open or reuse DIRECTORY's Dired buffer without displaying it."
+  (or (agent-shell-studio-state--dired-buffer directory)
+      (let ((agent-shell-studio-state--opening-dired t))
+        (puthash (agent-shell-studio-state--canonical-directory directory)
+                 (dired-noselect (file-name-as-directory (expand-file-name directory)))
+                 agent-shell-studio-state--dired-buffers))))
+
+(defun agent-shell-studio-state--remember-dired-buffer ()
+  "Keep a browsed subdirectory associated with its original checkout."
+  (when-let* ((selection (frame-parameter nil 'agent-shell-studio-selection))
+              (pane (agent-shell-studio-state--layout-window-for-role :dired))
+              (buffer (window-buffer pane))
+              ((provided-mode-derived-p (buffer-local-value 'major-mode buffer) 'dired-mode))
+              ;; A dead Git selection is awaiting checkout reconciliation.
+              ((or (not (plist-get selection :magit-buffer))
+                   (buffer-live-p (plist-get selection :magit-buffer))))
+              (directory (agent-shell-studio--checkout-directory selection)))
+    (puthash (agent-shell-studio-state--canonical-directory directory)
+             buffer agent-shell-studio-state--dired-buffers)))
 
 (defun agent-shell-studio-state--agent-pane-p (window)
   "Return non-nil for a non-side WINDOW tagged as an Agent Shell pane."
@@ -695,6 +744,10 @@ LAYOUT overrides its effective layout.  VIEW selects a compact role or
                                         (agent-shell-studio-state--layout-has-leaf-p
                                          effective-layout :editor))
                                (agent-shell-studio-state--editor-buffer))))
+                     (cons :dired (if (assq :dired role-buffers)
+                                      (alist-get :dired role-buffers)
+                                    (agent-shell-studio-state--dired-buffer
+                                     (agent-shell-studio--checkout-directory context))))
                      (cons :magit git)
                      (cons :terminal (if (assq :terminal role-buffers)
                                          (alist-get :terminal role-buffers)

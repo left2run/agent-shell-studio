@@ -660,23 +660,31 @@ Run in the sidebar buffer before following Emacs's window history."
               (when (agent-shell-studio-state--layout-window-for-role :terminal)
                 (agent-shell-studio--reconcile-pane
                  :terminal (and directory (agent-shell-studio-terminal-for-directory directory))))
+              (when (agent-shell-studio-state--layout-window-for-role :dired)
+                (agent-shell-studio--reconcile-pane
+                 :dired (agent-shell-studio-state--dired-buffer directory)))
               (set-frame-parameter frame 'agent-shell-studio-selection
                                    (plist-put selection :magit-buffer git)))))))))
 
-(defun agent-shell-studio--sync-terminal (id agent)
-  "Update the terminal pane for workspace ID and selected AGENT.
-Use the selected Magit checkout's existing terminal without creating
-one or changing the user's hidden-role preference."
+(defun agent-shell-studio--sync-checkout-panes (id agent)
+  "Follow the selected checkout in workspace ID without changing AGENT.
+Only show existing terminals and Dired buffers.  Rebuild the layout once
+if a pane appears or disappears, keeping the other windows intact otherwise."
   (let* ((context (agent-shell-studio--selection-context id agent))
          (layout (agent-shell-studio--effective-layout id (plist-get context :directory) agent))
-         (window (agent-shell-studio-state--layout-window-for-role :terminal))
-         (buffer (and (agent-shell-studio-state--layout-has-leaf-p layout :terminal)
-                      (not (memq :terminal (agent-shell-studio-state-hidden-roles id)))
-                      (agent-shell-studio--role-buffer :terminal context))))
-    (cond
-     ((and window (buffer-live-p buffer))
-      (agent-shell-studio--replace-pane-buffer window buffer))
-     ((or window (buffer-live-p buffer)) (agent-shell-studio--apply-layout id agent)))))
+         (hidden (agent-shell-studio-state-hidden-roles id))
+         replacements resize)
+    (dolist (role '(:terminal :dired))
+      (let ((window (agent-shell-studio-state--layout-window-for-role role))
+            (buffer (and (agent-shell-studio-state--layout-has-leaf-p layout role)
+                         (not (memq role hidden))
+                         (agent-shell-studio--role-buffer role context))))
+        (cond ((and window (buffer-live-p buffer)) (push (cons window buffer) replacements))
+              ((or window (buffer-live-p buffer)) (setq resize t)))))
+    (if resize
+        (agent-shell-studio--apply-layout id agent context)
+      (pcase-dolist (`(,window . ,buffer) replacements)
+        (agent-shell-studio--replace-pane-buffer window buffer)))))
 
 (defconst agent-shell-studio--default-layout-choice "Use default (inherit)"
   "Completion label that clears a workspace layout override.")
@@ -820,7 +828,7 @@ A RESTORED context supplies the exact Agent selection, including nil."
         (when-let* (shell (window (agent-shell-studio-state--layout-window-for-role role)))
           (agent-shell-studio--replace-pane-buffer window shell))
         (when (and git-p (not (frame-parameter nil 'agent-shell-studio-compact-role)))
-          (agent-shell-studio--sync-terminal dir agent))))
+          (agent-shell-studio--sync-checkout-panes dir agent))))
     (cond ((equal dir frame-id)
            (setf (plist-get frame-selection :agent-buffer) agent)
            (when git-p (setf (plist-get frame-selection :magit-buffer) shell)))
@@ -1139,10 +1147,11 @@ Studio pane for it to replace."
                     (previous-git (if (equal id frame-id) (plist-get frame-selection :magit-buffer)
                                     (gethash id agent-shell-studio--last-magit))))
                 (agent-shell-studio--select id buf same-family)
-                (when (and same-family (agent-shell-studio--magit-child-p buf)
+                (when (and same-family (not (frame-parameter nil 'agent-shell-studio-compact-role))
+                           (agent-shell-studio--magit-child-p buf)
                            (not (eq previous-git buf)))
                   (let ((agent-shell-studio--selecting t))
-                    (agent-shell-studio--sync-terminal id agent-shell-studio--selected-shell)))
+                    (agent-shell-studio--sync-checkout-panes id agent-shell-studio--selected-shell)))
                 (unless same-family (agent-shell-studio--goto id))))
              ;; A shared editor (or the sidebar itself) has no child ID.
              ;; On a frame switch synchronise only the catalogue.
@@ -1272,7 +1281,7 @@ visibility preferences."
                       (plist-get updated :magit-buffer) nil)
                 ;; Resolve the destination's checkout roles on next use.
                 ;; Explicit nil overrides still mean not to show that role.
-                (dolist (role '(:magit :terminal))
+                (dolist (role '(:magit :terminal :dired))
                   (when (alist-get role roles) (setq roles (assq-delete-all role roles)))))
               (when (plist-member updated :role-buffers)
                 (setf (plist-get updated :role-buffers) roles))
@@ -1334,15 +1343,17 @@ visibility preferences."
              (window-buffer window))
            (agent-shell-studio-state--editor-buffer)))
       (:magit (agent-shell-studio-state--existing-magit dir))
+      (:dired (agent-shell-studio-state--dired-buffer
+               (agent-shell-studio--checkout-directory context)))
       (:terminal (agent-shell-studio-terminal-for-directory
-                 (agent-shell-studio--terminal-directory context)))))))
+                  (agent-shell-studio--checkout-directory context)))))))
 
 (defun agent-shell-studio--create-role-buffer (role context)
   "Create ROLE's buffer for CONTEXT without retaining incidental windows."
   (let ((default-directory
          (expand-file-name
-          (if (eq role :terminal)
-              (agent-shell-studio--terminal-directory context)
+          (if (memq role '(:terminal :dired))
+              (agent-shell-studio--checkout-directory context)
             (if-let* (((eq role :agent-shell))
                       (selected (or (plist-get context :agent-buffer)
                                     (alist-get :magit (plist-get context :role-buffers))))
@@ -1361,6 +1372,7 @@ visibility preferences."
           (t (agent-shell-studio-compat--new-shell
               default-directory (agent-shell-select-config :prompt "Start workspace agent: ") t))))
         (:editor (agent-shell-studio-state--editor-buffer))
+        (:dired (agent-shell-studio-state--open-dired default-directory))
         (:magit
          (let ((root (agent-shell-studio--project-root default-directory)))
            (unless root
@@ -1410,7 +1422,7 @@ In COMPACT view, an EXACT visit requests BUFFER rather than a related subview."
   (when-let* ((pane (agent-shell-studio-state--layout-window-for-role role)))
     (with-current-buffer (window-buffer pane)
       (when (cond ((eq (current-buffer) buffer) t)
-                  (exact nil)
+                  ((or exact (eq role :dired)) nil)
                   ((not compact) (or (buffer-live-p buffer)
                                      (and (eq role :magit) (derived-mode-p 'magit-mode))))
                   ((eq role :agent-shell)
@@ -1462,7 +1474,11 @@ In Compact, show TARGET or the role's current buffer without hiding it."
     (setq context (copy-sequence context))
     (setq context (plist-put context :directory dir)
           context (plist-put context :agent-buffer agent))
-    (when (or compact (plist-member context :role-buffers))
+    ;; Resolve Dired by checkout on each render so that entering another
+    ;; directory in the pane does not leave a stale root buffer pinned.
+    (when (if (eq role :dired)
+              (assq role (plist-get context :role-buffers))
+            (or compact (plist-member context :role-buffers)))
       (let ((roles (copy-tree (plist-get context :role-buffers))))
         (setf (alist-get role roles) buffer)
         (setq context (plist-put context :role-buffers roles))))
@@ -1526,6 +1542,15 @@ In Compact, show TARGET or the role's current buffer without hiding it."
   (interactive)
   (agent-shell-studio--ensure-enabled)
   (agent-shell-studio--toggle-role :terminal))
+
+;;;###autoload
+(defun agent-shell-studio-toggle-dired ()
+  "Open or focus Dired for this workspace's checkout, or hide it if focused.
+In Compact view, switch the single pane to Dired."
+  (interactive)
+  (agent-shell-studio--ensure-enabled)
+  (agent-shell-studio-state--remember-dired-buffer)
+  (agent-shell-studio--toggle-role :dired))
 
 ;;; --- Shell-level commands ------------------------------------------
 
@@ -2241,6 +2266,7 @@ with the scan, and still shows a rebase or merge in progress."
 (defun agent-shell-studio--track-visible-selection (&rest _)
   "Repair a closed Agent pane, then follow focus when the sidebar is visible."
   (unless agent-shell-studio--selecting
+    (agent-shell-studio-state--remember-dired-buffer)
     (when-let* ((panel (agent-shell-studio--buffer)))
       (with-current-buffer panel
         (agent-shell-studio--repair-closed-agent (frame-parameter nil 'agent-shell-studio-selection)))
@@ -2254,6 +2280,7 @@ with the scan, and still shows a rebase or merge in progress."
     (window-configuration-change-hook . agent-shell-studio--sync-visibility)
     (window-buffer-change-functions . agent-shell-studio--track-visible-selection)
     (window-state-change-hook . agent-shell-studio--track-visible-selection)
+    (dired-mode-hook . agent-shell-studio-state--setup-dired)
     (magit-status-mode-hook . agent-shell-studio--invalidate-magit-cache)
     (magit-post-refresh-hook . agent-shell-studio--invalidate-magit-cache)
     (kill-buffer-hook . agent-shell-studio--buffer-killed)

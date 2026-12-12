@@ -283,7 +283,7 @@ so Git rows can be sorted too."
 (defun agent-shell-studio--selection-context (id &optional shell)
   "Return the layout context for workspace ID and Agent buffer SHELL.
 If SHELL is nil, use the workspace's default shell.  The selected
-Magit buffer determines the terminal checkout independently of SHELL."
+Magit buffer determines the terminal and Dired checkout independently of SHELL."
   (let* ((shell (or shell (agent-shell-studio--default-shell agent-shell-studio-card--entries id)))
          (git (agent-shell-studio--default-magit agent-shell-studio-card--entries id))
          (dir (agent-shell-studio--selection-dir id shell git)))
@@ -297,9 +297,10 @@ Magit buffer determines the terminal checkout independently of SHELL."
                                   (agent-shell-studio-terminal-for-directory
                                    (if git (agent-shell-studio--checkout git) dir))))))))))
 
-(defun agent-shell-studio--terminal-directory (context)
+(defun agent-shell-studio--checkout-directory (context)
   "Return CONTEXT's selected Magit checkout, or its workspace directory."
-  (if-let* ((git (alist-get :magit (plist-get context :role-buffers)))
+  (if-let* ((git (or (plist-get context :magit-buffer)
+                     (alist-get :magit (plist-get context :role-buffers))))
             ((buffer-live-p git)))
       (agent-shell-studio--checkout git)
     (plist-get context :directory)))

@@ -65,11 +65,12 @@
         (kill-buffer other)))))
 
 (ert-deftest agent-shell-studio-state-layout-presets/include-editor-once ()
-  "Every built-in layout includes one unambiguous editor leaf."
+  "Every built-in layout includes one editor and one Dired leaf."
   (dolist (preset agent-shell-studio-state-layout-presets)
-    (should (= (cl-count :editor (flatten-tree (cdr preset))) 1)))
+    (should (= (cl-count :editor (flatten-tree (cdr preset))) 1))
+    (should (= (cl-count :dired (flatten-tree (cdr preset))) 1)))
   (let ((stacked '(left-right 70
-                              (left-right 50 :agent-shell :editor)
+                              (left-right 50 :agent-shell (top-bottom :editor :dired))
                               (top-bottom :magit :terminal))))
     (should (equal (cdr (assoc "Stacked" agent-shell-studio-state-layout-presets))
                    stacked))

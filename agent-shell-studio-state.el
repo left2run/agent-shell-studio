@@ -10,7 +10,7 @@
 ;; A top-level :compact-role records the saving frame's Compact pane.
 ;; Slots without a Compact role use the normal workspace view.
 ;; The optional :sidebar-view defaults to the workspace tree.
-;; Only launch directories are saved for terminals, never a backend name.
+;; Only launch directories are saved for terminals and Dired panes.
 ;; A workspace saves at most one Magit directory, its selected Git tab
 ;; (or its first one when the selection is deliberately empty): every
 ;; worktree already has a Git tab, so the others open on demand.
@@ -81,7 +81,6 @@ Its argument is the ordered list of sidebar records."
 (defconst agent-shell-studio-state--schema 'agent-shell-studio/workspaces)
 (defconst agent-shell-studio-state--version 1)
 (defconst agent-shell-studio-state--ephemeral-workspace-ids '("virtual:temporary"))
-(defconst agent-shell-studio-state--roles '(:agent-shell :editor :magit :terminal))
 
 (defun agent-shell-studio-state--text-p (value)
   "Return non-nil if VALUE is a string without text properties."
@@ -127,7 +126,7 @@ Duplicate keys are rejected."
 (defun agent-shell-studio-state--layout-valid-p (spec)
   "Return non-nil when SPEC obeys the agent-shell-studio-state layout grammar."
   (cond
-   ((memq spec '(:agent-shell :editor :magit :terminal)) t)
+   ((memq spec agent-shell-studio-state--roles) t)
    ((and (proper-list-p spec)
          (memq (car spec) '(left-right top-bottom)))
     (let* ((rest (cdr spec))
@@ -212,6 +211,9 @@ Duplicate keys are rejected."
              (plist-get record :git-tab-order) #'agent-shell-studio-state--saved-directory-p)
       (error "Invalid Git tab order in workspace %s" id))
     (unless (agent-shell-studio-state--unique-list-p
+             (plist-get record :dired-directories) #'agent-shell-studio-state--saved-directory-p)
+      (error "Invalid Dired directories in workspace %s" id))
+    (unless (agent-shell-studio-state--unique-list-p
              (plist-get record :hidden) (lambda (r) (memq r agent-shell-studio-state--roles)))
       (error "Invalid hidden roles in workspace %s" id))))
 
@@ -268,7 +270,7 @@ Duplicate keys are rejected."
       (unless (agent-shell-studio-state--exact-plist-p
                record '(:id :directory :layout :agent-keys :selected-agent-key
                         :magit-directories :selected-magit-directory :terminal-directories)
-               '(:title :hidden :git-tab-order))
+               '(:title :hidden :git-tab-order :dired-directories))
         (error "Invalid workspace record: %S" record))
       (agent-shell-studio-state--validate-metadata record ids)
       (let ((id (plist-get record :id)) (keys (plist-get record :agent-keys))
@@ -292,7 +294,7 @@ Duplicate keys are rejected."
 
 (defun agent-shell-studio-state--meta (record)
   "Copy the identity and presentation fields of RECORD."
-  (cl-loop for key in '(:id :directory :layout :title :hidden :git-tab-order)
+  (cl-loop for key in '(:id :directory :layout :title :hidden :git-tab-order :dired-directories)
            when (plist-member record key) append (list key (plist-get record key))))
 
 (defun agent-shell-studio-state--slot-from-records (records layout &optional compact-role sidebar-view)
@@ -304,7 +306,7 @@ distinct even if their directories and config or session IDs are equal."
       (unless (agent-shell-studio-state--exact-plist-p
                record '(:id :directory :layout :agent-shells :selected-agent-ordinal
                         :magit-directories :selected-magit-directory :terminal-directories)
-               '(:title :hidden :git-tab-order))
+               '(:title :hidden :git-tab-order :dired-directories))
         (error "Invalid sidebar record: %S" record))
       (let ((ordinal (plist-get record :selected-agent-ordinal)) refs)
         (dolist (entry (plist-get record :agent-shells))
@@ -452,6 +454,8 @@ distinct even if their directories and config or session IDs are equal."
          (git-dir (when magits (agent-shell-studio-state--buffer-dir (or selected (car magits)))))
          (term-dirs (mapcar #'agent-shell-studio-state--terminal-key
                             (plist-get descriptor :terminal-directories)))
+         (dired-dirs (seq-filter #'agent-shell-studio-state--dired-buffer
+                                 (delete-dups (cons dir (mapcar #'agent-shell-studio-state--buffer-dir magits)))))
          (hidden (agent-shell-studio-state-hidden-roles id))
          shells ordinal)
     (unless (member id agent-shell-studio-state--ephemeral-workspace-ids)
@@ -472,6 +476,7 @@ distinct even if their directories and config or session IDs are equal."
                       :magit-directories (and git-dir (list git-dir))
                       :selected-magit-directory (and selected git-dir)
                       :terminal-directories term-dirs)
+                (when dired-dirs (list :dired-directories dired-dirs))
                 (when-let* ((title (plist-get descriptor :title)))
                   (list :title (substring-no-properties title)))
                 (when-let* ((order (plist-get descriptor :git-tab-order)))
@@ -1044,6 +1049,8 @@ Each shared agent task carries every workspace ID and ordinal."
                 tasks))
         (dolist (dir (plist-get workspace :terminal-directories))
           (add workspace :terminal dir))
+        (dolist (dir (plist-get workspace :dired-directories))
+          (add workspace :dired dir))
         (cl-loop for entry in (plist-get workspace :agent-shells) for ordinal from 0
                  for dir = (plist-get entry :directory)
                  for membership = (cons (plist-get workspace :id) ordinal)
@@ -1152,6 +1159,7 @@ An Agent Shell already starting is allowed to finish."
          (label (pcase role
                   (:magit "Magit")
                   (:terminal "Terminal")
+                  (:dired "Dired")
                   (:agent-shell
                    (or (plist-get (plist-get task :entry) :label)
                        (format "%s" (plist-get (plist-get task :entry)
@@ -1206,7 +1214,8 @@ An Agent Shell already starting is allowed to finish."
                                      (or (plist-get entry :label)
                                          (plist-get entry :config-id))))
                (:magit "Magit")
-               (:terminal "Terminal"))
+               (:terminal "Terminal")
+               (:dired "Dired"))
              (if-let* ((sid (plist-get entry :session-id)))
                  (format " (session %s)" sid) "")
              (plist-get task :directory) (plist-get (plist-get task :workspace) :id) reason)))
@@ -1293,6 +1302,7 @@ An Agent Shell already starting is allowed to finish."
         (:magit (setq buffer (agent-shell-studio-state--restore-magit
                               dir live (plist-get (plist-get task :workspace) :id))))
         (:terminal (setq buffer (agent-shell-studio-state--restore-terminal-for-dir dir)))
+        (:dired (setq buffer (agent-shell-studio-state--open-dired dir)))
         (:agent-shell
          (let ((agent-shell-studio-state--claimed-agents (plist-get job :claimed)))
            (setq buffer (agent-shell-studio-state--restore-agent-shell-for-dir dir (plist-get task :entry))))
