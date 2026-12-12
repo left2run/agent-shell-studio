@@ -41,6 +41,7 @@
                   "  M-T     Open the terminal.\n"
                   "  M-J     Find the chat (token) or its worktree and terminal (fix/ref).\n"
                   "  M-C     Toggle Compact view.\n\n"
+                  "Switch views with M-1 Workspaces, M-2 Agents, M-3 Git, M-4 Terminals.\n"
                   "In the sidebar, ? lists shortcuts and ^ returns to projects.\n\n"
                   "Use TAB and RET to follow a link.\n")
           (insert-text-button "Open your own project" 'follow-link t

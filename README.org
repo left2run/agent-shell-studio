@@ -16,7 +16,7 @@ The prelude opens a Quick Start beside a sample Git project with a
 scripted agent. It has its own Emacs profile.
 The [[file:GUIDE.org][Studio guide]] covers requirements, shortcuts, and using your own projects.
 
-#+ATTR_HTML: :alt Studio walkthrough showing an agent’s reply, its diff in Magit, a passing test in Ghostel, and a Helm branch search that returns to the open terminal.
+#+ATTR_HTML: :alt Studio walkthrough showing an agent’s fix in Magit, a passing test in Ghostel, a Helm branch search, and the Agents, Git, Terminals, and Workspaces sidebar views.
 [[file:prelude/walkthrough.gif]]
 
 * Install in your own Emacs
