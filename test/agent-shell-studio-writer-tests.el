@@ -6,6 +6,18 @@
 
 (require 'agent-shell-studio-process-tests)
 
+(defun agent-shell-studio-writer-tests--check-rejection (shell trace)
+  "Check the losing SHELL after a duplicate resume, using TRACE for a fresh turn."
+  (if (fboundp 'agent-shell--fail-shell)
+      (progn
+        (agent-shell-studio-process-tests--wait
+         (lambda () (eq 'failed (agent-shell-status :shell-buffer shell))))
+        (should (string-match-p "already open" (agent-shell-studio-compat--failure shell)))
+        (should-not (agent-shell-studio-state--live-client (agent-shell-studio-compat--state shell))))
+    (agent-shell-studio-process-tests--wait
+     (lambda () (agent-shell-studio-state--agent-shell-ready-p shell)))
+    (agent-shell-studio-process-tests--confirm-turn shell trace)))
+
 (ert-deftest agent-shell-studio-writer/unnamed-providers-do-not-open-a-second-writer ()
   (agent-shell-studio-process-tests--with-worker
     (let* ((default-directory wmt-root)
@@ -13,20 +25,22 @@
            (separate (cons '(:buffer-name . "Other fixture provider")
                            (map-delete (copy-sequence anonymous) :buffer-name)))
            (sid "same-wire-id"))
-      (cl-flet ((resume (provider)
+      (cl-flet ((resume (provider &optional conflict)
                   (let ((shell (agent-shell-studio-compat--start :config provider :new-session t
                                                                  :session-id sid :no-focus t)))
-                    (agent-shell-studio-process-tests--wait
-                     (lambda () (agent-shell-studio-state--agent-shell-ready-p shell)))
+                    (if conflict
+                        (agent-shell-studio-writer-tests--check-rejection shell trace)
+                      (agent-shell-studio-process-tests--wait
+                       (lambda () (agent-shell-studio-state--agent-shell-ready-p shell))))
                     shell)))
         (let* ((owner (resume anonymous))
                (contender (resume (cons '(:install-instructions . "Updated setup instructions")
-                                        (map-delete (copy-sequence anonymous) :install-instructions))))
+                                        (map-delete (copy-sequence anonymous) :install-instructions)) t))
                (independent (resume separate)))
           (should (equal sid (agent-shell-session-id :shell-buffer owner)))
           (should-not (equal sid (agent-shell-session-id :shell-buffer contender)))
           (should (equal sid (agent-shell-session-id :shell-buffer independent)))
-          (dolist (shell (list owner contender independent))
+          (dolist (shell (list owner independent))
             (agent-shell-studio-process-tests--confirm-turn shell trace)))))))
 
 (ert-deftest agent-shell-studio-writer/relocation-and-recovery-respect-an-attached-owner ()
@@ -101,11 +115,8 @@
                                                        :directory target)) ids)))))
             (should-not (agent-shell-studio-process-tests--restore "other")))
         (delete-file gate))
-      (agent-shell-studio-process-tests--wait
-       (lambda () (agent-shell-studio-state--agent-shell-ready-p owner)))
-      ;; The losing implicit start follows Agent Shell's fresh-session fallback.
+      (agent-shell-studio-writer-tests--check-rejection owner trace)
       (should-not (member (agent-shell-session-id :shell-buffer owner) ids))
-      (agent-shell-studio-process-tests--confirm-turn owner trace)
       (dolist (id ids)
         (let ((shell (agent-shell-studio-state--existing-agent-shell target id 'studio-local-test)))
           (should shell)

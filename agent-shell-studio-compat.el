@@ -24,6 +24,12 @@
   "Start or reconnect an agent using upstream keyword ARGUMENTS."
   (apply #'agent-shell--start arguments))
 
+(defun agent-shell-studio-compat--failure (buffer)
+  "Return the reason BUFFER failed to start, if Agent Shell reported one.
+Newer versions leave a read-only transcript on a rejected resume,
+without emitting an error event or starting another session."
+  (map-elt (agent-shell-studio-compat--state buffer) :failure))
+
 (defvar-local agent-shell-studio-agent--stop-process nil
   "ACP process detached from this transcript by Studio, if any.")
 
@@ -409,9 +415,10 @@ Use PROMPTS as the new queue."
           (text-mode)
           (insert parked)
           (setq buffer-offer-save t)))
-      (rename-buffer name t)
       (remove-hook 'kill-buffer-hook #'agent-shell-viewport--clean-up t)
       (text-mode)
+      ;; Detach the viewport's rename hook before naming the recovery buffer.
+      (rename-buffer name t)
       (setq buffer-read-only nil)
       (let ((inhibit-read-only t))
         (erase-buffer)

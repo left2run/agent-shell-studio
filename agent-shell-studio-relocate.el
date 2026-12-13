@@ -373,21 +373,26 @@ If STOP, retain the source without attempting a recovery."
           ;; kill hook runs, or killing the old shell will kill its viewport.
           (unless (eq viewport (agent-shell-studio-compat--viewport old))
             (error "Original viewport changed during handoff"))
-          (when viewport
-            (with-current-buffer viewport
-              (rename-buffer name)
-              (setq default-directory (buffer-local-value 'default-directory new))))
           (setq agent-shell-studio-relocate--handoff
                 (agent-shell-studio--capture-relocated-shell old new (eq (plist-get job :phase) 'recover)
                                                             (plist-get job :memberships)))
-          (agent-shell-studio-relocate--retire-source job new viewport))
+          (if (not viewport)
+              (agent-shell-studio-relocate--retire-source job new nil)
+            (with-current-buffer viewport
+              ;; Agent Shell mirrors viewport renames back to the old shell
+              ;; on buffer-list updates, including those during cleanup.
+              (let (buffer-list-update-hook)
+                (rename-buffer name)
+                (setq default-directory (buffer-local-value 'default-directory new))
+                (agent-shell-studio-relocate--retire-source job new viewport)))))
       ;; A window or kill hook may veto the handoff.  Return the UI to the
       ;; original shell before its failed replacement is disposed of.
       (when (buffer-live-p old)
         (when (and viewport (buffer-live-p viewport) (equal name (buffer-name viewport)))
           (let ((late (agent-shell-studio-compat--viewport old)))
             (with-current-buffer viewport
-              (rename-buffer (agent-shell-studio-compat--viewport-name old) t)
+              (let (buffer-list-update-hook)
+                (rename-buffer (agent-shell-studio-compat--viewport-name old) t))
               (setq default-directory old-dir))
             ;; A cleanup subscriber's new compose owns the canonical name.
             ;; Keep both buffers, but do not leave a detached viewport on screen.
@@ -413,7 +418,9 @@ If STOP, retain the source without attempting a recovery."
 
 (defun agent-shell-studio-relocate--advance (job)
   "Poll JOB's previous worker, start a candidate, or commit a ready one."
-  (let ((old (plist-get job :old)) (new (plist-get job :new)) (stopping (plist-get job :stopping)))
+  (let* ((old (plist-get job :old)) (new (plist-get job :new)) (stopping (plist-get job :stopping))
+         (failure (or (and (buffer-live-p new) (agent-shell-studio-compat--failure new))
+                      (plist-get job :error))))
     (cond
      ((not (agent-shell-studio-relocate--live-shell-p old)) (error "Original shell was closed"))
      ((bound-and-true-p agent-shell-studio-state--restore-job)
@@ -437,7 +444,7 @@ If STOP, retain the source without attempting a recovery."
           (agent-shell-studio-state--check-resume-writer (cdr claim) (car claim)))
         (agent-shell-studio-relocate--start job)))
      ((not (agent-shell-studio-relocate--live-shell-p new)) (error "Replacement shell was closed"))
-     ((plist-get job :error) (error "%s" (plist-get job :error)))
+     (failure (error "%s" failure))
      ((agent-shell-studio-relocate--lost-display-p job)
       (error "Replacement Agent Shell display disconnected"))
      ((agent-shell-initialized-p :shell-buffer new) (agent-shell-studio-relocate--finish job))

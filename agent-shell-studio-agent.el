@@ -165,6 +165,7 @@ Return nil when DURATION is nil."
           (cond
            ((agent-shell-studio-compat--stopped)
             (if (process-live-p agent-shell-studio-agent--stop-process) "stopping" "killed"))
+           ((map-elt state :failure) "failed")
            ((and acp-process-alive (not comint-process-alive)) "disconnected")
            ((or (not comint-proc)
                 (and (processp comint-proc) (not comint-process-alive)))
@@ -197,6 +198,7 @@ Return nil when DURATION is nil."
   "Return user-facing propertised status string for BUFFER."
   (pcase (agent-shell-studio-agent--get-status buffer)
     ("killed" (propertize "Killed" 'face 'error))
+    ("failed" (propertize "Failed" 'face 'error))
     ("stopping" (propertize "Stopping" 'face 'warning))
     ("disconnected" (propertize "Display closed" 'face 'warning))
     ("working" (propertize "Working" 'face 'warning))

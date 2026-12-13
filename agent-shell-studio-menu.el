@@ -57,7 +57,7 @@ with normal keymap operations.  CONTEXT is `agent-shell-studio-menu-context'.")
      (restart "Restart agent" agent-shell-studio-restart-shell)
      (stop "Stop agent…" agent-shell-studio-kill
            :enable (not (member (plist-get agent-shell-studio-menu-context :status)
-                                '("Killed" "Stopping" "Display closed"))))))
+                                '("Killed" "Failed" "Stopping" "Display closed"))))))
   "Menu keymap for Agent tabs.")
 
 (defvar agent-shell-studio-menu-git-map
