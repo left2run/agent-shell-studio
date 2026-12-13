@@ -534,7 +534,7 @@
   (wmft--with-family
     (agent-shell-studio-test--with-second-frame second
       (let ((first (selected-frame)) (agent-shell-prefer-viewport-interaction nil)
-            (roles `((:agent-shell . ,a) (:editor . ,editor))) replacement)
+            (roles `((:agent-shell . ,a) (:editor . ,editor))) agent-shell-mode-hook replacement)
         (agent-shell-studio-state-apply-layout main a :agent-shell main roles)
         (with-selected-frame second
           (agent-shell-studio-state-set-role-hidden main :agent-shell t)
@@ -544,7 +544,9 @@
                      (setq replacement (wmt--set-shell-session
                                         (wmt--make-shell-buffer " *studio-restarted*" main)
                                         'codex "fresh"))
-                     (with-current-buffer replacement (setq major-mode 'agent-shell-mode))
+                     (with-current-buffer replacement
+                       (setq major-mode 'agent-shell-mode)
+                       (run-hooks 'agent-shell-mode-hook))
                      (push replacement buffers)
                      replacement))
                   ((symbol-function 'agent-shell-buffers)

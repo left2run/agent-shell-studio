@@ -151,7 +151,8 @@
 (ert-deftest agent-shell-studio-model/restart-preserves-offline-memberships ()
   (let* ((buffer (generate-new-buffer " *studio shared restart*"))
          (name (buffer-name buffer))
-         (memberships '("/one/" "/two/")))
+         (memberships '("/one/" "/two/"))
+         agent-shell-mode-hook)
     (unwind-protect
         (progn
           (with-current-buffer buffer
@@ -163,7 +164,8 @@
              (lambda ()
                (kill-buffer buffer)
                (with-current-buffer (get-buffer-create name)
-                 (setq major-mode 'agent-shell-mode)))))
+                 (setq major-mode 'agent-shell-mode)
+                 (run-hooks 'agent-shell-mode-hook)))))
           (should (equal (buffer-local-value 'agent-shell-studio--restored-memberships
                                             (get-buffer name))
                          memberships)))
@@ -173,6 +175,7 @@
   "Upstream restart replaces the shared tab in both cards, not only the active one."
   (let* ((old (generate-new-buffer " *studio two-card restart*"))
          (name (buffer-name old))
+         agent-shell-mode-hook
          (agent-shell-studio--shell-order (make-hash-table :test #'eq))
          (agent-shell-studio--last-shell (make-hash-table :test #'equal))
          (agent-shell-studio--restored-shell-ranks (make-hash-table :test #'equal)))
@@ -189,7 +192,8 @@
              (lambda ()
                (kill-buffer old)
                (with-current-buffer (get-buffer-create name)
-                 (setq major-mode 'agent-shell-mode)))))
+                 (setq major-mode 'agent-shell-mode)
+                 (run-hooks 'agent-shell-mode-hook)))))
           (let ((new (get-buffer name)))
             (should (= -3 (gethash new agent-shell-studio--shell-order)))
             (should-not (gethash old agent-shell-studio--shell-order))

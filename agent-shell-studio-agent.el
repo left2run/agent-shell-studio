@@ -267,26 +267,31 @@ agent names the session."
 
 (defun agent-shell-studio-agent--preserve-label-on-restart (original &rest args)
   "Call ORIGINAL with ARGS and transfer Studio metadata across a restart.
-Only transfer metadata to a replacement shell with the original name."
+The restart command returns a display result.  Observe the new shell
+at creation because a conversation title can change its buffer name."
   (let* ((buffer (agent-shell-studio-compat--current-shell))
-         (name (and (buffer-live-p buffer) (buffer-name buffer)))
-         (fields (and name
+         (fields (and (buffer-live-p buffer)
                       (cl-loop for field in '(agent-shell-studio-agent--label
                                               agent-shell-studio--registered-workspace-id
                                               agent-shell-studio--restored-memberships)
                                when (and (local-variable-p field buffer)
                                          (or (not (eq field 'agent-shell-studio-agent--label))
                                              (agent-shell-studio-agent--get-label buffer)))
-                               collect (cons field (buffer-local-value field buffer))))))
+                               collect (cons field (buffer-local-value field buffer)))))
+         replacement
+         (agent-shell-mode-hook
+          (cons (lambda ()
+                  (when (and buffer (not (buffer-live-p buffer)) (not replacement))
+                    (setq replacement (current-buffer))))
+                agent-shell-mode-hook)))
     (prog1 (agent-shell-studio-compat--restart original buffer args)
-      (when (and name (not (buffer-live-p buffer)))
-        (when-let* ((replacement (get-buffer name)))
-          (with-current-buffer replacement
-            (when (derived-mode-p 'agent-shell-mode)
-              (dolist (field fields)
-                (set (make-local-variable (car field)) (cdr field)))
-              (run-hook-with-args 'agent-shell-studio-agent--restarted-hook
-                                  buffer replacement))))))))
+      (when (buffer-live-p replacement)
+        (with-current-buffer replacement
+          (when (derived-mode-p 'agent-shell-mode)
+            (dolist (field fields)
+              (set (make-local-variable (car field)) (cdr field)))
+            (run-hook-with-args 'agent-shell-studio-agent--restarted-hook
+                                buffer replacement)))))))
 
 (defun agent-shell-studio-agent--install-label-preservation ()
   "Install label preservation for Agent Shell reload and restart once."

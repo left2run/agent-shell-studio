@@ -1405,7 +1405,8 @@
                   ((symbol-function 'agent-shell-restart)
                    (lambda (&rest _args)
                      (kill-buffer old)
-                     (setq new (wmt--make-shell-buffer name dir))))
+                     (setq new (wmt--make-shell-buffer name dir))
+                     (run-hook-with-args 'agent-shell-studio-agent--restarted-hook old new)))
                   ((symbol-function 'agent-shell-studio-refresh) #'ignore))
           (agent-shell-studio-restart-shell)
           (should (agent-shell-studio--temporary-shell-p new))
@@ -2364,12 +2365,11 @@
         (let* ((source (wmt--set-shell-session
                         (wmt--make-shell-buffer " *wmt-label-restart*" "/tmp/")
                         'codex "saved-session" label))
-               (name (buffer-name source))
                (viewport (generate-new-buffer " *wmt-label-viewport*"))
                (buffers (list source viewport))
                (result (list :display-result))
                (agent-shell-prefer-viewport-interaction nil)
-               replacement)
+               agent-shell-mode-hook replacement)
           (unwind-protect
               (progn
                 (with-current-buffer source
@@ -2405,7 +2405,8 @@
                                     (wmt--make-shell-buffer " *wmt-label-new*" default-directory)
                                     'codex (plist-get args :session-id)))
                              (with-current-buffer replacement
-                               (setq major-mode 'agent-shell-mode))
+                               (setq major-mode 'agent-shell-mode)
+                               (run-hooks 'agent-shell-mode-hook))
                              (push replacement buffers)
                              replacement))
                           ((symbol-function 'agent-shell--display-buffer)
@@ -2421,7 +2422,7 @@
                   (with-current-buffer (if (eq mode 'agent-shell-mode) source viewport)
                     (should (eq (funcall command) result)))
                   (should-not (buffer-live-p source))
-                  (should (eq (get-buffer name) replacement))
+                  (should (buffer-live-p replacement))
                   (should (equal (buffer-local-value 'agent-shell-studio-agent--label replacement)
                                  (and label (not (string-empty-p label)) label)))
                   (should (equal (buffer-local-value 'agent-shell-studio-agent--label viewport)
@@ -2473,7 +2474,8 @@
     (unwind-protect
         (with-current-buffer source
           (setq major-mode 'agent-shell-mode)
-          (cl-letf (((symbol-function 'agent-shell--start)
+          (cl-letf (((symbol-function 'shell-maker-busy) #'ignore)
+                    ((symbol-function 'agent-shell--start)
                      (lambda (&rest _) (ert-fail "Unexpected shell creation"))))
             (should (equal (should-error (agent-shell-reload) :type 'user-error)
                            '(user-error "No active session to reload")))

@@ -1772,17 +1772,21 @@ Keep them all when RECOVERED; otherwise move the checkout's card."
          (selected (eq buffer agent-shell-studio--selected-shell))
          (remembered (eq buffer (gethash workspace-id agent-shell-studio--last-shell)))
          (temporary (agent-shell-studio--temporary-shell-p buffer))
-         (order (gethash buffer agent-shell-studio--shell-order)))
+         (order (gethash buffer agent-shell-studio--shell-order))
+         new-buffer
+         (agent-shell-studio-agent--restarted-hook
+          (cons (lambda (old new) (when (eq old buffer) (setq new-buffer new)))
+                agent-shell-studio-agent--restarted-hook)))
     (with-current-buffer buffer
       (agent-shell-restart))
-    (let ((new-buffer (get-buffer name)))
+    (when (buffer-live-p new-buffer)
       (remhash buffer agent-shell-studio--shell-order)
-      (when (and order new-buffer)
+      (when order
         (puthash new-buffer order agent-shell-studio--shell-order))
-      (when (and temporary new-buffer)
+      (when temporary
         (agent-shell-studio--register-temporary-shell new-buffer))
       (when selected (setq agent-shell-studio--selected-shell new-buffer))
-      (when (and new-buffer (or selected remembered))
+      (when (or selected remembered)
         (puthash workspace-id new-buffer agent-shell-studio--last-shell)))
     (agent-shell-studio-refresh)
     (message "Restarted %s" name)))

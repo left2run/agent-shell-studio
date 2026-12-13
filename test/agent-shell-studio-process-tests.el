@@ -103,6 +103,28 @@
     (agent-shell-studio--select dir shell t)
     (call-interactively (key-binding (kbd key)))))
 
+(ert-deftest agent-shell-studio-process/restart-after-a-prompt-preserves-the-selected-tab ()
+  (dolist (command '(agent-shell-reload agent-shell-studio-restart-shell))
+    (agent-shell-studio-process-tests--with-worker
+      (let ((shell (agent-shell-studio-process-tests--start wmt-root config)))
+        (with-current-buffer shell (setq-local agent-shell-studio-agent--label "Keep me"))
+        (agent-shell-studio-process-tests--confirm-turn shell trace)
+        (agent-shell-studio-select)
+        (with-selected-window (get-buffer-window agent-shell-studio-buffer-name)
+          (agent-shell-studio--select wmt-root shell t)
+          (if (eq command 'agent-shell-reload)
+              (with-current-buffer shell (agent-shell-reload))
+            (agent-shell-studio-restart-shell))
+          (should-not (buffer-live-p shell))
+          (let ((new (gethash wmt-root agent-shell-studio--last-shell)))
+            (should (buffer-live-p new))
+            (should (equal "Keep me" (agent-shell-studio-agent--get-label new)))
+            (should (eq new (buffer-local-value 'agent-shell-studio--selected-shell
+                                               (agent-shell-studio--buffer))))
+            (agent-shell-studio-process-tests--wait
+             (lambda () (agent-shell-studio-state--agent-shell-ready-p new)))
+            (agent-shell-studio-process-tests--confirm-turn new trace)))))))
+
 (ert-deftest agent-shell-studio-process/stop-keeps-transcript-and-restores-fresh-client ()
   (agent-shell-studio-process-tests--with-worker
     (let* ((buf (agent-shell-studio-process-tests--start wmt-root config))
