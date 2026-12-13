@@ -11,9 +11,9 @@ local scripted conversation and a real Git worktree with a diff to inspect.
 ** Download and launch
 
 Use Emacs 29.1 or later, Git 2.28 or later, Python 3 (as =python3=),
-and a POSIX shell. Download and unpack the [[https://github.com/left2run/agent-shell-studio/archive/refs/heads/master.zip][source ZIP]], then start the
-demo from the unpacked directory in either theme. The same commands work
-from a clone or a copy of the standalone prelude archive.
+and a POSIX shell. For Studio v1, choose =v1.0.0= in [[https://github.com/left2run/agent-shell-studio/releases][Releases]] and unpack
+=agent-shell-studio-prelude.tar.gz=. Start the demo from the unpacked
+directory in either theme. The same commands work from a source checkout.
 
 #+begin_src sh
 ./prelude/launch --light   # Modus Operandi
@@ -177,6 +177,12 @@ hide file details to leave room for names. Press =(= to toggle details.
 For a custom layout, use =(top-bottom :editor :dired)= in place of
 =:editor= to get the same split. A pane takes no space until you open it.
 
+If a saved slot predates the Dired pane, restoring it also restores the
+old layout. To use the updated default, restore the slot, run
+=M-x agent-shell-studio-state-layout-set= (=C-c l l= in the prelude),
+choose “Stacked”, then save the slot again with =S=. Keep custom layouts
+as they are if you prefer to omit Dired.
+
 Opening Studio starts tracking sessions. Hiding the sidebar keeps tracking
 active. Use =M-x agent-shell-studio-global-mode= to turn it off. While
 active, Studio adds a rule to =display-buffer-alist= so file buffers can
@@ -224,11 +230,16 @@ worktree of a bare repository.
 Downloads sessions are saved. =M-x agent-shell-studio-new-downloads-shell=
 uses =agent-shell-studio-downloads-directory=. Temporary sessions and
 their scratch terminals are skipped. Slots record the launch directories
-of terminals and Dired panes. Running processes and scrollback belong to
-the terminal buffer.
+of terminals and Dired panes, even after the last agent and Magit buffer
+in a Git workspace close. Restore shows the panes for the selected
+checkout and keeps the others in the background. Running processes and
+scrollback belong to the terminal buffer.
 
 A restore reports missing components and whether a provider started a
-fresh conversation. =M-x agent-shell-studio-state-restore-cancel= stops
+fresh conversation. If Agent Shell marks a session as failed, Studio
+continues with the next entry. See =*Messages*= for the reason and use
+=M-x agent-shell-reload= in the failed transcript to retry.
+=M-x agent-shell-studio-state-restore-cancel= stops
 the remaining work. Set =agent-shell-studio-state-restore-applies-layout=
 to =nil= to keep your current window arrangement. When using Agent Shell
 0.84.1, enable =(agent-shell-studio-global-mode 1)= before starting shells

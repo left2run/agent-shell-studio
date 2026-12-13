@@ -10,8 +10,9 @@ are working, need your input or have finished since you last looked.
 
 * Try it
 
-For a configured demo, unpack the [[https://github.com/left2run/agent-shell-studio/archive/refs/heads/master.zip][source ZIP]] or use a checkout and run
-=./prelude/launch --light= or =./prelude/launch --dark= from its root.
+For a configured demo, unpack =agent-shell-studio-prelude.tar.gz= from
+[[https://github.com/left2run/agent-shell-studio/releases][Releases]] (v1.0.0) or use a source checkout. From its root, run
+=./prelude/launch --light= or =./prelude/launch --dark=.
 The prelude opens a Quick Start beside a sample Git project with a
 scripted agent. It has its own Emacs profile.
 The [[file:GUIDE.org][Studio guide]] covers requirements, shortcuts, and using your own projects.
@@ -30,9 +31,9 @@ to your init file and evaluate it.
 (require 'agent-shell-studio)
 #+end_src
 
-For a package install, build the tar file with =make package= (see
-[[#development][Development]]), then select it from =.build/archive/= with
-=M-x package-install-file=.
+For a package install, download =agent-shell-studio-1.0.0.tar= from
+[[https://github.com/left2run/agent-shell-studio/releases][Releases]] or build it in =.build/archive/= with =make package= (see
+[[#development][Development]]). Select the tar file with =M-x package-install-file=.
 
 Run =M-x agent-shell-studio=. Existing Agent Shell and Magit buffers
 appear automatically. From an empty sidebar, press =o= and choose a Git

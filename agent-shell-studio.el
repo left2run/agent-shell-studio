@@ -4,7 +4,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Author: Alexander Dergachev
 ;; Assisted-by: Codex:gpt-6.2-astra
-;; Version: 0.1.0
+;; Version: 1.0.0
 ;; Package-Requires: ((emacs "29.1") (agent-shell "0.84.1") (magit "4.0"))
 ;; Keywords: tools, vc
 ;; URL: https://github.com/left2run/agent-shell-studio
