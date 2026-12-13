@@ -286,7 +286,8 @@ Duplicate keys are rejected."
           (error "Invalid selected agent in workspace %s: %S" id selected))
         (agent-shell-studio-state--validate-dirs record magits (plist-get record :terminal-directories)
                                                 owners)
-        (unless (or keys magits (plist-get record :git-tab-order))
+        (unless (or keys magits (plist-get record :git-tab-order)
+                    (plist-get record :terminal-directories) (plist-get record :dired-directories))
           (error "No serialisable components in workspace %s" id))))
     (maphash (lambda (key _) (unless (gethash key used) (error "Unreferenced agent: %s" key)))
              agents))
@@ -442,8 +443,20 @@ distinct even if their directories and config or session IDs are equal."
                  (seq-every-p (lambda (dir) (and (stringp dir) (not (string-empty-p dir)))) dirs))
       (error "Invalid captured Terminal directories"))))
 
-(defun agent-shell-studio-state--serialize-workspace (descriptor &optional cache excluded)
-  "Serialise DESCRIPTOR, reusing entries in CACHE and skipping EXCLUDED buffers."
+(defun agent-shell-studio-state--workspace-dired (id dir magits)
+  "Return Studio listings for workspace ID rooted at DIR with open MAGITS.
+Linked worktrees can keep their listings after their Magit buffers close."
+  (let ((roots (cons dir (mapcar #'agent-shell-studio-state--buffer-dir magits))))
+    (sort (cl-loop for path being the hash-keys of agent-shell-studio-state--dired-buffers
+                   when (and (agent-shell-studio-state--dired-buffer path)
+                             (or (member path roots)
+                                 (equal id (plist-get (agent-shell-studio-repository-context path) :id))))
+                   collect path)
+          #'string<)))
+
+(defun agent-shell-studio-state--serialize-workspace (descriptor &optional cache excluded excluded-dirs)
+  "Serialise DESCRIPTOR, reusing agent entries in CACHE.
+Skip EXCLUDED buffers and panes belonging to EXCLUDED-DIRS."
   (agent-shell-studio-state--validate-workspace-descriptor descriptor)
   (let* ((id (plist-get descriptor :id))
          (dir (agent-shell-studio-state--canonical-directory (plist-get descriptor :directory)))
@@ -452,10 +465,11 @@ distinct even if their directories and config or session IDs are equal."
                        (plist-get descriptor :selected-magit)
                      (car magits)))
          (git-dir (when magits (agent-shell-studio-state--buffer-dir (or selected (car magits)))))
+         (omit (lambda (path) (and excluded-dirs
+                                   (gethash (agent-shell-studio-state--terminal-key path) excluded-dirs))))
          (term-dirs (mapcar #'agent-shell-studio-state--terminal-key
-                            (plist-get descriptor :terminal-directories)))
-         (dired-dirs (seq-filter #'agent-shell-studio-state--dired-buffer
-                                 (delete-dups (cons dir (mapcar #'agent-shell-studio-state--buffer-dir magits)))))
+                            (seq-remove omit (plist-get descriptor :terminal-directories))))
+         (dired-dirs (seq-remove omit (agent-shell-studio-state--workspace-dired id dir magits)))
          (hidden (agent-shell-studio-state-hidden-roles id))
          shells ordinal)
     (unless (member id agent-shell-studio-state--ephemeral-workspace-ids)
@@ -469,7 +483,10 @@ distinct even if their directories and config or session IDs are equal."
                                      (if cache (puthash buffer value cache) value))))))
             (when (eq buffer (plist-get descriptor :selected-agent)) (setq ordinal (length shells)))
             (push entry shells))))
-      (when (or shells magits (plist-get descriptor :git-tab-order))
+      ;; An idle Git family can be rediscovered by path.  A virtual
+      ;; workspace that lost its only agent must still yield its terminals.
+      (when (or shells magits (plist-get descriptor :git-tab-order)
+                (and (file-name-absolute-p id) (or term-dirs dired-dirs)))
         (append (list :id id :directory dir :layout (plist-get descriptor :layout)
                       :agent-shells (nreverse shells) :selected-agent-ordinal
                       (if (plist-member descriptor :selected-agent) ordinal (and shells 0))
@@ -515,17 +532,13 @@ distinct even if their directories and config or session IDs are equal."
           (puthash (agent-shell-studio-state--terminal-key dir) t excluded-dirs))))
     (dolist (d descriptors)
       (unless (member (plist-get d :id) agent-shell-studio-state--ephemeral-workspace-ids)
-        (if-let* ((record (agent-shell-studio-state--serialize-workspace d cache excluded)))
+        (if-let* ((record (agent-shell-studio-state--serialize-workspace d cache excluded excluded-dirs)))
             (push record records)
           (dolist (dir (plist-get d :terminal-directories))
             (push (cons (agent-shell-studio-state--terminal-key dir)
                         (agent-shell-studio-state--terminal-key (plist-get d :directory)))
                   dropped)))))
     (setq records (nreverse records))
-    (dolist (r records)
-      (setf (plist-get r :terminal-directories)
-            (seq-remove (lambda (dir) (gethash (agent-shell-studio-state--terminal-key dir) excluded-dirs))
-                        (plist-get r :terminal-directories))))
     (dolist (pair (nreverse dropped))
       (let ((dir (car pair)))
         (unless (or (gethash dir excluded-dirs)
@@ -1104,15 +1117,20 @@ Do not probe a failed remote directory again while selecting WORKSPACE."
          ;; under the original task key.  Follow the actual selection.
          (checkout (if git (agent-shell-studio-state--buffer-dir git) (plist-get workspace :directory)))
          (term-dirs (plist-get workspace :terminal-directories))
+         (dired-dirs (plist-get workspace :dired-directories))
+         (dired (gethash (cons :dired checkout) opened))
          (term (cl-loop with key = (and term-dirs (agent-shell-studio-state--terminal-key checkout))
                         for dir in term-dirs
                         for buf = (gethash (cons :terminal dir) opened)
                         when (and (buffer-live-p buf)
                                   (equal key (agent-shell-studio-state--terminal-key dir)))
                         return buf)))
-    (when (or live-agent live-git term)
+    (when (or live-agent live-git
+              (seq-some (lambda (dir) (buffer-live-p (gethash (cons :terminal dir) opened))) term-dirs)
+              (seq-some (lambda (dir) (buffer-live-p (gethash (cons :dired dir) opened))) dired-dirs))
       (list :workspace-id (plist-get workspace :id) :directory (plist-get workspace :directory)
             :agent-buffer agent :role-buffers (list (cons :agent-shell agent) (cons :magit git)
+                                                    (cons :dired (and (buffer-live-p dired) dired))
                                                     (cons :terminal term))))))
 
 (defun agent-shell-studio-state--default-restore-selection (workspaces)
