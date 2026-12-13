@@ -694,7 +694,8 @@ Return the destination path.  A failed write leaves the old file intact."
          (replace (or (file-exists-p file) (file-symlink-p file))))
     (agent-shell-studio-state--guard-active-file file)
     (when (and replace (not (equal slot agent-shell-studio-state--auto-save-slot))
-               (not (yes-or-no-p (format "Replace existing slot %s? " file))))
+               (not (yes-or-no-p (format "Replace existing slot %s? "
+                                         (agent-shell-studio-state--slot-label slot)))))
       (user-error "Slot replacement cancelled"))
     (make-directory directory t)
     (let ((stage (make-temp-file (expand-file-name ".slot-" directory))))
@@ -1120,7 +1121,9 @@ With EXISTING-ONLY, require a saved slot and include the auto save."
   (let* ((slots (agent-shell-studio-state--list-slots))
          (choices (if existing-only slots (remove agent-shell-studio-state--auto-save-slot slots)))
          (default (or (car (member agent-shell-studio-state--last-slot choices))
-                      (car choices) "default")))
+                      (car choices) "default"))
+         (completion-extra-properties
+          '(:annotation-function agent-shell-studio-state--slot-annotation)))
     (when (and existing-only (not choices))
       (user-error "No saved slots in %s"
                   (abbreviate-file-name agent-shell-studio-state-directory)))
@@ -1522,7 +1525,7 @@ already opened buffers stay alive."
   "Delete the saved SLOT after confirmation."
   (interactive (list (agent-shell-studio-state--read-slot-name "Delete state slot" t)))
   (agent-shell-studio-state--guard-active-file (agent-shell-studio-state--slot-file slot))
-  (when (yes-or-no-p (format "Really delete agent-shell-studio-state slot %s? " slot))
+  (when (yes-or-no-p (format "Delete Studio slot %s? " (agent-shell-studio-state--slot-label slot)))
     (agent-shell-studio-state--guard-active-file (agent-shell-studio-state--slot-file slot))
     (delete-file (agent-shell-studio-state--slot-file slot))
     (when (equal slot agent-shell-studio-state--last-slot)

@@ -39,6 +39,30 @@
       (should (eq (plist-get (agent-shell-studio-state--read "auto save") :sidebar-view) 'git))
       (should-not (plist-get (agent-shell-studio-state--read "auto-save") :sidebar-view)))))
 
+(ert-deftest agent-shell-studio-slots/timestamps-are-display-only ()
+  (studio-test--with-auto-save
+    (set-file-times (agent-shell-studio-state-save "work") 100)
+    (setq agent-shell-studio--sidebar-view 'git)
+    (agent-shell-studio-state--auto-save)
+    (set-file-times (agent-shell-studio-state--slot-file "auto save") 200)
+    (setq agent-shell-studio-state--last-slot "auto save")
+    (cl-letf (((symbol-function 'completing-read)
+               (lambda (_prompt choices _pred require-match _init _history default)
+                 (let ((annotate (plist-get completion-extra-properties :annotation-function)))
+                   (should (equal (funcall annotate "work")
+                                  (format-time-string " (%Y-%m-%d %H:%M:%S)" 100)))
+                   (if require-match
+                       (progn
+                         (should (equal choices '("auto save" "work")))
+                         (should (equal (funcall annotate "auto save")
+                                        (format-time-string " (%Y-%m-%d %H:%M:%S)" 200))))
+                     (should (equal choices '("work")))))
+                 default)))
+      (should (equal (agent-shell-studio-state--read-slot-name "Save") "work"))
+      (should (equal (agent-shell-studio-state--read-slot-name "Restore" t) "auto save"))
+      (setq agent-shell-studio-state--last-slot "work")
+      (should (equal (agent-shell-studio-state--read-slot-name "Delete" t) "work")))))
+
 (ert-deftest agent-shell-studio-auto-save/protects-recovery-during-empty-or-busy-sessions ()
   (studio-test--with-auto-save
     (agent-shell-studio-state--auto-save)

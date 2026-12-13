@@ -298,7 +298,11 @@ the Codex planning toggle require a newer Agent Shell than 0.84.1.
 * Saving and restoring workspaces
 
 =S= saves a named slot, =R= restores one, and =D= deletes one after
-confirmation. Slots live in =agent-shell-studio/slots/= under
+confirmation. Each picker shows the local date and time of the last
+save next to each slot name. Studio uses the file's modification time,
+so existing slots show timestamps too. Type just the name to select a slot.
+
+Slots live in =agent-shell-studio/slots/= under
 =user-emacs-directory=. A slot remembers your labels, workspace layouts,
 agent and Git selections, Git tab order, sidebar view, and the saving
 frame's Compact pane. Slots saved before sidebar views open in Workspaces.
@@ -317,7 +321,7 @@ If nothing has changed since the latest save, its timestamp stays put.
 When Studio starts, it offers to restore =auto save= if it's the only
 slot or strictly newer than every manual slot. The prompt shows the
 local date and time. Answer =n= to continue without restoring. You can
-still pick the recovery slot with =R= until the next automatic save
+still pick the timestamped entry with =R= until the next automatic save
 replaces it. Use =D= to delete it. =S= only writes manual slots.
 
 To disable automatic saves and the startup prompt, put this in your
