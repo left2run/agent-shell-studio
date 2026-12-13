@@ -427,7 +427,8 @@ class HarnessTest(unittest.TestCase):
         with tarfile.open(self.root / ".build" / (name + ".tar.gz")) as archive:
             files = {str(Path(member.name).relative_to(name)): member for member in archive}
             self.assertTrue(files["prelude/launch"].mode & 0o111)
-            for path in ("init.el", "studio-prelude-agents.el", "studio-prelude-quick-start.el",
+            for path in ("init.el", "studio-prelude-workspace.el", "studio-prelude-keys.el",
+                         "studio-prelude-agents.el", "studio-prelude-quick-start.el",
                          "lib/agent-shell-spinner.el", "lib/agent-shell-mermaid.el",
                          "studio-prelude-sample.el", "sample/test_concurrent_refresh.py.in"):
                 self.assertIn("prelude/" + path, files)

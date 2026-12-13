@@ -1,4 +1,4 @@
-;;; studio-prelude.el --- Shared Studio demo configuration -*- lexical-binding: t; -*-
+;;; studio-prelude.el --- Packages, appearance and completion -*- lexical-binding: t; -*-
 
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -80,16 +80,6 @@
           (when (eq (overlay-get overlay 'mouse-face) 'highlight)
             (overlay-put overlay 'mouse-face 'hl-line)))))))
 
-(defconst studio-prelude-pane-bindings
-  '(("M-S" . agent-shell-studio)
-    ("M-J" . agent-shell-studio-jump)
-    ("M-C" . agent-shell-studio-toggle-compact)
-    ("M-A" . agent-shell-studio-toggle-agent-shell)
-    ("M-E" . agent-shell-studio-toggle-editor)
-    ("M-D" . agent-shell-studio-toggle-dired)
-    ("M-G" . agent-shell-studio-toggle-magit)
-    ("M-T" . agent-shell-studio-toggle-terminal)))
-
 (defun studio-prelude-configure (source &optional font height)
   "Load Studio from SOURCE, bind its shortcuts and apply FONT and HEIGHT."
   (add-to-list 'load-path source)
@@ -100,12 +90,19 @@
   (require 'nerd-icons)
   (require 'agent-shell)
   (require 'agent-shell-studio)
-  (require 'studio-prelude-agents)
   (add-hook 'helm-after-update-hook #'studio-prelude--helm-match-hover-to-selection)
+  ;; Keep Helm in the active pane.  Match across words when choosing
+  ;; commands and buffers, and wrap at the end of each result group.
+  (setq helm-split-window-inside-p t
+        helm-M-x-fuzzy-match t
+        helm-buffers-fuzzy-matching t
+        helm-recentf-fuzzy-match t
+        helm-move-to-line-cycle-in-source t
+        helm-ff-search-library-in-sexp t
+        helm-ff-file-name-history-use-recentf t
+        helm-scroll-amount 8)
   (helm-mode 1)
-  (setq agent-shell-studio-side 'left
-        agent-shell-studio-width 55
-        inhibit-startup-screen t
+  (setq inhibit-startup-screen t
         use-short-answers t)
   (when (display-graphic-p)
     (let ((font (or font "FiraCode Nerd Font")))
@@ -118,24 +115,9 @@
     (tool-bar-mode -1)
     (when (fboundp 'scroll-bar-mode) (scroll-bar-mode -1)))
   (menu-bar-mode -1)
-  (dolist (binding studio-prelude-pane-bindings)
-    (keymap-global-set (car binding) (cdr binding))
-    (keymap-set ghostel-mode-map (car binding) (cdr binding))
-    (keymap-set ghostel-char-mode-map (car binding) (cdr binding)))
-  ;; Rebuild Ghostel's semi-char map through its option setter.
-  (setopt ghostel-keymap-exceptions
-          (delete-dups (append (mapcar #'car studio-prelude-pane-bindings)
-                               ghostel-keymap-exceptions)))
-  (keymap-global-set "C-c l n" #'agent-shell-studio-state-layout-next)
-  (keymap-global-set "C-c l p" #'agent-shell-studio-state-layout-prev)
-  (keymap-global-set "C-c l l" #'agent-shell-studio-state-layout-set)
-  (keymap-global-set "C-c l L" #'agent-shell-studio-set-layout)
-  (dotimes (index 9)
-    (let ((preset index))
-      (keymap-global-set (format "C-c l %d" (1+ preset))
-                         (lambda () (interactive) (agent-shell-studio-state-layout-set preset)))))
-  (keymap-global-set "C-c a r" #'agent-shell-studio-state-send-region-to-layout-agent-shell)
-  (keymap-global-set "C-c a f" #'agent-shell-studio-state-send-file-to-layout-agent-shell))
+  (require 'studio-prelude-workspace)
+  (require 'studio-prelude-agents)
+  (require 'studio-prelude-keys))
 
 (provide 'studio-prelude)
 ;;; studio-prelude.el ends here

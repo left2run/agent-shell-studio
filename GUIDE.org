@@ -55,11 +55,6 @@ Quick Start has buttons to open your own project, read this guide, or
 switch themes during the session. =M-x studio-prelude-quick-start=
 reopens it.
 
-To try a different layout, press =C-c l l= to choose a default preset.
-=C-c l n= and =C-c l p= cycle through the presets, and =C-c l 1= through
-=C-c l 8= select the eight bundled presets directly. =C-c l L= sets the
-selected project's layout.
-
 The sample is fresh on each launch. Its local Python agent replays a
 scripted response without credentials. Quitting with =C-x C-c= removes
 the temporary sample checkouts. Open your own repository to keep working
@@ -70,6 +65,42 @@ To build the standalone download from a source checkout, run
 =make prelude=. The output is =.build/agent-shell-studio-prelude.tar.gz=.
 It contains the launcher, matching Studio sources, scripted agent, and
 guide. The ordinary =make package= target builds the Emacs library.
+
+** Prelude shortcuts
+
+Press =C-c s= for the AI menu. The next key runs the command directly.
+Session actions use the selected agent. Send actions take their context
+from the buffer where you opened the menu. Use uppercase =S= in =C-c S=
+for the spinner shortcuts.
+
+| Keys                         | Action                                      |
+|------------------------------+---------------------------------------------|
+| =C-c C-s=                    | Open or switch Agent Shell                  |
+| =C-c s n=, =p=, =w=, =W=     | New, resume, new worktree or relocate        |
+| =C-c s f=, =F=, =r=, =d=     | Send file, other file, region or context     |
+| =C-c s s=, =S=, =i=          | Send screenshot, image or shell output       |
+| =C-c s q=, =Q=, =!=          | Manage queue, queue a prompt or steer       |
+| =C-c s m=, =M=, =T=, =P=     | Model, mode, thought level or Codex planning |
+| =C-c s y=, =Y=, =t=          | Copy session ID, copy last reply, transcript |
+| =C-c S s=, =n=, =p=, =a=     | Pick, next, previous or toggle fixed sizing  |
+| =C-c g=, =C-c C-g=           | Git menu or Magit status                     |
+| =M-x=, =C-x b=, =C-x C-f=   | Helm commands, buffers or files              |
+
+=C-c C-s= opens Agent Shell from the dashboard or sidebar. Local
+bindings take priority in other buffers. Agent Shell uses it for session
+settings, Org for scheduling, Python for sending code to the Python shell,
+and Git commit buffers for signing off. Use =M-x agent-shell= there.
+
+=C-c g c= drafts a commit from the active region or an Agent Shell code
+block at point. Review it in the commit editor. With neither, it opens
+the ordinary Magit commit menu.
+
+The default Stacked layout gives 35% each to Agent Shell and the editor,
+and 30% to Magit and the terminal. =M-D= splits the editor vertically
+with Dired below it. Hidden panes yield their space to their siblings.
+=C-c l l= chooses a layout, =C-c l n= and =C-c l p= cycle, and
+=C-c l 1= through =C-c l 8= select presets. =C-c l L= changes just
+the selected workspace.
 
 * Sidebar views
 
@@ -192,11 +223,12 @@ open in the frame's editor pane. Earlier rules keep their priority.
 
 From an editor buffer, send a region or file to the agent in the current
 frame's layout. If the layout does not identify a single agent, Studio
-asks which shell to use. To bind the two commands, add these lines to your init file.
+asks which shell to use. The prelude already binds both through its AI
+menu. In a separate Emacs configuration you can bind them directly.
 
 #+begin_src emacs-lisp
-(keymap-global-set "C-c a r" #'agent-shell-studio-state-send-region-to-layout-agent-shell)
-(keymap-global-set "C-c a f" #'agent-shell-studio-state-send-file-to-layout-agent-shell)
+(keymap-global-set "C-c s r" #'agent-shell-studio-state-send-region-to-layout-agent-shell)
+(keymap-global-set "C-c s f" #'agent-shell-studio-state-send-file-to-layout-agent-shell)
 #+end_src
 
 Type =M-x agent-shell-studio-state-send-= and press =TAB= for other
