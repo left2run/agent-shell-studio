@@ -166,7 +166,7 @@ SELECTED and FOCUSED control the selection band and focus bar."
     (call-interactively command)))
 
 (defun agent-shell-studio--view-command (view)
-  "Return a command that selects sidebar VIEW."
+  "Return a command to switch the sidebar to VIEW."
   (lambda () (interactive) (agent-shell-studio-set-sidebar-view view)))
 
 (defun agent-shell-studio--view-button (view number wide padding)

@@ -449,7 +449,8 @@ extends across the window without adding searchable padding."
           (forward-line 1))))))
 
 (defun agent-shell-studio--jump-activate (panel target &optional terminal)
-  "Visit TARGET from PANEL.  TERMINAL selects a live terminal buffer."
+  "Visit TARGET from PANEL.
+When TERMINAL is non-nil, focus the live terminal buffer."
   (unless (buffer-live-p panel) (user-error "The workspace sidebar was closed"))
   (with-current-buffer panel
     (agent-shell-studio-card--refresh)
