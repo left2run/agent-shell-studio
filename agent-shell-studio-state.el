@@ -619,7 +619,7 @@ Skip EXCLUDED buffers and panes belonging to EXCLUDED-DIRS."
     (format-time-string " (%Y-%m-%d %H:%M:%S)" (file-attribute-modification-time attrs))))
 
 (defun agent-shell-studio-state--slot-label (slot)
-  "Return SLOT with its last save time for use in prompts."
+  "Return SLOT followed by its last save time, if available."
   (concat slot (agent-shell-studio-state--slot-annotation slot)))
 
 (defun agent-shell-studio-state--skip-space ()
