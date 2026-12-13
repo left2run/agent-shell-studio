@@ -26,10 +26,13 @@
   "Read the descriptor of NAME in DIR, or its source header if unpackaged."
   (let ((source (expand-file-name (format "%s.el" name) dir))
         (pkg (expand-file-name (format "%s-pkg.el" name) dir)))
-    (unless (file-readable-p source) (error "Missing source: %s" source))
+    ;; Split packages such as Helm can ship NAME.el in a dependency.
     (with-temp-buffer
       (if (not (file-exists-p pkg))
-          (progn (insert-file-contents source) (package-buffer-info))
+          (progn
+            (unless (file-readable-p source) (error "Missing source: %s" source))
+            (insert-file-contents source)
+            (package-buffer-info))
         (insert-file-contents pkg)
         (let ((form (read (current-buffer))))
           (unless (eq (car-safe form) 'define-package)

@@ -20,7 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         emacs: ['29.1', '30.2', '31.1']
-        agent: ['0.84.1', '0.98.2']
+        agent: ['0.84.1', '0.98.2', '1.0.5']
     name: Emacs ${{ matrix.emacs }} / Agent Shell ${{ matrix.agent }}
     env:
       STUDIO_AGENT_VERSION: ${{ matrix.agent }}

@@ -156,7 +156,7 @@
                          (studio-build-keywords-p 'agent-shell-status '("SHELL-BUFFER"))
                          (studio-build-keywords-p 'agent-shell--start '("CWD")))))
     (message "Agent Shell relocation prerequisites: %s" (if relocation "available" "unavailable"))
-    (when (and (equal agent-shell--version "0.98.2") (not relocation))
+    (when (and (member agent-shell--version '("0.98.2" "1.0.5")) (not relocation))
       (error "Expected relocation status and :cwd support on Agent Shell %s" agent-shell--version))))
 
 (defun studio-build-doctor ()
@@ -173,8 +173,8 @@
                 agent-shell-set-config-option-value agent-shell-save-traffic))
     (let ((available (fboundp fn)))
       (message "%s: %s" fn (if available "available" "unavailable"))
-      (when (and (member agent-shell--version '("0.84.1" "0.98.2"))
-                 (not (eq available (equal agent-shell--version "0.98.2"))))
+      (when (and (member agent-shell--version '("0.84.1" "0.98.2" "1.0.5"))
+                 (not (eq available (version<= "0.98.2" agent-shell--version))))
         (error "Unexpected %s capability for Agent Shell %s" fn agent-shell--version)))))
 
 (defun studio-build-test (with-helm)

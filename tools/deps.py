@@ -16,7 +16,7 @@ ARCHIVES = {"gnu": "https://elpa.gnu.org/packages/",
             "nongnu": "https://elpa.nongnu.org/nongnu/"}
 FETCH_ENV = {"PATH": os.pathsep.join((os.defpath, "/opt/homebrew/bin", "/usr/local/bin")),
              "LC_ALL": "C"}
-PROFILES = ("0.84.1", "0.98.2")
+PROFILES = ("0.84.1", "0.98.2", "1.0.5")
 MAGIT = ("4.0.0", "4.7.2")
 
 

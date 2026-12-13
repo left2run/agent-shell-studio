@@ -332,7 +332,8 @@ tab has a directory even before it has a buffer. Agent menus also expose
 * Development profiles
 
 The default build uses Agent Shell 0.84.1 and Magit 4.7.2. Select another
-locked profile with =STUDIO_AGENT_VERSION=0.98.2= or
+locked profile with =STUDIO_AGENT_VERSION=0.98.2=, =STUDIO_AGENT_VERSION=1.0.5=
+or
 =STUDIO_MAGIT_VERSION=4.0.0=. Fetch each profile once before working offline.
 
 #+begin_src sh
@@ -345,7 +346,7 @@ dependencies. The driver copies their sources to a disposable Emacs
 profile. =EMACS= selects the executable. =STUDIO_GIT= selects the Git
 binary for =doctor=, =test=, and =test-helm=.
 
-GitHub Actions tests GNU Emacs 29.1, 30.2, and 31.1 against both locked
+GitHub Actions tests GNU Emacs 29.1, 30.2, and 31.1 against all three locked
 Agent Shell versions on GitHub-hosted Ubuntu 26.04 runners. Each job
 uses =tools/ci-emacs= to verify the GNU source checksum and build Emacs.
 Use =Run workflow= for a manual check.

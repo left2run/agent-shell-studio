@@ -157,11 +157,21 @@ class HarnessTest(unittest.TestCase):
             f'(define-package "{name}" "{version}" "Fixture" \'{requires})\n')
         return directory
 
-    def local_stage(self):
+    def local_stage(self, *groups):
         dest = self.root / "staged"
         with patch.object(deps, "CACHE", self.root / "empty-cache"):
-            stage(dest, PROFILES[0], MAGIT[-1], set(), self.root / "local", offline=True)
+            stage(dest, PROFILES[0], MAGIT[-1], set(groups), self.root / "local", offline=True)
         return {p.name for p in dest.iterdir()}
+
+    def test_local_helm_can_ship_its_main_library_in_helm_core(self):
+        self.local_package("agent-shell", "1.0.5")
+        self.local_package("magit", "4.7.2")
+        helm = self.local_package("helm", "4.0.9", '((helm-core "4.0.9"))')
+        core = self.local_package("helm-core", "4.0.9")
+        (helm / "helm.el").rename(core / "helm.el")
+        (helm / "helm-files.el").write_text("(provide 'helm-files)\n")
+        self.assertEqual(self.local_stage("helm"), {"agent-shell-1.0.5", "magit-4.7.2",
+                                                    "helm-4.0.9", "helm-core-4.0.9"})
 
     def test_local_magit_stages_its_own_transitive_requirements(self):
         self.local_package("agent-shell", "0.84.1")
@@ -299,7 +309,7 @@ class HarnessTest(unittest.TestCase):
         stage(elpa, profile, os.getenv("STUDIO_MAGIT_VERSION") or MAGIT[-1], set(), offline=True)
         source, = elpa.glob("agent-shell-*/agent-shell.el")
         original = source.read_text()
-        for function, needed in (("agent-shell-status", profile == "0.98.2"),
+        for function, needed in (("agent-shell-status", profile != "0.84.1"),
                                  ("agent-shell--input", False)):
             with self.subTest(function=function):
                 source.write_text(original + f"\n(fmakunbound '{function})\n")
