@@ -63,6 +63,12 @@ Click a view at the top or press =M-1= for Workspaces, =M-2= for Agents,
 Right-click a tab for actions on that tab, or use =S-<f10>= at point.
 Press =?= for the full list of sidebar shortcuts.
 
+Every five minutes Studio saves changed workspaces to a separate
+=auto save= slot. On startup it offers to restore that slot if it's
+newer than all manual saves. To opt out of both, add
+=(setq agent-shell-studio-state-auto-save-interval nil)= to your init
+file or Prelude's =local.el=.
+
 * Configure
 
 Use =M-x customize-group RET agent-shell-studio= for sidebar width, side,

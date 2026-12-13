@@ -46,6 +46,7 @@
   (studio-prelude-configure studio-shot-studio
                             (getenv "STUDIO_SHOT_FONT")
                             (string-to-number (or (getenv "STUDIO_SHOT_FONT_HEIGHT") "100")))
+  (setq agent-shell-studio-state-auto-save-interval nil)
   (agent-shell-studio-global-mode 1))
 
 ;;; shot-init.el ends here

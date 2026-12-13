@@ -75,6 +75,7 @@
   "Open an empty Git project from WELCOME without starting an agent."
   (should-not (featurep 'studio-prelude-sample))
   (should-not studio-prelude--sample-directory)
+  (should (timerp agent-shell-studio-state--auto-save-timer))
   (should-not (agent-shell-buffers))
   (should (= (length (window-list)) 1))
   (let ((repo (make-temp-file "studio-prelude-check-" t))
@@ -98,6 +99,8 @@
 (defun studio-prelude-check--sample (welcome)
   "Follow the scripted conversation from WELCOME in a --sample launch."
   (should (file-directory-p studio-prelude--sample-directory))
+  (should-not agent-shell-studio-state-auto-save-interval)
+  (should-not agent-shell-studio-state--auto-save-timer)
   (should (get-buffer-window agent-shell-studio-buffer-name))
   (should (= (length (window-list)) 2))
   (let ((deadline (+ (float-time) 15)))

@@ -61,7 +61,8 @@ Run =./prelude/launch --sample= for a temporary =acme-api= repository,
 a linked worktree with a diff, and a scripted Python agent. The tour
 needs no account. Quitting with =C-x C-c= removes the sample checkouts,
 scripted prompt history and this run's automatic Agent Shell resume list.
-Your normal resume list stays intact. Omit the flag for everyday work.
+The tour leaves your normal resume list intact and disables Studio
+autosave and its recovery prompt. Omit the flag for everyday work.
 
 Press =M-S= (usually Alt+Shift+S), then =RET RET= to enter the project
 and read the conversation about the token refresh race. Use =M-G= to
@@ -304,6 +305,30 @@ frame's Compact pane. Slots saved before sidebar views open in Workspaces.
 Restore reopens at most one Magit buffer per workspace. If its
 checkout is gone, Studio uses the main checkout or the first remaining
 worktree of a bare repository.
+
+** Automatic saves
+
+Studio checks for workspace changes every five minutes, even with the
+sidebar hidden. It keeps one =auto save= slot alongside your manual
+slots. Like them, it stores local paths and agent session IDs. Empty
+workspaces, restores in progress and agent relocations are skipped.
+If nothing has changed since the latest save, its timestamp stays put.
+
+When Studio starts, it offers to restore =auto save= if it's the only
+slot or strictly newer than every manual slot. The prompt shows the
+local date and time. Answer =n= to continue without restoring. You can
+still pick the recovery slot with =R= until the next automatic save
+replaces it. Use =D= to delete it. =S= only writes manual slots.
+
+To disable automatic saves and the startup prompt, put this in your
+init file before enabling Studio, or in Prelude's =local.el=. To change
+the interval instead, replace =nil= with a number of seconds.
+
+#+begin_src emacs-lisp
+(setq agent-shell-studio-state-auto-save-interval nil)
+#+end_src
+
+** What gets restored
 
 Downloads sessions are saved. =M-x agent-shell-studio-new-downloads-shell=
 uses =agent-shell-studio-downloads-directory=. Temporary sessions and

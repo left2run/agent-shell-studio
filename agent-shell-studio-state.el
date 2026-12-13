@@ -50,6 +50,22 @@
   "Local directory holding workspace slots."
   :type 'directory :group 'agent-shell-studio)
 
+(defcustom agent-shell-studio-state-auto-save-interval 300
+  "Seconds between checks for workspace changes while Studio is enabled.
+Studio keeps one \"auto save\" slot and offers to restore it on startup
+when it is newer than every manual slot.  Set this to nil to disable
+both behaviours.  Configure the interval before enabling Studio."
+  :type '(choice (const :tag "Disabled" nil) (integer :tag "Seconds"))
+  :group 'agent-shell-studio)
+
+(defconst agent-shell-studio-state--auto-save-slot "auto save"
+  "Reserved slot name outside the set of valid manual names.")
+(defconst agent-shell-studio-state--slot-name-regexp
+  (concat "\\(?:" (regexp-quote agent-shell-studio-state--auto-save-slot) "\\|[A-Za-z0-9._-]+\\)")
+  "Match a slot name without its file extension.")
+(defvar agent-shell-studio-state--auto-save-timer nil
+  "Startup check or periodic workspace save owned by Studio's global mode.")
+
 (defcustom agent-shell-studio-state-capture-workspaces-function
   #'agent-shell-studio-capture-workspaces
   "Function returning ordered live workspace descriptors.
@@ -570,7 +586,7 @@ Skip EXCLUDED buffers and panes belonging to EXCLUDED-DIRS."
   "Return the local file for the exact SLOT key; never silently rewrite it."
   (let ((case-fold-search nil))
     (unless (and (stringp slot) (not (string-blank-p slot))) (user-error "Expected a nonempty slot name"))
-    (unless (string-match-p "\\`[A-Za-z0-9._-]+\\'" slot)
+    (unless (string-match-p (concat "\\`" agent-shell-studio-state--slot-name-regexp "\\'") slot)
       (user-error "Invalid slot name %S; use %S or another name using only A-Z, a-z, 0-9, ., _ or -"
                   slot (replace-regexp-in-string "[^A-Za-z0-9._-]" "-" slot))))
   (when (file-remote-p agent-shell-studio-state-directory) (user-error "Slot storage must be local"))
@@ -580,10 +596,31 @@ Skip EXCLUDED buffers and panes belonging to EXCLUDED-DIRS."
   "Return a sorted list of existing slot names (without `.eld' suffix)."
   (when (file-remote-p agent-shell-studio-state-directory) (user-error "Slot storage must be local"))
   (when (file-directory-p agent-shell-studio-state-directory)
-    (sort
-     (mapcar #'file-name-base
-             (directory-files agent-shell-studio-state-directory nil "\\.eld\\'"))
-     #'string-lessp)))
+    (let ((pattern (concat "\\`" agent-shell-studio-state--slot-name-regexp "\\.eld\\'")))
+      (sort (mapcar #'file-name-base
+                    (directory-files agent-shell-studio-state-directory nil pattern t))
+            #'string-lessp))))
+
+(defun agent-shell-studio-state--latest-slot ()
+  "Return the newest slot name, favouring a manual slot on ties."
+  (let (latest time)
+    (dolist (slot (agent-shell-studio-state--list-slots) latest)
+      (when-let* ((attrs (file-attributes (agent-shell-studio-state--slot-file slot)))
+                  ((not (eq (file-attribute-type attrs) t)))
+                  (modified (file-attribute-modification-time attrs)))
+        (when (or (null time) (time-less-p time modified)
+                  (and (time-equal-p time modified)
+                       (equal latest agent-shell-studio-state--auto-save-slot)))
+          (setq latest slot time modified))))))
+
+(defun agent-shell-studio-state--slot-annotation (slot)
+  "Return the local save time for SLOT as a completion annotation."
+  (when-let* ((attrs (file-attributes (agent-shell-studio-state--slot-file slot))))
+    (format-time-string " (%Y-%m-%d %H:%M:%S)" (file-attribute-modification-time attrs))))
+
+(defun agent-shell-studio-state--slot-label (slot)
+  "Return SLOT with its last save time for use in prompts."
+  (concat slot (agent-shell-studio-state--slot-annotation slot)))
 
 (defun agent-shell-studio-state--skip-space ()
   "Skip whitespace and semicolon comments in slot data."
@@ -649,14 +686,15 @@ Dispatch syntax cannot create circular data, text properties or objects."
     (user-error "Cannot replace or delete slot %s while restoring it" active)))
 
 (defun agent-shell-studio-state--write (slot state)
-  "Validate STATE and atomically write SLOT, confirming before replacement.
+  "Validate STATE and atomically write SLOT, confirming manual replacement.
 Return the destination path.  A failed write leaves the old file intact."
   (agent-shell-studio-state-validate state)
   (let* ((file (agent-shell-studio-state--slot-file slot))
          (directory (file-name-directory file))
          (replace (or (file-exists-p file) (file-symlink-p file))))
     (agent-shell-studio-state--guard-active-file file)
-    (when (and replace (not (yes-or-no-p (format "Replace existing slot %s? " file))))
+    (when (and replace (not (equal slot agent-shell-studio-state--auto-save-slot))
+               (not (yes-or-no-p (format "Replace existing slot %s? " file))))
       (user-error "Slot replacement cancelled"))
     (make-directory directory t)
     (let ((stage (make-temp-file (expand-file-name ".slot-" directory))))
@@ -1076,27 +1114,19 @@ Each shared agent task carries every workspace ID and ordinal."
                                     (nreverse (plist-get task :memberships)))) agents)
     (nreverse tasks)))
 
-(defun agent-shell-studio-state--read-slot-name (prompt)
-  "Read a new or existing slot name using PROMPT.
-Defaults to the last-used slot, or \"default\" if none."
-  (let* ((existing (agent-shell-studio-state--list-slots))
-         (default  (or agent-shell-studio-state--last-slot
-                       (car existing)
-                       "default")))
-    (completing-read
-     (format "%s (default %s): " prompt default)
-     existing nil nil nil nil default)))
-
-(defun agent-shell-studio-state--read-existing-slot (prompt)
-  "Read an existing slot name using PROMPT, or signal when none exist."
-  (let ((existing (agent-shell-studio-state--list-slots)))
-    (unless existing
+(defun agent-shell-studio-state--read-slot-name (prompt &optional existing-only)
+  "Read a slot name using PROMPT, accepting new manual names by default.
+With EXISTING-ONLY, require a saved slot and include the auto save."
+  (let* ((slots (agent-shell-studio-state--list-slots))
+         (choices (if existing-only slots (remove agent-shell-studio-state--auto-save-slot slots)))
+         (default (or (car (member agent-shell-studio-state--last-slot choices))
+                      (car choices) "default")))
+    (when (and existing-only (not choices))
       (user-error "No saved slots in %s"
                   (abbreviate-file-name agent-shell-studio-state-directory)))
-    (completing-read
-     (format "%s: " prompt)
-     existing nil t nil nil
-     (or agent-shell-studio-state--last-slot (car existing)))))
+    (completing-read (if existing-only (format "%s: " prompt)
+                       (format "%s (default %s): " prompt default))
+                     choices nil existing-only nil nil default)))
 
 (defun agent-shell-studio-state--restored-context (job workspace)
   "Return a layout context using only JOB's successful, live components.
@@ -1423,6 +1453,8 @@ An Agent Shell already starting is allowed to finish."
 (defun agent-shell-studio-state-save (slot)
   "Save live workspace components under SLOT after confirming any replacement."
   (interactive (list (agent-shell-studio-state--read-slot-name "Save state to slot")))
+  (when (equal slot agent-shell-studio-state--auto-save-slot)
+    (user-error "The auto save slot is reserved.  Choose another name"))
   (agent-shell-studio-state--guard-active-file (agent-shell-studio-state--slot-file slot))
   (let* ((state (agent-shell-studio-state-capture))
          (file (agent-shell-studio-state--write slot state)))
@@ -1460,7 +1492,7 @@ Validate before changing preferences or enabling integrations.  Wait for
 each agent to initialise, skipping individual failures.  Report details
 in *Messages*.  Cancel with `agent-shell-studio-state-restore-cancel';
 already opened buffers stay alive."
-  (interactive (list (agent-shell-studio-state--read-existing-slot "Restore state from slot")))
+  (interactive (list (agent-shell-studio-state--read-slot-name "Restore state from slot" t)))
   (when agent-shell-studio-state--restore-job
     (user-error "Already restoring [%s]; cancel it first" (plist-get agent-shell-studio-state--restore-job :slot)))
   (agent-shell-studio-state--check-not-relocating)
@@ -1488,8 +1520,7 @@ already opened buffers stay alive."
 ;;;###autoload
 (defun agent-shell-studio-state-delete (slot)
   "Delete the saved SLOT after confirmation."
-  (interactive (list (agent-shell-studio-state--read-existing-slot
-                      "Delete state slot")))
+  (interactive (list (agent-shell-studio-state--read-slot-name "Delete state slot" t)))
   (agent-shell-studio-state--guard-active-file (agent-shell-studio-state--slot-file slot))
   (when (yes-or-no-p (format "Really delete agent-shell-studio-state slot %s? " slot))
     (agent-shell-studio-state--guard-active-file (agent-shell-studio-state--slot-file slot))
@@ -1497,6 +1528,63 @@ already opened buffers stay alive."
     (when (equal slot agent-shell-studio-state--last-slot)
       (setq agent-shell-studio-state--last-slot nil))
     (message "agent-shell-studio-state: deleted slot [%s]" slot)))
+
+;;; Periodic recovery slot
+
+(defun agent-shell-studio-state--auto-save ()
+  "Update the recovery slot only for a changed, nonempty workspace list."
+  (when (and agent-shell-studio-state-auto-save-interval
+             (not agent-shell-studio-state--restore-job)
+             (not (active-minibuffer-window))
+             (not (and (fboundp 'agent-shell-studio-relocate--active-p)
+                       (agent-shell-studio-relocate--active-p))))
+    (condition-case err
+        ;; Compare with the most recent save, including a manual S.  An
+        ;; unchanged session must not make recovery look newer than it is.
+        (when-let* ((state (agent-shell-studio-state-capture))
+                    ((plist-get state :workspaces)))
+          (let ((last (agent-shell-studio-state--latest-slot)))
+            (unless (and last (equal state (ignore-errors (agent-shell-studio-state--read last))))
+              (agent-shell-studio-state--write agent-shell-studio-state--auto-save-slot state))))
+      (error (message "Studio auto save failed: %s" (error-message-string err))))))
+
+(defun agent-shell-studio-state--offer-auto-save ()
+  "Offer to restore a strictly newer, usable recovery slot."
+  (let ((slot agent-shell-studio-state--auto-save-slot))
+    (condition-case err
+        (when (and (equal slot (agent-shell-studio-state--latest-slot))
+                   (plist-get (agent-shell-studio-state-validate
+                               (agent-shell-studio-state--read slot)) :workspaces)
+                   (y-or-n-p (format "Restore Studio %s? " (agent-shell-studio-state--slot-label slot))))
+          (agent-shell-studio-state-restore slot))
+      (quit nil)
+      (error (message "Studio could not restore auto save: %s" (error-message-string err))))))
+
+(defun agent-shell-studio-state--stop-auto-save ()
+  "Cancel the pending startup check or periodic save."
+  (when agent-shell-studio-state--auto-save-timer
+    (cancel-timer agent-shell-studio-state--auto-save-timer)
+    (setq agent-shell-studio-state--auto-save-timer nil)))
+
+(defun agent-shell-studio-state--auto-save-ready ()
+  "Check for recovery once the first interactive frame is ready."
+  (unless (or (active-minibuffer-window) (and (daemonp) (eq (selected-frame) terminal-frame)))
+    (agent-shell-studio-state--stop-auto-save)
+    (when-let* ((seconds agent-shell-studio-state-auto-save-interval)
+                ((> seconds 0)))
+      ;; An explicit save or restore can itself enable Studio.
+      (unless (or agent-shell-studio-state--restore-job agent-shell-studio-state--last-slot)
+        (agent-shell-studio-state--offer-auto-save))
+      (when (bound-and-true-p agent-shell-studio-global-mode)
+        (setq agent-shell-studio-state--auto-save-timer
+              (run-at-time seconds seconds #'agent-shell-studio-state--auto-save))))))
+
+(defun agent-shell-studio-state--start-auto-save ()
+  "Wait for startup and the enabling command to finish before prompting."
+  (when (and (not noninteractive) agent-shell-studio-state-auto-save-interval
+             (not agent-shell-studio-state--auto-save-timer))
+    (setq agent-shell-studio-state--auto-save-timer
+          (run-with-idle-timer 0 t #'agent-shell-studio-state--auto-save-ready))))
 
 (provide 'agent-shell-studio-state)
 ;;; agent-shell-studio-state.el ends here

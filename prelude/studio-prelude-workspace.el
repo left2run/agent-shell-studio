@@ -104,8 +104,11 @@
 ;;; Saved workspaces
 
 ;; S and R in the sidebar save and restore slots under the profile.
+;; Check for changes every five minutes.  Set the interval to nil to
+;; disable both the separate "auto save" slot and its startup prompt.
 ;; Restore the selected layout and allow each agent a minute to connect.
 (setq agent-shell-studio-state-directory (locate-user-emacs-file "agent-shell-studio/slots/")
+      agent-shell-studio-state-auto-save-interval 300
       agent-shell-studio-state-restore-applies-layout t
       agent-shell-studio-state-restore-step-delay 0.1
       agent-shell-studio-state-restore-session-timeout 60)

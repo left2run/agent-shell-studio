@@ -41,7 +41,10 @@
 ;; Emacs saves custom settings in custom.el.  Your local.el loads last.
 (load custom-file 'noerror 'nomessage)
 (load (locate-user-emacs-file "local.el") 'noerror 'nomessage)
-;; Track shells even with the sidebar closed.
+;; Track shells even with the sidebar closed.  A disposable tour must
+;; never offer or replace the recovery slot for your real workspaces.
+(when studio-prelude-start-with-sample
+  (setq agent-shell-studio-state-auto-save-interval nil))
 (agent-shell-studio-global-mode 1)
 (when (bound-and-true-p module-file-suffix)
   (condition-case err

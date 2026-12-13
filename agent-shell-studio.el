@@ -2330,7 +2330,8 @@ with the scan, and still shows a rebase or merge in progress."
 
 ;;;###autoload
 (define-minor-mode agent-shell-studio-global-mode
-  "Track agent events and workspace windows without opening the sidebar."
+  "Track agent events and workspace windows without opening the sidebar.
+See `agent-shell-studio-state-auto-save-interval' for periodic saves."
   :global t :group 'agent-shell-studio
   (if agent-shell-studio-global-mode
       (progn
@@ -2342,7 +2343,9 @@ with the scan, and still shows a rebase or merge in progress."
         (agent-shell-studio-state--install-editor-display-buffer-rule)
         (dolist (buf (agent-shell-buffers))
           (when (buffer-live-p buf) (agent-shell-studio-agent--ensure-turn-timing buf)))
-        (agent-shell-studio--sync-visibility))
+        (agent-shell-studio--sync-visibility)
+        (agent-shell-studio-state--start-auto-save))
+    (agent-shell-studio-state--stop-auto-save)
     (dolist (entry agent-shell-studio--hooks) (remove-hook (car entry) (cdr entry)))
     (advice-remove 'agent-shell-new-temp-shell #'agent-shell-studio--launch-temporary-shell)
     (advice-remove 'agent-shell-restart #'agent-shell-studio-agent--preserve-label-on-restart)
