@@ -224,6 +224,29 @@
                                          (agent-shell-studio-state--restore-tasks records)))
                      (list main wt))))))
 
+(ert-deftest workspace-terminal/restore-displays-only-the-current-checkouts-terminal ()
+  (wmtt--with-terminals
+    (let* ((record (wmt--workspace-record main main :magit-directories (list wt)
+                                         :selected-magit-directory wt :terminal-directories (list main)))
+           (opened (make-hash-table :test #'equal))
+           (job (list :opened opened :restored (make-hash-table :test #'eq))))
+      (puthash (cons :terminal main) terminal opened)
+      (puthash (cons :magit wt) h opened)
+      (cl-flet ((roles () (plist-get (agent-shell-studio-state--restored-context job record) :role-buffers)))
+        (should (eq h (alist-get :magit (roles))))
+        (should-not (alist-get :terminal (roles)))
+        (should (eq terminal (agent-shell-studio-terminal-for-directory main)))
+        (setf (plist-get record :terminal-directories) (list wt main))
+        (puthash (cons :terminal wt) linked-terminal opened)
+        (should (eq linked-terminal (alist-get :terminal (roles))))
+        ;; A removed checkout falls back to main under the original task key.
+        (puthash (cons :magit wt) g opened)
+        (should (eq terminal (alist-get :terminal (roles))))
+        (puthash (cons :magit wt) h opened)
+        (setf (plist-get record :selected-magit-directory) nil)
+        (should-not (alist-get :magit (roles)))
+        (should (eq terminal (alist-get :terminal (roles))))))))
+
 (ert-deftest workspace-terminal/restore-skips-missing-checkouts ()
   (wmtt--with-terminals
     (let ((record (wmt--workspace-record main main :terminal-directories (list main (concat root "gone/") wt))))

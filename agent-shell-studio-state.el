@@ -1100,10 +1100,16 @@ Do not probe a failed remote directory again while selecting WORKSPACE."
          (opened-git (gethash (cons :magit git-dir) opened))
          (live-git (and (buffer-live-p opened-git) opened-git))
          (git (and (plist-get workspace :selected-magit-directory) live-git))
-         (term (cl-loop for dir in (cons (if live-git git-dir (plist-get workspace :directory))
-                                         (plist-get workspace :terminal-directories))
+         ;; A missing worktree can resolve to a different Magit buffer
+         ;; under the original task key.  Follow the actual selection.
+         (checkout (if git (agent-shell-studio-state--buffer-dir git) (plist-get workspace :directory)))
+         (term-dirs (plist-get workspace :terminal-directories))
+         (term (cl-loop with key = (and term-dirs (agent-shell-studio-state--terminal-key checkout))
+                        for dir in term-dirs
                         for buf = (gethash (cons :terminal dir) opened)
-                        when (buffer-live-p buf) return buf)))
+                        when (and (buffer-live-p buf)
+                                  (equal key (agent-shell-studio-state--terminal-key dir)))
+                        return buf)))
     (when (or live-agent live-git term)
       (list :workspace-id (plist-get workspace :id) :directory (plist-get workspace :directory)
             :agent-buffer agent :role-buffers (list (cons :agent-shell agent) (cons :magit git)
