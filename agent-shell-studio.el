@@ -1566,12 +1566,30 @@ Commands invoked outside the sidebar still use the active workspace."
                          agent-shell-studio-card--selected-id)))
     (user-error "Press RET to enter the highlighted workspace first")))
 
+(defun agent-shell-studio--action-target ()
+  "Return the menu target or the tab highlighted in the Compact sidebar.
+Browsing changes the target for tab commands without switching panes."
+  (or agent-shell-studio-menu-context
+      (when-let* (((eq (current-buffer) (window-buffer (selected-window))))
+                  ((derived-mode-p 'agent-shell-studio-mode))
+                  ((eq agent-shell-studio--sidebar-view 'workspaces))
+                  ((eq agent-shell-studio--navigation-level 'shells))
+                  ((frame-parameter nil 'agent-shell-studio-compact-role))
+                  (child agent-shell-studio--navigation-child))
+        (agent-shell-studio-menu--resolve
+         (list :kind (if (agent-shell-studio--git-child-p child) 'git 'agent)
+               :workspace-id agent-shell-studio-card--selected-id :window (selected-window)
+               :buffer (and (bufferp child) child)
+               :directory (and (agent-shell-studio--git-placeholder-p child) (cadr child)))))))
+
 (defun agent-shell-studio--require-shell ()
   "Return the explicitly targeted or selected live shell, or signal a user error."
-  (let ((buf (if (eq (plist-get agent-shell-studio-menu-context :kind) 'agent)
-                 (plist-get agent-shell-studio-menu-context :buffer)
-               (agent-shell-studio--require-active-workspace)
-               agent-shell-studio--selected-shell)))
+  (let* ((target (agent-shell-studio--action-target))
+         (buf (pcase (plist-get target :kind)
+                ('agent (plist-get target :buffer))
+                ('git (user-error "Highlight an agent tab first"))
+                (_ (agent-shell-studio--require-active-workspace)
+                   agent-shell-studio--selected-shell))))
     (unless buf
       (user-error "No shell selected"))
     (unless (buffer-live-p buf)
@@ -1579,23 +1597,25 @@ Commands invoked outside the sidebar still use the active workspace."
     buf))
 
 (defun agent-shell-studio-kill ()
-  "Ask before stopping the selected shell process.
-If no shell is selected, offer to kill the workspace's Magit buffer."
+  "Ask before stopping the targeted agent or closing a Magit buffer."
   (interactive)
-  (if (or (eq (plist-get agent-shell-studio-menu-context :kind) 'agent)
-          agent-shell-studio--selected-shell)
-      (let ((buffer (agent-shell-studio--require-shell)))
-        (when (yes-or-no-p (format "Kill agent-shell process in %s? "
-                                   (buffer-name buffer)))
-          (with-current-buffer buffer
-            (agent-shell-studio-agent--stop))
-          (agent-shell-studio--schedule-refresh 0.1)))
-    (agent-shell-studio--require-active-workspace)
-    (when-let* ((entry (assoc agent-shell-studio-card--selected-id agent-shell-studio-card--entries))
-                (mbuf (agent-shell-studio--workspace-row-selected-magit (cdr entry)))
-                ((yes-or-no-p (format "Kill %s? " (buffer-name mbuf)))))
-      (kill-buffer mbuf)
-      (agent-shell-studio-refresh))))
+  (let* ((agent-shell-studio-menu-context (agent-shell-studio--action-target))
+         (kind (plist-get agent-shell-studio-menu-context :kind))
+         (agent (pcase kind ('agent t) ('git nil) (_ agent-shell-studio--selected-shell))))
+    (if agent
+        (let ((buffer (agent-shell-studio--require-shell)))
+          (when (yes-or-no-p (format "Kill agent-shell process in %s? " (buffer-name buffer)))
+            (with-current-buffer buffer (agent-shell-studio-agent--stop))
+            (agent-shell-studio--schedule-refresh 0.1)))
+      (agent-shell-studio--require-active-workspace)
+      (let ((buffer (if (eq kind 'git)
+                        (or (plist-get agent-shell-studio-menu-context :buffer)
+                            (user-error "This Git tab has no open Magit buffer"))
+                      (agent-shell-studio--default-magit agent-shell-studio-card--entries
+                                                         agent-shell-studio-card--selected-id))))
+        (when (and buffer (yes-or-no-p (format "Kill %s? " (buffer-name buffer))))
+          (kill-buffer buffer)
+          (agent-shell-studio-refresh))))))
 
 ;;;###autoload
 (defun agent-shell-studio-new-downloads-shell (&optional no-display)
@@ -1613,6 +1633,7 @@ When NO-DISPLAY is non-nil, leave the windows unchanged."
   (cond
    ((memq (plist-get agent-shell-studio-menu-context :kind) '(git agent))
     (plist-get agent-shell-studio-menu-context :directory))
+   ((agent-shell-studio--git-placeholder-p child) (cadr child))
    ((buffer-live-p child) (agent-shell-studio--buffer-dir child id))
    (t
     (let* ((context (if (equal id (plist-get frame-context :workspace-id))
@@ -1902,7 +1923,7 @@ A blank LABEL restores the agent's title.  Use
 
 (defun agent-shell-studio--move-magit (delta)
   "Swap the selected Magit tab with the Git tab at relative offset DELTA."
-  (let* ((buffer (agent-shell-studio--selected-magit))
+  (let* ((buffer (agent-shell-studio--selected-magit t))
          (fields (cdr (assoc agent-shell-studio-card--selected-id agent-shell-studio-card--entries)))
          ;; Placeholders move too, so the order holds once Magit opens.
          (rows (copy-sequence (agent-shell-studio--workspace-row-git-children fields)))
@@ -2005,15 +2026,17 @@ A blank LABEL restores the agent's title.  Use
       (user-error "%s is a virtual workspace without Magit" (agent-shell-studio--workspace-label id)))
     id))
 
-(defun agent-shell-studio--selected-magit ()
-  "Return the targeted Magit buffer, opening a clicked Git tab on demand."
-  (if (eq (plist-get agent-shell-studio-menu-context :kind) 'git)
-      (or (plist-get agent-shell-studio-menu-context :buffer)
-          (agent-shell-studio--open-git-placeholder
-           (agent-shell-studio--git-placeholder (plist-get agent-shell-studio-menu-context :directory))))
-    (let ((id (agent-shell-studio--git-workspace-id)))
-      (or (agent-shell-studio--default-magit agent-shell-studio-card--entries id)
-          (user-error "No magit buffer for %s (press s to open one)" id)))))
+(defun agent-shell-studio--selected-magit (&optional keep-placeholder)
+  "Return the targeted Magit buffer, opening its Git tab on demand.
+With KEEP-PLACEHOLDER return an unopened tab unchanged for reordering."
+  (let ((target (agent-shell-studio--action-target)))
+    (if (eq (plist-get target :kind) 'git)
+        (or (plist-get target :buffer)
+            (let ((tab (agent-shell-studio--git-placeholder (plist-get target :directory))))
+              (if keep-placeholder tab (agent-shell-studio--open-git-placeholder tab))))
+      (let ((id (agent-shell-studio--git-workspace-id)))
+        (or (agent-shell-studio--default-magit agent-shell-studio-card--entries id)
+            (user-error "No magit buffer for %s (press s to open one)" id))))))
 
 (defun agent-shell-studio--run-in-magit (command)
   "Focus the selected project's magit buffer and call COMMAND."
@@ -2048,11 +2071,12 @@ A blank LABEL restores the agent's title.  Use
 (defun agent-shell-studio-magit-status ()
   "Open (or create) the magit status buffer for the selected project."
   (interactive)
-  (let ((dir (if (eq (plist-get agent-shell-studio-menu-context :kind) 'git)
-                 (plist-get agent-shell-studio-menu-context :directory)
-               (let* ((id (agent-shell-studio--git-workspace-id))
-                      (buffer (agent-shell-studio--default-magit agent-shell-studio-card--entries id)))
-                 (if buffer (agent-shell-studio--buffer-dir buffer) id)))))
+  (let* ((target (agent-shell-studio--action-target))
+         (dir (if (eq (plist-get target :kind) 'git)
+                  (plist-get target :directory)
+                (let* ((id (agent-shell-studio--git-workspace-id))
+                       (buffer (agent-shell-studio--default-magit agent-shell-studio-card--entries id)))
+                  (if buffer (agent-shell-studio--buffer-dir buffer) id)))))
     (magit-status-setup-buffer (expand-file-name dir)))
   (agent-shell-studio--schedule-refresh 0.5))
 

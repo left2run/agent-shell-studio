@@ -140,9 +140,12 @@ or provider name.
 
 =L= sets a project's layout. For example, “Rows” stacks the agent,
 editor, Dired, Magit, and terminal vertically. =z= switches to Compact view,
-where selecting a tab replaces the single pane beside the sidebar.
-Press =z= again to return to the project's layout. Compact view applies
-to the current frame and stays active when you switch projects.
+which shows one pane beside the sidebar. Browse with =C-n= and =C-p=,
+then press =RET= to change the pane. Tab commands act on the highlight
+even before =RET=. For example, =N= renames the highlighted conversation
+and =c= starts an agent in the highlighted checkout. Pane shortcuts
+still use the active workspace and checkout. Press =z= again to return
+to the project's layout. Compact view applies to the current frame.
 
 Studio binds keys inside the sidebar. To control it from any buffer,
 add whichever of these global bindings you want to your init file.
