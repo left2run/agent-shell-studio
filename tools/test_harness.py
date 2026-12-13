@@ -415,6 +415,25 @@ class HarnessTest(unittest.TestCase):
         self.assertNotEqual(code, 0, output)
         self.assertIn("entry autoload", output)
 
+    def test_prelude_bundles_the_profile_without_personal_overrides(self):
+        profile = self.root / "prelude"
+        shutil.copytree(TOOLS.parent / "prelude", profile, dirs_exist_ok=True)
+        (profile / "local.el").write_text('(error "Personal configuration")')
+        (self.root / "tools").mkdir()
+        (self.root / "tools/shot_agent.py").touch()
+        subprocess.run([sys.executable, "-B", TOOLS / "archive.py", "--prelude"],
+                       cwd=self.root, check=True, stdout=subprocess.PIPE)
+        name = "agent-shell-studio-prelude"
+        with tarfile.open(self.root / ".build" / (name + ".tar.gz")) as archive:
+            files = {str(Path(member.name).relative_to(name)): member for member in archive}
+            self.assertTrue(files["prelude/launch"].mode & 0o111)
+            for path in ("init.el", "studio-prelude-agents.el", "studio-prelude-quick-start.el",
+                         "lib/agent-shell-spinner.el", "lib/agent-shell-mermaid.el",
+                         "studio-prelude-sample.el", "sample/test_concurrent_refresh.py.in"):
+                self.assertIn("prelude/" + path, files)
+            self.assertIn("tools/shot_agent.py", files)
+            self.assertNotIn("prelude/local.el", files)
+
     def test_prepared_dependencies_work_in_an_independent_emacs(self):
         code, output = self.run_build("deps")
         self.assertEqual(code, 0, output)

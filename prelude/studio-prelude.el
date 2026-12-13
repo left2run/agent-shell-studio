@@ -100,6 +100,7 @@
   (require 'nerd-icons)
   (require 'agent-shell)
   (require 'agent-shell-studio)
+  (require 'studio-prelude-agents)
   (add-hook 'helm-after-update-hook #'studio-prelude--helm-match-hover-to-selection)
   (helm-mode 1)
   (setq agent-shell-studio-side 'left

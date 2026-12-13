@@ -75,7 +75,8 @@
 
 (defun studio-prelude--seed-agent (directory)
   "Start a local scripted conversation in DIRECTORY and submit its opening prompt."
-  (let* ((buffer (let ((agent-shell-transcript-file-path-function nil))
+  (let* ((buffer (let ((agent-shell-transcript-file-path-function nil)
+                       (shell-maker-root-path studio-prelude--sample-directory))
                    (agent-shell-studio-compat--new-shell
                     directory (studio-prelude-sample-agent-config 'done "Studio Demo") t)))
          (submit (lambda ()
@@ -83,7 +84,8 @@
                      (shell-maker-submit :input "Fix the token refresh race in src/auth/session.py"))))
          subscription)
     (with-current-buffer buffer
-      (setq-local agent-shell-transcript-file-path-function nil
+      (setq-local shell-maker-root-path studio-prelude--sample-directory
+                  agent-shell-transcript-file-path-function nil
                   agent-shell-inhibit-system-sleep nil))
     (if (agent-shell-studio-state--agent-shell-ready-p buffer)
         (funcall submit)
@@ -99,7 +101,13 @@
   (unless studio-prelude--sample-directory
     (agent-shell-studio-global-mode 1)
     (setq studio-prelude--sample-directory (make-temp-file "studio-prelude-" t))
-    (add-hook 'kill-emacs-hook #'studio-prelude--remove-sample)
+    ;; Agent Shell writes one automatic resume list for the entire Emacs.
+    ;; A tour must never replace a previous run's real sessions with a
+    ;; scripted agent in a checkout that disappears on exit.
+    (when (boundp 'agent-shell--saved-sessions-file)
+      (setq agent-shell--saved-sessions-file
+            (expand-file-name "sessions.eld" studio-prelude--sample-directory)))
+    (add-hook 'kill-emacs-hook #'studio-prelude--remove-sample 90)
     (let* ((sample (studio-prelude-sample-create studio-prelude--sample-directory))
            (checkout (plist-get sample :worktree)))
       (save-window-excursion
