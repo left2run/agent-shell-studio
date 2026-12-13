@@ -45,6 +45,7 @@
   (studio-prelude-load-theme (intern (or (getenv "STUDIO_SHOT_THEME") "light")))
   (studio-prelude-configure studio-shot-studio
                             (getenv "STUDIO_SHOT_FONT")
-                            (string-to-number (or (getenv "STUDIO_SHOT_FONT_HEIGHT") "100"))))
+                            (string-to-number (or (getenv "STUDIO_SHOT_FONT_HEIGHT") "100")))
+  (agent-shell-studio-global-mode 1))
 
 ;;; shot-init.el ends here

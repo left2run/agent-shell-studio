@@ -1,17 +1,25 @@
 #!/bin/sh
-# Start the demo with its own Emacs package, state and customisation directory.
+# Start Studio with its own Emacs package, state and customisation directory.
 set -eu
-case ${1-} in
+unset STUDIO_PRELUDE_SAMPLE
+while [ "$#" -gt 0 ]; do
+  case $1 in
     --light|--dark)
         export STUDIO_PRELUDE_THEME="${1#--}"
-        shift
+        ;;
+    --sample)
+        export STUDIO_PRELUDE_SAMPLE=1
         ;;
     -h|--help)
-        printf 'Run %s [--light|--dark] [Emacs arguments...]\n' "$0"
-        printf 'STUDIO_PRELUDE_THEME sets the default. It starts light when unset.\n'
+        printf 'Run %s [--light|--dark] [--sample] [Emacs arguments...]\n' "$0"
+        printf 'The prelude starts dark. Set STUDIO_PRELUDE_THEME=light to change the default.\n'
+        printf 'Add --sample to open the temporary Git project and scripted agent.\n'
         exit 0
         ;;
-esac
+    *) break ;;
+  esac
+  shift
+done
 prelude_dir=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 profile_dir=${STUDIO_PRELUDE_HOME:-${XDG_DATA_HOME:-"$HOME/.local/share"}/agent-shell-studio/prelude}
 emacs_bin=${EMACS:-emacs}

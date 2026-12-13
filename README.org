@@ -10,12 +10,15 @@ are working, need your input or have finished since you last looked.
 
 * Try it
 
-For a configured demo, unpack =agent-shell-studio-prelude.tar.gz= from
-[[https://github.com/left2run/agent-shell-studio/releases][Releases]] (v1.0.0) or use a source checkout. From its root, run
-=./prelude/launch --light= or =./prelude/launch --dark=.
-The prelude opens a Quick Start beside a sample Git project with a
-scripted agent. It has its own Emacs profile.
-The [[file:GUIDE.org][Studio guide]] covers requirements, shortcuts, and using your own projects.
+The prelude is a ready-to-edit Emacs profile with its own packages and
+settings. From a checkout or the unpacked =agent-shell-studio-prelude.tar.gz=
+from [[https://github.com/left2run/agent-shell-studio/releases][Releases]], run =./prelude/launch=. The dashboard opens in dark mode by
+default. Use =./prelude/launch --light= for light mode.
+Press =o= to open a project, =C-c s= for the AI menu, or =e= to edit settings.
+
+For the walkthrough below, run =./prelude/launch --sample=.
+Only =--sample= creates a temporary Git project and starts a scripted
+agent. The [[file:GUIDE.org][Studio guide]] covers setup, shortcuts and customisation.
 
 #+ATTR_HTML: :alt Studio walkthrough showing an agent’s fix in Magit, a passing test in Ghostel, a Helm branch search, and the Agents, Git, Terminals, and Workspaces sidebar views.
 [[file:prelude/walkthrough.gif]]

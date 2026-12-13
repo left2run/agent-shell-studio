@@ -4,67 +4,77 @@ For installation and a first workspace, see the [[file:README.org][README]].
 
 * Try the prelude
 
-The prelude is a separate Emacs configuration with Studio, Agent Shell,
-Magit, Helm, Ghostel and the Modus light and dark themes. It opens a
-local scripted conversation and a real Git worktree with a diff to inspect.
+The prelude is an editable Emacs profile with Studio, Agent Shell, Magit,
+Helm and Ghostel. It opens a Quick Start dashboard. No project or agent
+starts automatically.
 
 ** Download and launch
 
-Use Emacs 29.1 or later, Git 2.28 or later, Python 3 (as =python3=),
-and a POSIX shell. For Studio v1, choose =v1.0.0= in [[https://github.com/left2run/agent-shell-studio/releases][Releases]] and unpack
-=agent-shell-studio-prelude.tar.gz=. Start the demo from the unpacked
-directory in either theme. The same commands work from a source checkout.
+Use Emacs 29.1 or later, Git 2.28 or later and a POSIX shell. Start from
+a source checkout or unpack =agent-shell-studio-prelude.tar.gz= from
+[[https://github.com/left2run/agent-shell-studio/releases][Releases]]. Run the launcher from the top of that directory.
 
 #+begin_src sh
-./prelude/launch --light   # Modus Operandi
-./prelude/launch --dark    # Modus Vivendi
+./prelude/launch           # Dashboard in dark mode (default)
+./prelude/launch --light   # Dashboard in light mode
+./prelude/launch --sample  # Optional tour with a local agent
 #+end_src
 
-With no option, the prelude opens in light mode. To make dark mode your
-default, set =STUDIO_PRELUDE_THEME= to =dark= in your environment. An
-explicit theme flag takes precedence. Pass additional Emacs arguments
-after the theme flag, as in =./prelude/launch --dark -nw= for a terminal.
+Only =--sample= needs Python 3 on =PATH= as =python3=. It works with
+either theme. Set =STUDIO_PRELUDE_THEME= to =light= to start in light mode.
+An explicit =--light= or =--dark= wins. Pass Emacs arguments last, as in
+=./prelude/launch --light -nw= for a terminal.
 
 The first launch needs internet access to install packages from GNU ELPA,
-NonGNU ELPA, and MELPA and download Ghostel's native terminal module.
+NonGNU ELPA and MELPA and download Ghostel's native terminal module.
 Later launches reuse those downloads. If your platform needs a local
-module build, use =M-x ghostel-module-compile=. The rest of the tour
+module build, use =M-x ghostel-module-compile=. The rest of the profile
 works without the terminal. A Nerd Font is optional.
 
 The launcher uses =-Q= with a dedicated init directory and loads the
-bundled Studio sources. Packages and saved slots live under
+bundled Studio sources. Packages, slots and personal settings live under
 =~/.local/share/agent-shell-studio/prelude/= (or the corresponding
 =XDG_DATA_HOME=). Set =STUDIO_PRELUDE_HOME= to choose another directory,
 or =EMACS= to choose a different Emacs executable.
 
-** Take the tour
+** Open your first workspace
 
-Start in *Studio Quick Start*. Press =M-S= (usually Alt+Shift+S),
-enter =acme-api= with =RET=, then press =RET= on the conversation about
-the token refresh race. =M-G= opens Magit on the changed checkout.
-=M-T= opens a terminal there. Run =python3 -m unittest discover -s tests=
-to try the regression test from the conversation. =M-E= returns to the
-editor. Press =M-J= and type =token= to find the conversation, or
-=fix/ref= to see both the worktree and its open terminal. From the
-worktree result, press =C-o= to move to “Terminals”, then =RET= to
-return to the test output.
-Moving the mouse over a result uses the same highlight as the keyboard
-selection in either theme. In the sidebar, =?= shows its shortcuts.
+Press =o= on the dashboard to choose a Git repository. The sidebar lists
+its worktrees. Press =C-c s n= to start a conversation or =C-c s p= to
+pick up a previous session if the provider supports it. A directory
+outside Git needs an agent to create its workspace.
 
-Quick Start has buttons to open your own project, read this guide, or
-switch themes during the session. =M-x studio-prelude-quick-start=
-reopens it.
+For a real conversation, install and sign in to a provider and put its
+ACP adapter on =PATH=. For example, the profile uses =codex-acp= for
+Codex and =claude-agent-acp= for Claude Code. Other Agent Shell providers
+are available in the picker. The launcher leaves provider installation,
+updates and credentials to you.
 
-The sample is fresh on each launch. Its local Python agent replays a
-scripted response without credentials. Quitting with =C-x C-c= removes
-the temporary sample checkouts. Open your own repository to keep working
-between launches. Press =c= in that workspace to start an agent from your
-own configured provider.
+Use =TAB= and =RET= or click a dashboard action. Press =t= to change
+themes, =g= for this guide, and =e= for settings. After saving a slot
+with =S= in the sidebar, you can reopen it with =R= on the dashboard.
+=M-x studio-prelude-quick-start= brings the dashboard back.
 
-To build the standalone download from a source checkout, run
-=make prelude=. The output is =.build/agent-shell-studio-prelude.tar.gz=.
-It contains the launcher, matching Studio sources, scripted agent, and
-guide. The ordinary =make package= target builds the Emacs library.
+** Take the optional tour
+
+Run =./prelude/launch --sample= for a temporary =acme-api= repository,
+a linked worktree with a diff, and a scripted Python agent. The tour
+needs no account. Quitting with =C-x C-c= removes the sample checkouts,
+scripted prompt history and this run's automatic Agent Shell resume list.
+Your normal resume list stays intact. Omit the flag for everyday work.
+
+Press =M-S= (usually Alt+Shift+S), then =RET RET= to enter the project
+and read the conversation about the token refresh race. Use =M-G= to
+inspect the change in Magit. Press =M-T= and run the test in Ghostel.
+
+#+begin_src sh
+python3 -m unittest discover -s tests
+#+end_src
+
+Press =M-E= to return to the editor. Use =M-J= and type =token= to find
+the conversation, or =fix/ref= to see both the worktree and its terminal.
+From the worktree result, press =C-o= to move to Terminals, then =RET= to
+return to the test output. In the sidebar, =?= lists its shortcuts.
 
 ** Prelude shortcuts
 
@@ -101,6 +111,42 @@ with Dired below it. Hidden panes yield their space to their siblings.
 =C-c l l= chooses a layout, =C-c l n= and =C-c l p= cycle, and
 =C-c l 1= through =C-c l 8= select presets. =C-c l L= changes just
 the selected workspace.
+
+** Make it yours
+
+On the dashboard press =e=, then choose a section to see the settings
+and comments. The files under =prelude/= are the working configuration.
+
+| File                           | What to change                               |
+|--------------------------------+----------------------------------------------|
+| =init.el=                      | Startup, font and profile load order          |
+| =studio-prelude.el=            | Package sources, themes and Helm behaviour    |
+| =studio-prelude-workspace.el=  | Sidebar, layouts, terminal and saved slots    |
+| =studio-prelude-agents.el=     | Providers, sessions, storage and spinner      |
+| =studio-prelude-keys.el=       | Global keys, AI and Git menus, Ghostel keys   |
+| =studio-prelude-helm-theme.el= | Helm selection and candidate colours          |
+| =studio-prelude-quick-start.el= | Dashboard actions and responsive layout      |
+
+Choose *Personal overrides* to create =local.el= in the profile. It loads
+last, after the bundled settings and any changes Emacs saves in =custom.el=.
+For example, save these overrides and restart the launcher.
+
+#+begin_src emacs-lisp
+(setq agent-shell-studio-width 44
+      agent-shell-studio-collapse-others nil
+      agent-shell-preferred-agent-config '(preselect . codex))
+(agent-shell-spinner-set "Slow circle")
+#+end_src
+
+The initial prompt spinner is “AI goes brrrr”. =C-c S s= previews the
+bundled presets. Real transcripts and screenshots live under
+=agent-shell/= in the profile, in separate directories for each checkout.
+Set =agent-shell-transcript-file-path-function= to =nil= to disable
+transcripts. The scripted agent already does this.
+
+Graphical Emacs can show inline Mermaid diagrams when =mmdc= and its
+browser are installed locally. Without them, the source remains readable.
+On Wayland, install =grim= and =slurp= for region screenshots.
 
 * Sidebar views
 
@@ -376,6 +422,16 @@ tab has a directory even before it has a buffer. Agent menus also expose
 =:status= and workspace menus expose =:dismissible=.
 
 * Development profiles
+
+Build the standalone profile with =make prelude=. The output is
+=.build/agent-shell-studio-prelude.tar.gz=. The ordinary =make package=
+target builds the Emacs library. From the checkout, check both startup
+paths in separate interactive Emacs processes. Each exits after the check.
+
+#+begin_src sh
+./prelude/launch -l "$PWD/tools/check-prelude.el"
+./prelude/launch --sample --light -l "$PWD/tools/check-prelude.el"
+#+end_src
 
 The default build uses Agent Shell 0.84.1 and Magit 4.7.2. Select another
 locked profile with =STUDIO_AGENT_VERSION=0.98.2=, =STUDIO_AGENT_VERSION=1.0.5=
