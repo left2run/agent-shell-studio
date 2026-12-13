@@ -20,7 +20,7 @@ For the walkthrough below, run =./prelude/launch --sample=.
 Only =--sample= creates a temporary Git project and starts a scripted
 agent. The [[file:GUIDE.org][Studio guide]] covers setup, shortcuts and customisation.
 
-#+ATTR_HTML: :alt Studio walkthrough showing an agent’s fix in Magit, a passing test in Ghostel, a Helm branch search, and the Agents, Git, Terminals, and Workspaces sidebar views.
+#+ATTR_HTML: :alt Studio walkthrough showing the AI menu, an agent’s fix in Magit, a passing test in Ghostel, a Helm branch search and the four sidebar views.
 [[file:prelude/walkthrough.gif]]
 
 * Install in your own Emacs
