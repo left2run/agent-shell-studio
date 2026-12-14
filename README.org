@@ -33,12 +33,12 @@ To make Prelude your default, press =i= on the dashboard or run
 Emacs configuration and copies your settings, packages, saved workspaces
 and agent history. The portable profile stays intact.
 
-For the walkthrough below, run =./prelude/launch --sample=.
-Only =--sample= creates a temporary Git project and starts a scripted
-agent. The [[file:GUIDE.org][Studio guide]] covers setup, restoring your previous configuration,
-shortcuts and customisation.
+To follow the walkthrough, run =./prelude/launch --sample= with Python 3
+on your path. It creates a temporary Git project and runs a scripted
+agent without a provider account. The [[file:GUIDE.org][Studio guide]] covers the tour,
+shortcuts, customisation and restoring your previous configuration.
 
-#+ATTR_HTML: :alt Studio walkthrough showing the AI menu, an agent’s fix in Magit, a passing test in Ghostel, a Helm branch search and the four sidebar views.
+#+ATTR_HTML: :alt Prelude walkthrough showing a fix in Magit, a passing test in Ghostel, a Helm search, the four sidebar views and the dashboard in dark and light mode.
 [[file:prelude/walkthrough.gif]]
 
 * Install in your own Emacs

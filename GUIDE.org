@@ -138,18 +138,27 @@ scripted prompt history and this run's automatic Agent Shell resume list.
 The tour leaves your normal resume list intact and disables Studio
 autosave and its recovery prompt. Omit the flag for everyday work.
 
-Press =M-S= (usually Alt+Shift+S), then =RET RET= to enter the project
-and read the conversation about the token refresh race. Use =M-G= to
-inspect the change in Magit. Press =M-T= and run the test in Ghostel.
+Press =M-S= (usually Alt+Shift+S), then =RET RET= to open the agent's
+conversation. Press =M-C= to read the fix in Compact view. Try =C-c s=
+to see the AI menu and =C-g= to close it.
+
+Press =M-G= to open Magit. Move to =src/auth/session.py= under
+*Unstaged changes* and press =TAB= to see how the expiry check moved
+inside the lock. Press =M-T= and run the test in Ghostel.
 
 #+begin_src sh
 python3 -m unittest discover -s tests
 #+end_src
 
-Press =M-E= to return to the editor. Use =M-J= and type =token= to find
-the conversation, or =fix/ref= to see both the worktree and its terminal.
-From the worktree result, press =C-o= to move to Terminals, then =RET= to
-return to the test output. In the sidebar, =?= lists its shortcuts.
+Press =M-E= to return to the editor. Open Helm with =M-J= and type
+=token= to find the conversation. Clear the search with =C-k= and type
+=fix/ref= to see the worktree and its terminal. Press =C-o= to move to
+Terminals, then =RET= to return to the test output.
+
+Press =M-S= to focus the sidebar. Try =M-2=, =M-3= and =M-4= for agents,
+Git and terminals, then =M-1= for workspaces. Press =M-E= to return to
+Quick Start. The *Make default* button is optional. Press =t= to switch
+to light mode.
 
 ** Prelude shortcuts
 
@@ -244,6 +253,9 @@ focus. The selected view is shared across frames.
 | =M-2= | Agents     | One tab per conversation, most recent prompt first  |
 | =M-3= | Git        | All known worktrees, including unopened Magit tabs   |
 | =M-4= | Terminals  | One tab per open terminal of the configured backend |
+
+The Git view follows workspace order and the Git tab order within each
+workspace. The Terminals view sorts by buffer name.
 
 Switching views keeps the current panes in place. In a flat list, use
 =↑= and =↓= to browse, then =RET= or a click to visit a tab. Press =^= to
