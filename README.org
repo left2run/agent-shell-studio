@@ -10,10 +10,21 @@ are working, need your input or have finished since you last looked.
 
 * Try it
 
-The prelude is a ready-to-edit Emacs profile with its own packages and
-settings. From a checkout or the unpacked =agent-shell-studio-prelude.tar.gz=
-from [[https://github.com/left2run/agent-shell-studio/releases][Releases]], run =./prelude/launch=. The dashboard opens in dark mode by
-default. Use =./prelude/launch --light= for light mode.
+Prelude is a ready-to-edit profile with its own packages and settings.
+With Emacs 29.1+, Git 2.28+ and a POSIX shell, run
+
+#+begin_src sh
+git clone https://github.com/left2run/agent-shell-studio.git
+cd agent-shell-studio
+./prelude/launch
+#+end_src
+
+You can also [[https://github.com/left2run/agent-shell-studio/releases/latest/download/agent-shell-studio-prelude.tar.gz][download Prelude]], unpack the archive and run
+=./prelude/launch= from the extracted directory.
+
+The first launch takes longer and requires internet access while Prelude
+downloads and installs its dependencies. The dashboard opens in dark mode
+by default. Use =./prelude/launch --light= for light mode.
 Press =o= to open a project, =C-c s= for the AI menu, or =e= to edit settings.
 
 Packages, settings and session data stay in =prelude/.profile/= beside the launcher.
@@ -41,9 +52,10 @@ to your init file and evaluate it.
 (require 'agent-shell-studio)
 #+end_src
 
-For a package install, download =agent-shell-studio-1.0.0.tar= from
-[[https://github.com/left2run/agent-shell-studio/releases][Releases]] or build it in =.build/archive/= with =make package= (see
-[[#development][Development]]). Select the tar file with =M-x package-install-file=.
+For a package install, run =make package= from the checkout (see
+[[#development][Development]]). Use =M-x package-install-file= to select
+=.build/archive/agent-shell-studio-1.0.0.tar= or a package tar from
+[[https://github.com/left2run/agent-shell-studio/releases][Releases]].
 
 Run =M-x agent-shell-studio=. Existing Agent Shell and Magit buffers
 appear automatically. From an empty sidebar, press =o= and choose a Git
@@ -70,9 +82,9 @@ Click a view at the top or press =M-1= for Workspaces, =M-2= for Agents,
 Right-click a tab for actions on that tab, or use =S-<f10>= at point.
 Press =?= for the full list of sidebar shortcuts.
 
-Every five minutes Studio saves changed workspaces to a separate
-=auto save= slot. On startup it offers to restore that slot if it's
-newer than all manual saves. To opt out of both, add
+While enabled, Studio saves changed workspaces every five minutes to a
+separate =auto save= slot. When Studio starts, it offers to restore that
+slot if it's newer than all manual saves. To opt out of both, add
 =(setq agent-shell-studio-state-auto-save-interval nil)= to your init
 file or Prelude's =local.el=.
 
@@ -96,8 +108,10 @@ make deps
 STUDIO_OFFLINE=1 make test test-helm
 #+end_src
 
-=make lint= checks the Lisp, =make harness-test= tests the build tools,
-and =make package= builds and smoke-tests the installable archive.
+=make lint= checks the Lisp and =make harness-test= tests the build tools
+and Prelude installer. =make package= builds and smoke-tests the Emacs
+package. =make prelude= creates =.build/agent-shell-studio-prelude.tar.gz=
+without your personal profile.
 
 ** Capture Studio screenshots
 

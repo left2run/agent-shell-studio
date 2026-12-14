@@ -10,9 +10,10 @@ starts automatically.
 
 ** Download and launch
 
-Use Emacs 29.1 or later, Git 2.28 or later and a POSIX shell. Start from
-a source checkout or unpack =agent-shell-studio-prelude.tar.gz= from
-[[https://github.com/left2run/agent-shell-studio/releases][Releases]]. Run the launcher from the top of that directory.
+Use Emacs 29.1 or later, Git 2.28 or later and a POSIX shell. Follow the
+[[file:README.org][README]] to clone the repository. If you have the standalone
+=agent-shell-studio-prelude.tar.gz= archive, unpack it and open the
+extracted directory. The same launcher works in either directory.
 
 #+begin_src sh
 ./prelude/launch           # Dashboard in dark mode (default)
@@ -25,11 +26,11 @@ either theme. Set =STUDIO_PRELUDE_THEME= to =light= to start in light mode.
 An explicit =--light= or =--dark= wins. Pass Emacs arguments last, as in
 =./prelude/launch --light -nw= for a terminal.
 
-The first launch needs internet access to install packages from GNU ELPA,
-NonGNU ELPA and MELPA and download Ghostel's native terminal module.
-Later launches reuse those downloads. If your platform needs a local
-module build, use =M-x ghostel-module-compile=. The rest of the profile
-works without the terminal. A Nerd Font is optional.
+The first launch takes longer and requires internet access. Prelude
+installs packages from GNU ELPA, NonGNU ELPA and MELPA and downloads
+Ghostel's native terminal module. Later launches reuse those downloads.
+If your platform needs a local module build, use =M-x ghostel-module-compile=.
+The rest of the profile works without the terminal. A Nerd Font is optional.
 
 The launcher uses =-Q= and loads the bundled Studio sources. It stores
 packages, settings, slots and transcripts in =prelude/.profile/= beside
@@ -90,6 +91,25 @@ To restore your old setup, quit Emacs and move the installed directory
 aside. Move every entry in the reported backup directory back to its
 parent, including hidden files. Restart Emacs. If there was no previous
 configuration, moving the installed directory aside is enough.
+
+** Update Prelude
+
+Prelude bundles Studio with its launcher. Save your work, quit Emacs
+and back up any edits you made to the bundled files before updating.
+
+- For a *Git checkout*, run =git pull --ff-only= in the checkout. Your
+  =prelude/.profile/= stays in place.
+- For a *portable installation*, unpack the [[https://github.com/left2run/agent-shell-studio/releases][new Prelude archive]] in a
+  separate directory. Copy your old =prelude/.profile/= into the new
+  =prelude/= directory before launching, or keep using the same
+  =STUDIO_PRELUDE_HOME=.
+- If *Prelude is your default*, move =studio/= out of your Emacs
+  directory as a backup. Copy the freshly unpacked
+  =agent-shell-studio-prelude/= folder into your Emacs directory as
+  =studio/=. Leave =local.el=, saved workspaces and the rest of your
+  profile in place. You can skip =--install=.
+
+Reapply any edits to the bundled files and restart Emacs.
 
 ** Open your first workspace
 
@@ -192,9 +212,11 @@ After installation, =e= opens the independent copies under
 
 Choose *Personal overrides* to create =local.el= in the profile. It loads
 last, after the bundled settings and any changes Emacs saves in =custom.el=.
-For example, save these overrides and restart the launcher.
+For example, save the following in a new =local.el= and restart Emacs.
 
 #+begin_src emacs-lisp
+;;; local.el --- Personal Prelude settings -*- lexical-binding: t; -*-
+
 (setq agent-shell-studio-width 44
       agent-shell-studio-collapse-others nil
       agent-shell-preferred-agent-config '(preselect . codex))
@@ -518,18 +540,21 @@ Build the standalone profile with =make prelude=. The output is
 =.build/agent-shell-studio-prelude.tar.gz=. List new runtime files in
 =prelude/bundle.txt= so both the archive and installer include them.
 The ordinary =make package= target builds the Emacs library.
-From the checkout, check both startup
-paths in separate interactive Emacs processes. Each exits after the check.
+
+From the checkout, check both startup paths with a separate test profile.
+Each command opens an interactive Emacs and exits after the check.
 
 #+begin_src sh
-./prelude/launch -l "$PWD/tools/check-prelude.el"
-./prelude/launch --sample --light -l "$PWD/tools/check-prelude.el"
+(
+  export STUDIO_PRELUDE_HOME="$PWD/.build/prelude-check"
+  ./prelude/launch -l "$PWD/tools/check-prelude.el"
+  ./prelude/launch --sample --light -l "$PWD/tools/check-prelude.el"
+)
 #+end_src
 
 The default build uses Agent Shell 0.84.1 and Magit 4.7.2. Select another
 locked profile with =STUDIO_AGENT_VERSION=0.98.2=, =STUDIO_AGENT_VERSION=1.0.5=
-or
-=STUDIO_MAGIT_VERSION=4.0.0=. Fetch each profile once before working offline.
+or =STUDIO_MAGIT_VERSION=4.0.0=. Fetch each profile once before working offline.
 
 #+begin_src sh
 STUDIO_AGENT_VERSION=0.98.2 make deps
