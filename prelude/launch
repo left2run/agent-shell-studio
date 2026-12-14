@@ -14,6 +14,7 @@ while [ "$#" -gt 0 ]; do
         printf 'Run %s [--light|--dark] [--sample] [Emacs arguments...]\n' "$0"
         printf 'The prelude starts dark. Set STUDIO_PRELUDE_THEME=light to change the default.\n'
         printf 'Add --sample to open the temporary Git project and scripted agent.\n'
+        printf 'The profile lives in .profile next to this launcher. STUDIO_PRELUDE_HOME overrides it.\n'
         exit 0
         ;;
     *) break ;;
@@ -21,7 +22,7 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 prelude_dir=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
-profile_dir=${STUDIO_PRELUDE_HOME:-${XDG_DATA_HOME:-"$HOME/.local/share"}/agent-shell-studio/prelude}
+profile_dir=${STUDIO_PRELUDE_HOME:-"$prelude_dir/.profile"}
 emacs_bin=${EMACS:-emacs}
-mkdir -p "$profile_dir"
+(umask 077 && mkdir -p "$profile_dir")
 exec "$emacs_bin" -Q --init-directory="$profile_dir" -l "$prelude_dir/init.el" "$@"

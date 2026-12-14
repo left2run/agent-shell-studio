@@ -417,8 +417,11 @@ class HarnessTest(unittest.TestCase):
 
     def test_prelude_bundles_the_profile_without_personal_overrides(self):
         profile = self.root / "prelude"
-        shutil.copytree(TOOLS.parent / "prelude", profile, dirs_exist_ok=True)
+        shutil.copytree(TOOLS.parent / "prelude", profile, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns(".profile", "local.el", "custom.el"))
         (profile / "local.el").write_text('(error "Personal configuration")')
+        (profile / ".profile").mkdir()
+        (profile / ".profile/private").touch()
         (self.root / "tools").mkdir()
         (self.root / "tools/shot_agent.py").touch()
         subprocess.run([sys.executable, "-B", TOOLS / "archive.py", "--prelude"],
@@ -434,6 +437,7 @@ class HarnessTest(unittest.TestCase):
                 self.assertIn("prelude/" + path, files)
             self.assertIn("tools/shot_agent.py", files)
             self.assertNotIn("prelude/local.el", files)
+            self.assertFalse(any(".profile" in Path(path).parts for path in files))
 
     def test_prepared_dependencies_work_in_an_independent_emacs(self):
         code, output = self.run_build("deps")
@@ -460,6 +464,44 @@ class HarnessTest(unittest.TestCase):
             env={"HOME": str(home), "TMPDIR": str(temp), "PATH": os.defpath, "LANG": "en_US.UTF-8",
                  "DEPS": str(elpa)}, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.assertEqual(result.returncode, 0, result.stdout)
+
+
+class PreludeTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name) / "test home"
+        self.home.mkdir()
+        self.bundle = Path(temp.name) / "portable bundle"
+        self.prelude = self.bundle / "prelude"
+        self.prelude.mkdir(parents=True)
+        self.launch = self.prelude / "launch"
+        shutil.copy2(TOOLS.parent / "prelude/launch", self.launch)
+        self.env = dict(PATH=os.environ["PATH"], EMACS=deps.emacs_executable(),
+                        HOME=str(self.home), XDG_CONFIG_HOME=str(self.home / "config"),
+                        XDG_DATA_HOME=str(self.home / "data"))
+
+    def run_prelude(self, *args, answer=""):
+        return subprocess.run([self.launch, *args], cwd=self.home, env=self.env,
+                              text=True, input=answer, timeout=15,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+    def test_profile_follows_launcher_when_moved_and_honors_override(self):
+        (self.prelude / "init.el").write_text(
+            '(write-region "x" nil (locate-user-emacs-file "visits") t)\n')
+        for directory in (self.bundle, self.bundle.with_name("moved")):
+            if directory != self.bundle:
+                self.bundle.rename(directory)
+                self.launch = directory / "prelude/launch"
+            result = self.run_prelude("--batch")
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertTrue((directory / "prelude/.profile/visits").exists())
+        self.assertEqual((self.launch.parent / ".profile/visits").read_text(), "xx")
+        self.assertFalse((self.home / "data").exists())
+        self.env["STUDIO_PRELUDE_HOME"] = str(self.home / "alternate")
+        result = self.run_prelude("--batch")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual((self.home / "alternate/visits").read_text(), "x")
 
 
 class ScreenshotToolTest(unittest.TestCase):

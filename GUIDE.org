@@ -31,11 +31,19 @@ Later launches reuse those downloads. If your platform needs a local
 module build, use =M-x ghostel-module-compile=. The rest of the profile
 works without the terminal. A Nerd Font is optional.
 
-The launcher uses =-Q= with a dedicated init directory and loads the
-bundled Studio sources. Packages, slots and personal settings live under
-=~/.local/share/agent-shell-studio/prelude/= (or the corresponding
-=XDG_DATA_HOME=). Set =STUDIO_PRELUDE_HOME= to choose another directory,
-or =EMACS= to choose a different Emacs executable.
+The launcher uses =-Q= and loads the bundled Studio sources. It stores
+packages, settings, slots and transcripts in =prelude/.profile/= beside
+the launcher, even when you start it from another directory. Extract to
+a writable location. Move the entire folder to take the profile with you.
+Keep =.profile/= private and save it before replacing the bundle.
+
+Set =EMACS= to choose an Emacs executable or =STUDIO_PRELUDE_HOME= to
+choose a different profile. Earlier versions used the directory below.
+To keep using it without moving your data, run
+
+#+begin_src sh
+STUDIO_PRELUDE_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/agent-shell-studio/prelude" ./prelude/launch
+#+end_src
 
 ** Open your first workspace
 

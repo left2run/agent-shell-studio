@@ -37,7 +37,7 @@
 (setq initial-buffer-choice #'studio-prelude-quick-start-buffer
       studio-prelude-start-with-sample (equal (getenv "STUDIO_PRELUDE_SAMPLE") "1"))
 
-;; 4. Personal settings live outside the bundle and survive upgrades.
+;; 4. Personal settings live in the profile (prelude/.profile by default).
 ;; Emacs saves custom settings in custom.el.  Your local.el loads last.
 (load custom-file 'noerror 'nomessage)
 (load (locate-user-emacs-file "local.el") 'noerror 'nomessage)

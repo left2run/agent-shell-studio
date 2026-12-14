@@ -2,6 +2,9 @@
 
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; Agent settings, profile storage and prompt animation for Prelude.
+
 ;;; Code:
 
 (require 'agent-shell)
@@ -41,6 +44,14 @@
       agent-shell-busy-indicator-frames 'wide)
 
 ;;; Storage and screenshots
+
+(defun studio-prelude--cache-in-profile (original &rest components)
+  "Call ORIGINAL with COMPONENTS using the profile's Agent Shell cache."
+  ;; Terminals and external providers keep their normal cache directories.
+  (with-environment-variables (("XDG_CACHE_HOME" (locate-user-emacs-file "cache")))
+    (apply original components)))
+
+(advice-add 'agent-shell-cache-dir :around #'studio-prelude--cache-in-profile)
 
 (defun studio-prelude-agent-directory (subdir)
   "Keep SUBDIR in the profile even when the checkout is removed.

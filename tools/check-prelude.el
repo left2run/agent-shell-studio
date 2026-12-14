@@ -66,6 +66,7 @@
                               (top-bottom :magit :terminal))))
   (should (eq agent-shell-session-strategy 'prompt))
   (should (file-in-directory-p (studio-prelude-agent-directory "transcripts") user-emacs-directory))
+  (should (file-in-directory-p (agent-shell-cache-dir "content") user-emacs-directory))
   (let ((theme (studio-prelude-theme-variant)))
     (should (equal (symbol-name theme) (or (getenv "STUDIO_PRELUDE_THEME") "dark")))
     (execute-kbd-macro (kbd "t"))
