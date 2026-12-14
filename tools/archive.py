@@ -31,14 +31,9 @@ def pack_prelude(project):
     name = "agent-shell-studio-prelude"
     output = project / ".build" / (name + ".tar.gz")
     output.parent.mkdir(exist_ok=True)
-    libraries = [path for path in project.glob("agent-shell-studio*.el")
-                 if not path.name.endswith(("-autoloads.el", "-pkg.el"))]
     profile = project / "prelude"
-    files = [*libraries, *profile.glob("studio-prelude*.el"), profile / "init.el",
-             profile / "lib/agent-shell-spinner.el", profile / "lib/agent-shell-mermaid.el",
-             profile / "launch",
-             profile / "sample/test_concurrent_refresh.py.in", project / "tools/shot_agent.py"]
-    files.extend(project / document for document in PACKAGE_DOCUMENTS)
+    names = (profile / "bundle.txt").read_text(encoding="utf-8").splitlines()
+    files = [project / name for name in names]
     with tempfile.TemporaryDirectory(dir=output.parent) as staging:
         staged = Path(staging) / output.name
         with gzip.GzipFile(staged, "wb", mtime=0) as compressed:

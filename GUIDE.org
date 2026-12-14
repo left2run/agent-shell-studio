@@ -45,6 +45,37 @@ To keep using it without moving your data, run
 STUDIO_PRELUDE_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/agent-shell-studio/prelude" ./prelude/launch
 #+end_src
 
+** Make Prelude your default
+
+Save any edits and close other Emacs sessions first. Choose *Make default*
+(=i=) on the portable dashboard, or run this command on its own.
+
+#+begin_src sh
+./prelude/launch --install
+#+end_src
+
+Review the paths and type =yes= to proceed. Prelude prepares a complete
+copy before moving any existing configuration. The installer reports
+the new location and, when needed, the backup directory. Start Emacs
+normally to use the installed copy. You can then remove the extracted
+bundle if you no longer need its data.
+
+- The usual destination is =~/.emacs.d/=. The installer moves the old
+  directory and any =~/.emacs=, =~/.emacs.el= and =~/.emacs.elc= into
+  a private, timestamped =~/.emacs-backup-…/= directory. For symlinks,
+  it moves the link and leaves its target alone.
+- If you use only =~/.config/emacs/= (or =$XDG_CONFIG_HOME/emacs/=),
+  Prelude installs there and keeps the backup beside that directory.
+- The new profile includes the bundled sources, =local.el=, =custom.el=
+  and downloaded package directories from the portable profile. Emacs
+  downloads missing packages on first startup. Saved workspaces,
+  transcripts and session history stay in the portable profile.
+
+To restore your old setup, quit Emacs and move the installed directory
+aside. Move every entry in the reported backup directory back to its
+parent, including hidden files. Restart Emacs. If there was no previous
+configuration, moving the installed directory aside is enough.
+
 ** Open your first workspace
 
 Press =o= on the dashboard to choose a Git repository. The sidebar lists
@@ -130,6 +161,8 @@ the selected workspace.
 
 On the dashboard press =e=, then choose a section to see the settings
 and comments. The files under =prelude/= are the working configuration.
+After installation, =e= opens the independent copies under
+=studio/prelude/= in your Emacs directory.
 
 | File                           | What to change                               |
 |--------------------------------+----------------------------------------------|
@@ -140,6 +173,7 @@ and comments. The files under =prelude/= are the working configuration.
 | =studio-prelude-keys.el=       | Global keys, AI and Git menus, Ghostel keys   |
 | =studio-prelude-helm-theme.el= | Helm selection and candidate colours          |
 | =studio-prelude-quick-start.el= | Dashboard actions and responsive layout      |
+| =studio-prelude-install.el=    | Default installation, backups and recovery    |
 
 Choose *Personal overrides* to create =local.el= in the profile. It loads
 last, after the bundled settings and any changes Emacs saves in =custom.el=.
@@ -466,8 +500,10 @@ tab has a directory even before it has a buffer. Agent menus also expose
 * Development profiles
 
 Build the standalone profile with =make prelude=. The output is
-=.build/agent-shell-studio-prelude.tar.gz=. The ordinary =make package=
-target builds the Emacs library. From the checkout, check both startup
+=.build/agent-shell-studio-prelude.tar.gz=. List new runtime files in
+=prelude/bundle.txt= so both the archive and installer include them.
+The ordinary =make package= target builds the Emacs library.
+From the checkout, check both startup
 paths in separate interactive Emacs processes. Each exits after the check.
 
 #+begin_src sh

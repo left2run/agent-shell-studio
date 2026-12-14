@@ -415,30 +415,6 @@ class HarnessTest(unittest.TestCase):
         self.assertNotEqual(code, 0, output)
         self.assertIn("entry autoload", output)
 
-    def test_prelude_bundles_the_profile_without_personal_overrides(self):
-        profile = self.root / "prelude"
-        shutil.copytree(TOOLS.parent / "prelude", profile, dirs_exist_ok=True,
-                        ignore=shutil.ignore_patterns(".profile", "local.el", "custom.el"))
-        (profile / "local.el").write_text('(error "Personal configuration")')
-        (profile / ".profile").mkdir()
-        (profile / ".profile/private").touch()
-        (self.root / "tools").mkdir()
-        (self.root / "tools/shot_agent.py").touch()
-        subprocess.run([sys.executable, "-B", TOOLS / "archive.py", "--prelude"],
-                       cwd=self.root, check=True, stdout=subprocess.PIPE)
-        name = "agent-shell-studio-prelude"
-        with tarfile.open(self.root / ".build" / (name + ".tar.gz")) as archive:
-            files = {str(Path(member.name).relative_to(name)): member for member in archive}
-            self.assertTrue(files["prelude/launch"].mode & 0o111)
-            for path in ("init.el", "studio-prelude-workspace.el", "studio-prelude-keys.el",
-                         "studio-prelude-agents.el", "studio-prelude-quick-start.el",
-                         "lib/agent-shell-spinner.el", "lib/agent-shell-mermaid.el",
-                         "studio-prelude-sample.el", "sample/test_concurrent_refresh.py.in"):
-                self.assertIn("prelude/" + path, files)
-            self.assertIn("tools/shot_agent.py", files)
-            self.assertNotIn("prelude/local.el", files)
-            self.assertFalse(any(".profile" in Path(path).parts for path in files))
-
     def test_prepared_dependencies_work_in_an_independent_emacs(self):
         code, output = self.run_build("deps")
         self.assertEqual(code, 0, output)
@@ -485,6 +461,138 @@ class PreludeTest(unittest.TestCase):
         return subprocess.run([self.launch, *args], cwd=self.home, env=self.env,
                               text=True, input=answer, timeout=15,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+    def prepare_install(self):
+        source = TOOLS.parent
+        shutil.copytree(source / "prelude", self.prelude, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns(".profile", "local.el", "custom.el", "*.elc"))
+        for path in [*source.glob("agent-shell-studio*.el"), source / "COPYING",
+                     source / "README.org", source / "GUIDE.org"]:
+            shutil.copyfile(path, self.bundle / path.name)
+        (self.bundle / "tools").mkdir()
+        shutil.copyfile(TOOLS / "shot_agent.py", self.bundle / "tools/shot_agent.py")
+        # Exercise the installed entry point without contacting package archives.
+        (self.prelude / "init.el").write_text(
+            ';; -*- lexical-binding: t; -*-\n(princ "Loaded the portable configuration")\n')
+        self.profile = self.prelude / ".profile"
+        self.profile.mkdir()
+
+    def test_archive_excludes_personal_settings_and_session_data(self):
+        self.prepare_install()
+        (self.prelude / "local.el").touch()
+        (self.prelude / "studio-prelude-private.el").touch()
+        (self.profile / "private").touch()
+        subprocess.run([sys.executable, "-B", TOOLS / "archive.py", "--prelude"],
+                       cwd=self.bundle, check=True, stdout=subprocess.PIPE)
+        name = "agent-shell-studio-prelude"
+        with tarfile.open(self.bundle / ".build" / (name + ".tar.gz")) as archive:
+            files = {str(Path(member.name).relative_to(name)): member for member in archive}
+            self.assertTrue(files["prelude/launch"].mode & 0o111)
+            for path in ("init.el", "studio-prelude-workspace.el", "studio-prelude-keys.el",
+                         "studio-prelude-agents.el", "studio-prelude-quick-start.el",
+                         "studio-prelude-install.el",
+                         "lib/agent-shell-spinner.el", "lib/agent-shell-mermaid.el",
+                         "studio-prelude-sample.el", "sample/test_concurrent_refresh.py.in"):
+                self.assertIn("prelude/" + path, files)
+            self.assertIn("tools/shot_agent.py", files)
+            self.assertNotIn("prelude/local.el", files)
+            self.assertNotIn("prelude/studio-prelude-private.el", files)
+            self.assertFalse(any(".profile" in Path(path).parts for path in files))
+
+    def test_install_backs_up_init_files_and_survives_removing_the_bundle(self):
+        self.prepare_install()
+        target = self.home / ".emacs.d"
+        target.mkdir()
+        (target / "init.el").write_text("old config")
+        (self.home / ".emacs").symlink_to("old.el")
+        (self.home / "old.el").write_text("linked config")
+        (self.home / ".emacs.el").write_text("old source")
+        (self.home / ".emacs.elc").write_text("compiled")
+        (self.profile / "local.el").write_text("user settings")
+        (self.profile / "custom.el").write_text("custom settings")
+        (self.profile / "elpa/example-1.0").mkdir(parents=True)
+        (self.profile / "elpa/example-1.0/example.el").touch()
+        (self.profile / "agent-shell").mkdir()
+        (self.profile / "agent-shell/private").touch()
+        result = self.run_prelude("--install", answer="yes\n")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        backup, = self.home.glob(".emacs-backup-*")
+        self.assertIn(str(backup), result.stdout)
+        self.assertEqual((backup / ".emacs.d/init.el").read_text(), "old config")
+        self.assertEqual(os.readlink(backup / ".emacs"), "old.el")
+        self.assertEqual((self.home / "old.el").read_text(), "linked config")
+        self.assertEqual((backup / ".emacs.el").read_text(), "old source")
+        self.assertEqual((backup / ".emacs.elc").read_text(), "compiled")
+        self.assertFalse((self.home / ".emacs").is_symlink())
+        self.assertEqual((target / "local.el").read_text(), "user settings")
+        self.assertEqual((target / "custom.el").read_text(), "custom settings")
+        self.assertTrue((target / "elpa/example-1.0/example.el").is_file())
+        self.assertFalse((target / "agent-shell").exists())
+        shutil.rmtree(self.bundle)
+        output = subprocess.check_output(
+            [self.env["EMACS"], "-Q", "--batch", "-l", target / "init.el"], env=self.env)
+        self.assertIn(b"Loaded the portable configuration", output)
+
+    def test_install_respects_xdg_and_cancellation(self):
+        self.prepare_install()
+        target = self.home / "config/emacs"
+        target.mkdir(parents=True)
+        (target / "init.el").write_text("keep this")
+        for answer in ("no\n", ""):
+            result = self.run_prelude("--install", answer=answer)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertEqual((target / "init.el").read_text(), "keep this")
+            self.assertEqual(list(target.parent.iterdir()), [target])
+        result = self.run_prelude("--install", answer="yes\n")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertFalse((self.home / ".emacs.d").exists())
+        backup, = target.parent.glob(".emacs-backup-*")
+        self.assertEqual((backup / "emacs/init.el").read_text(), "keep this")
+        self.assertTrue((target / "init.el").is_file())
+
+    def test_incomplete_bundle_leaves_the_existing_config_in_place(self):
+        self.prepare_install()
+        (self.prelude / "studio-prelude-keys.el").unlink()
+        target = self.home / ".emacs.d"
+        target.mkdir()
+        (target / "init.el").write_text("original")
+        result = self.run_prelude("--install", answer="yes\n")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertEqual((target / "init.el").read_text(), "original")
+        self.assertEqual(list(self.home.iterdir()), [target])
+
+    def test_install_rolls_back_if_the_final_rename_fails(self):
+        self.prepare_install()
+        (self.home / ".emacs").write_text("original")
+        target = self.home / ".emacs.d"
+        target.mkdir()
+        (target / "init.el").write_text("old init")
+        # Fail only the move into the now-vacant target. Allow the real restore.
+        fault = """
+(let ((rename (symbol-function 'rename-file)) failed)
+  (cl-letf (((symbol-function 'rename-file)
+             (lambda (old new &rest args)
+               (when (and (not failed) (equal (directory-file-name new)
+                                              (expand-file-name "~/.emacs.d")))
+                 (setq failed t)
+                 (error "Simulated activation failure"))
+               (apply rename old new args))))
+    (condition-case err
+        (studio-prelude-install-default)
+      (error
+       (princ (error-message-string err))
+       (kill-emacs (if failed 42 1))))))
+"""
+        (self.home / "fault.el").write_text(fault)
+        result = subprocess.run(
+            [self.env["EMACS"], "-Q", "--batch", f"--init-directory={self.profile}",
+             "-L", self.prelude, "-l", "studio-prelude-install", "-l", "fault.el"],
+            cwd=self.home, env=self.env, input="yes\n", text=True, timeout=15,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertEqual(result.returncode, 42, result.stdout)
+        self.assertIn("Simulated activation failure", result.stdout)
+        self.assertEqual((target / "init.el").read_text(), "old init")
+        self.assertEqual((self.home / ".emacs").read_text(), "original")
 
     def test_profile_follows_launcher_when_moved_and_honors_override(self):
         (self.prelude / "init.el").write_text(

@@ -15,11 +15,16 @@ settings. From a checkout or the unpacked =agent-shell-studio-prelude.tar.gz=
 from [[https://github.com/left2run/agent-shell-studio/releases][Releases]], run =./prelude/launch=. The dashboard opens in dark mode by
 default. Use =./prelude/launch --light= for light mode.
 Press =o= to open a project, =C-c s= for the AI menu, or =e= to edit settings.
+
 Packages, settings and session data stay in =prelude/.profile/= beside the launcher.
+To make Prelude your default, press =i= on the dashboard or run
+=./prelude/launch --install=. After confirmation, it backs up your existing
+Emacs configuration and installs an independent copy.
 
 For the walkthrough below, run =./prelude/launch --sample=.
 Only =--sample= creates a temporary Git project and starts a scripted
-agent. The [[file:GUIDE.org][Studio guide]] covers setup, shortcuts and customisation.
+agent. The [[file:GUIDE.org][Studio guide]] covers setup, restoring your previous configuration,
+shortcuts and customisation.
 
 #+ATTR_HTML: :alt Studio walkthrough showing the AI menu, an agent’s fix in Magit, a passing test in Ghostel, a Helm branch search and the four sidebar views.
 [[file:prelude/walkthrough.gif]]

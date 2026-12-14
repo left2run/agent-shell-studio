@@ -2,8 +2,19 @@
 # Start Studio with its own Emacs package, state and customisation directory.
 set -eu
 unset STUDIO_PRELUDE_SAMPLE
+prelude_dir=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+profile_dir=${STUDIO_PRELUDE_HOME:-"$prelude_dir/.profile"}
+emacs_bin=${EMACS:-emacs}
+if [ "$#" -eq 1 ] && [ "$1" = --install ]; then
+  exec "$emacs_bin" -Q --batch --init-directory="$profile_dir" -L "$prelude_dir" \
+      -l "$prelude_dir/studio-prelude-install.el" -f studio-prelude-install-batch
+fi
 while [ "$#" -gt 0 ]; do
   case $1 in
+    --install)
+        echo 'Run --install on its own.' >&2
+        exit 2
+        ;;
     --light|--dark)
         export STUDIO_PRELUDE_THEME="${1#--}"
         ;;
@@ -12,6 +23,7 @@ while [ "$#" -gt 0 ]; do
         ;;
     -h|--help)
         printf 'Run %s [--light|--dark] [--sample] [Emacs arguments...]\n' "$0"
+        printf 'Run %s --install to back up your Emacs setup and make Prelude the default.\n' "$0"
         printf 'The prelude starts dark. Set STUDIO_PRELUDE_THEME=light to change the default.\n'
         printf 'Add --sample to open the temporary Git project and scripted agent.\n'
         printf 'The profile lives in .profile next to this launcher. STUDIO_PRELUDE_HOME overrides it.\n'
@@ -21,8 +33,5 @@ while [ "$#" -gt 0 ]; do
   esac
   shift
 done
-prelude_dir=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
-profile_dir=${STUDIO_PRELUDE_HOME:-"$prelude_dir/.profile"}
-emacs_bin=${EMACS:-emacs}
 (umask 077 && mkdir -p "$profile_dir")
 exec "$emacs_bin" -Q --init-directory="$profile_dir" -l "$prelude_dir/init.el" "$@"

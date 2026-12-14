@@ -2,11 +2,15 @@
 
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; Dashboard actions, shortcuts and the optional local tour.
+
 ;;; Code:
 
 (require 'button)
 (require 'cl-lib)
 (require 'studio-prelude)
+(require 'studio-prelude-install)
 
 (defconst studio-prelude--welcome-name "*Studio Quick Start*")
 (defvar studio-prelude-start-with-sample nil
@@ -54,6 +58,8 @@
 (keymap-set studio-prelude-quick-start-mode-map "g" #'studio-prelude-guide)
 (keymap-set studio-prelude-quick-start-mode-map "e" #'studio-prelude-edit-settings)
 (keymap-set studio-prelude-quick-start-mode-map "t" #'studio-prelude-toggle-theme)
+(unless studio-prelude-installed-p
+  (keymap-set studio-prelude-quick-start-mode-map "i" #'studio-prelude-install-default))
 
 ;;; Appearance
 
@@ -161,9 +167,13 @@
                               (when (agent-shell-studio-state--list-slots)
                                 (studio-prelude--button "R" "Restore slot" #'agent-shell-studio-state-restore))
                               (studio-prelude--button "C-c s" "AI menu" #'studio-prelude-agent-menu))))
-         (settings (list (studio-prelude--button "g" "Guide" #'studio-prelude-guide)
-                         (studio-prelude--button "e" "Edit settings" #'studio-prelude-edit-settings)
-                         (studio-prelude--button "t" "Switch theme" #'studio-prelude-toggle-theme)))
+         (settings (delq nil
+                         (list (studio-prelude--button "g" "Guide" #'studio-prelude-guide)
+                               (studio-prelude--button "e" "Settings" #'studio-prelude-edit-settings)
+                               (studio-prelude--button "t" "Theme" #'studio-prelude-toggle-theme)
+                               (unless studio-prelude-installed-p
+                                 (studio-prelude--button "i" "Make default"
+                                                         #'studio-prelude-install-default)))))
          (content (append
                    (list "" (studio-prelude--heading
                              (cond ((not studio-prelude-start-with-sample) "FIRST SESSION")
@@ -180,9 +190,10 @@
      (mapcar (lambda (line) (if (string-empty-p line) line (string-pad line width))) content)
      (if wide (list (string-join settings "   ")) settings)
      (when wide
-       (list "" (propertize (if studio-prelude-start-with-sample
-                                "Local sample  ·  No account required"
-                              "Try the local demo with ./prelude/launch --sample")
+       (list "" (propertize (cond (studio-prelude-start-with-sample
+                                   "Local sample  ·  No account required")
+                                  (studio-prelude-installed-p "Installed as your default Emacs profile")
+                                  (t "Try the local demo with ./prelude/launch --sample"))
                             'face 'shadow))))))
 
 (defun studio-prelude--draw (window)

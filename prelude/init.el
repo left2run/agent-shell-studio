@@ -4,8 +4,8 @@
 
 ;;; Commentary:
 ;; Start with ./prelude/launch [--dark|--light] [--sample].
-;; This profile is independent of your regular Emacs init.  Edit the
-;; sections below or use the dashboard's "Edit settings" action.
+;; Use ./prelude/launch --install to make this your default setup.
+;; Edit the sections below or use Settings on the dashboard.
 
 ;;; Code:
 
@@ -36,6 +36,8 @@
 (require 'studio-prelude-quick-start)
 (setq initial-buffer-choice #'studio-prelude-quick-start-buffer
       studio-prelude-start-with-sample (equal (getenv "STUDIO_PRELUDE_SAMPLE") "1"))
+;; An Emacs started from the tour's terminal should open normally.
+(setenv "STUDIO_PRELUDE_SAMPLE" nil)
 
 ;; 4. Personal settings live in the profile (prelude/.profile by default).
 ;; Emacs saves custom settings in custom.el.  Your local.el loads last.

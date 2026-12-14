@@ -47,6 +47,12 @@
   (should (derived-mode-p 'studio-prelude-quick-start-mode))
   (should (string-match-p "Studio" (buffer-string)))
   (should agent-shell-studio-global-mode)
+  (let ((install (text-property-any (point-min) (point-max) 'button-data
+                                    #'studio-prelude-install-default)))
+    (if (bound-and-true-p studio-prelude-installed-p)
+        (should-not install)
+      (should install)
+      (should (eq (key-binding (kbd "i")) #'studio-prelude-install-default))))
   (should (eq confirm-kill-emacs #'y-or-n-p))
   (should (eq (key-binding (kbd "C-x C-c")) #'save-buffers-kill-terminal))
   (should (keymapp (key-binding (kbd "C-x c"))))
