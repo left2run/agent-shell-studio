@@ -96,6 +96,11 @@ for the spinner shortcuts.
 | =C-c S s=, =n=, =p=, =a=     | Pick, next, previous or toggle fixed sizing  |
 | =C-c g=, =C-c C-g=           | Git menu or Magit status                     |
 | =M-x=, =C-x b=, =C-x C-f=   | Helm commands, buffers or files              |
+| =C-c h= or =C-x c=           | Helm command prefix                          |
+| =C-x C-c=                    | Quit Emacs with a y/n confirmation           |
+
+Press =n= to keep working. To skip the extra quit question, put
+=(setq confirm-kill-emacs nil)= in Prelude's =local.el=.
 
 =C-c C-s= opens Agent Shell from the dashboard or sidebar. Local
 bindings take priority in other buffers. Agent Shell uses it for session

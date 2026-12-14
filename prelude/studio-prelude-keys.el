@@ -2,6 +2,9 @@
 
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; Global shortcuts and menus for the Prelude profile.
+
 ;;; Code:
 
 (require 'transient)
@@ -39,6 +42,9 @@
   (let ((preset index))
     (keymap-global-set (format "C-c l %d" (1+ preset))
                        (lambda () (interactive) (agent-shell-studio-state-layout-set preset)))))
+
+;; Confirm a normal C-x C-c exit.  Answer n to keep working.
+(setq confirm-kill-emacs #'y-or-n-p)
 
 ;;; Helm
 
