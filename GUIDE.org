@@ -47,8 +47,13 @@ STUDIO_PRELUDE_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/agent-shell-studio/pre
 
 ** Make Prelude your default
 
-Save any edits and close other Emacs sessions first. Choose *Make default*
-(=i=) on the portable dashboard, or run this command on its own.
+The installer copies what's saved on disk. Save your edits and press =S=
+in the sidebar to save your workspaces. Close other Emacs sessions,
+then choose *Make default* (=i=) on the portable dashboard.
+
+Agent Shell writes its resume list when Emacs exits. To include the
+latest list, quit portable Emacs first and run the command below.
+If you set =STUDIO_PRELUDE_HOME= when launching, use the same value here.
 
 #+begin_src sh
 ./prelude/launch --install
@@ -57,8 +62,8 @@ Save any edits and close other Emacs sessions first. Choose *Make default*
 Review the paths and type =yes= to proceed. Prelude prepares a complete
 copy before moving any existing configuration. The installer reports
 the new location and, when needed, the backup directory. Start Emacs
-normally to use the installed copy. You can then remove the extracted
-bundle if you no longer need its data.
+normally to use the installed copy. The portable profile stays intact.
+Changes you make later are local to each copy.
 
 - The usual destination is =~/.emacs.d/=. The installer moves the old
   directory and any =~/.emacs=, =~/.emacs.el= and =~/.emacs.elc= into
@@ -66,10 +71,20 @@ bundle if you no longer need its data.
   it moves the link and leaves its target alone.
 - If you use only =~/.config/emacs/= (or =$XDG_CONFIG_HOME/emacs/=),
   Prelude installs there and keeps the backup beside that directory.
-- The new profile includes the bundled sources, =local.el=, =custom.el=
-  and downloaded package directories from the portable profile. Emacs
-  downloads missing packages on first startup. Saved workspaces,
-  transcripts and session history stay in the portable profile.
+
+The new profile includes the bundled sources, =local.el=, =custom.el=,
+installed packages, bookmarks, saved menu settings and history. Emacs
+downloads any missing packages on first startup.
+
+Manual slots and =auto save= keep their original timestamps, so installing
+Prelude doesn't change which save is newest. The installer also copies
+Agent Shell's saved sessions, prompt history, transcripts and screenshots.
+Keep both copies private.
+
+Caches and the package keyring stay behind. The installer lists any Git
+worktrees or symbolic links it skips in the data directories. Keep the
+portable folder while you still use them. Saved slots continue to point
+to the original checkout paths.
 
 To restore your old setup, quit Emacs and move the installed directory
 aside. Move every entry in the reported backup directory back to its

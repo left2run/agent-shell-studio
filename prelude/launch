@@ -24,6 +24,7 @@ while [ "$#" -gt 0 ]; do
     -h|--help)
         printf 'Run %s [--light|--dark] [--sample] [Emacs arguments...]\n' "$0"
         printf 'Run %s --install to back up your Emacs setup and make Prelude the default.\n' "$0"
+        printf 'This copies settings, packages, saved workspaces and agent history from the profile.\n'
         printf 'The prelude starts dark. Set STUDIO_PRELUDE_THEME=light to change the default.\n'
         printf 'Add --sample to open the temporary Git project and scripted agent.\n'
         printf 'The profile lives in .profile next to this launcher. STUDIO_PRELUDE_HOME overrides it.\n'

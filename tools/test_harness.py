@@ -512,8 +512,10 @@ class PreludeTest(unittest.TestCase):
         (self.profile / "custom.el").write_text("custom settings")
         (self.profile / "elpa/example-1.0").mkdir(parents=True)
         (self.profile / "elpa/example-1.0/example.el").touch()
-        (self.profile / "agent-shell").mkdir()
-        (self.profile / "agent-shell/private").touch()
+        (self.profile / "elpa/archives").mkdir()
+        (self.profile / "elpa/gnupg").mkdir()
+        (self.profile / "cache/agent-shell").mkdir(parents=True)
+        (self.profile / "cache/agent-shell/icon.png").touch()
         result = self.run_prelude("--install", answer="yes\n")
         self.assertEqual(result.returncode, 0, result.stdout)
         backup, = self.home.glob(".emacs-backup-*")
@@ -527,14 +529,80 @@ class PreludeTest(unittest.TestCase):
         self.assertEqual((target / "local.el").read_text(), "user settings")
         self.assertEqual((target / "custom.el").read_text(), "custom settings")
         self.assertTrue((target / "elpa/example-1.0/example.el").is_file())
-        self.assertFalse((target / "agent-shell").exists())
+        for path in ("elpa/archives", "elpa/gnupg", "cache"):
+            self.assertFalse((target / path).exists())
         shutil.rmtree(self.bundle)
         output = subprocess.check_output(
             [self.env["EMACS"], "-Q", "--batch", "-l", target / "init.el"], env=self.env)
         self.assertIn(b"Loaded the portable configuration", output)
 
+    def test_install_preserves_saved_work_and_times_in_an_independent_profile(self):
+        self.prepare_install()
+        files = {
+            "agent-shell-studio/slots/auto save.eld": b"(:workspaces (auto))",
+            "agent-shell-studio/slots/work.eld": b"(:workspaces (manual))",
+            "agent-shell/sessions.eld": b'(((:session-id . "session-1")))',
+            "agent-shell/markdown-links.eld": b"(links)",
+            "agent-shell/project-0123456789/transcripts/chat.md": b"# Conversation\n",
+            "agent-shell/project-0123456789/screenshots/region 1.png": b"\x89PNG\r\n\x1a\n\x00\xff",
+            "agent/history": b"prompt history",
+            "transient/history.el": b"menu history",
+            "bookmarks": b"saved bookmarks",
+            "local.el": b";; settings",
+            "custom.el": b";; customisations",
+        }
+        for index, (name, data) in enumerate(files.items()):
+            source = self.profile / name
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_bytes(data)
+            stamp = 1_700_000_000 - index
+            os.utime(source, (stamp, stamp))
+        target = self.home / ".emacs.d"
+        result = self.run_prelude("--install", answer="yes\n")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn(str(self.profile), result.stdout)
+        for index, (name, data) in enumerate(files.items()):
+            with self.subTest(path=name):
+                source, installed = self.profile / name, target / name
+                self.assertEqual(source.read_bytes(), data)
+                self.assertEqual(installed.read_bytes(), data)
+                self.assertEqual(source.stat().st_mtime, 1_700_000_000 - index)
+                self.assertEqual(installed.stat().st_mtime_ns, source.stat().st_mtime_ns)
+                self.assertFalse(installed.samefile(source))
+        (target / "agent-shell/sessions.eld").unlink()
+        self.assertTrue((self.profile / "agent-shell/sessions.eld").is_file())
+        shutil.rmtree(self.bundle)
+        self.assertEqual((target / "agent/history").read_bytes(), b"prompt history")
+
+    def test_install_uses_selected_profile_and_leaves_worktrees_and_links_in_place(self):
+        self.prepare_install()
+        profile = self.home / "other profile"
+        self.env["STUDIO_PRELUDE_HOME"] = str(profile)
+        (profile / "agent-shell/project/worktrees/topic").mkdir(parents=True)
+        checkout = profile / "agent-shell/project/worktrees/topic"
+        (checkout / ".git").write_text("gitdir: /existing/repo/.git/worktrees/topic")
+        (checkout / "unfinished").write_text("local edits")
+        (profile / "agent-shell/project/transcripts").symlink_to(self.home)
+        (profile / "agent-shell/cache").mkdir()
+        (profile / "agent-shell/cache/image").touch()
+        (profile / "agent-shell/sessions.eld").write_text("selected profile")
+        (self.profile / "local.el").write_text("wrong profile")
+        target = self.home / "config/emacs"
+        target.mkdir(parents=True)
+        result = self.run_prelude("--install", answer="yes\n")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn(str(checkout.parent), result.stdout)
+        self.assertIn(str(profile / "agent-shell/project/transcripts"), result.stdout)
+        self.assertFalse((target / "agent-shell/cache").exists())
+        self.assertFalse((target / "local.el").exists())
+        self.assertEqual((target / "agent-shell/sessions.eld").read_text(), "selected profile")
+        self.assertEqual((checkout / "unfinished").read_text(), "local edits")
+        for name in ("worktrees", "transcripts"):
+            self.assertFalse(os.path.lexists(target / "agent-shell/project" / name))
+
     def test_install_respects_xdg_and_cancellation(self):
         self.prepare_install()
+        self.profile.rmdir()  # Installing directly after unpacking, before first launch.
         target = self.home / "config/emacs"
         target.mkdir(parents=True)
         (target / "init.el").write_text("keep this")
@@ -546,6 +614,7 @@ class PreludeTest(unittest.TestCase):
         result = self.run_prelude("--install", answer="yes\n")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertFalse((self.home / ".emacs.d").exists())
+        self.assertFalse(self.profile.exists())
         backup, = target.parent.glob(".emacs-backup-*")
         self.assertEqual((backup / "emacs/init.el").read_text(), "keep this")
         self.assertTrue((target / "init.el").is_file())

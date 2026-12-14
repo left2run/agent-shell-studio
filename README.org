@@ -19,7 +19,8 @@ Press =o= to open a project, =C-c s= for the AI menu, or =e= to edit settings.
 Packages, settings and session data stay in =prelude/.profile/= beside the launcher.
 To make Prelude your default, press =i= on the dashboard or run
 =./prelude/launch --install=. After confirmation, it backs up your existing
-Emacs configuration and installs an independent copy.
+Emacs configuration and copies your settings, packages, saved workspaces
+and agent history. The portable profile stays intact.
 
 For the walkthrough below, run =./prelude/launch --sample=.
 Only =--sample= creates a temporary Git project and starts a scripted
