@@ -36,10 +36,31 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config texinfo xz-utils libncurses-dev \
             libgnutls28-dev libjansson-dev libxml2-dev libsqlite3-dev
+      - name: Identify the runner image
+        id: image
+        run: |
+          if [[ -n "$ImageOS" && -n "$ImageVersion" ]]; then
+            echo "version=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Restore the matching Emacs installation
+        id: emacs-cache
+        if: steps.image.outputs.version != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.tool_cache }}/studio-emacs/${{ matrix.emacs }}
+          key: studio-emacs-${{ steps.image.outputs.version }}-${{ runner.arch }}-${{ matrix.emacs }}-${{ hashFiles('tools/ci-emacs', '.github/workflows/ci.yml') }}
       - name: Build and verify Emacs
         run: |
           emacs=$(tools/ci-emacs "$STUDIO_EXPECT_EMACS")
           echo "EMACS=$emacs" >> "$GITHUB_ENV"
+      # Agent Shell is installed separately. Only one job per Emacs release
+      # needs to upload the verified prefix after a cold build.
+      - name: Save the verified Emacs installation
+        if: steps.emacs-cache.outputs.cache-primary-key != '' && steps.emacs-cache.outputs.cache-hit != 'true' && matrix.agent == '0.84.1'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.tool_cache }}/studio-emacs/${{ matrix.emacs }}
+          key: ${{ steps.emacs-cache.outputs.cache-primary-key }}
       - name: Fetch and verify locked dependency sources
         run: make deps
       - name: Check real dependency versions and capabilities

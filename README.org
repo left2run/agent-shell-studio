@@ -100,6 +100,12 @@ agent, and extending the right-click menu.
 :CUSTOM_ID: development
 :END:
 
+CI reuses a compiled Emacs installation across Agent Shell profiles when
+the runner image, architecture, Emacs release, build script and workflow
+match. Each job verifies the Emacs version, stages its own dependencies
+and runs its original checks. A cache miss builds from the checksum-pinned
+GNU source archive.
+
 From a source checkout, use Make, Python 3.9+, Emacs, and Git. Fetching
 dependencies needs =curl= and, for =.tar.lz= archives, =xz= 5.4+.
 
