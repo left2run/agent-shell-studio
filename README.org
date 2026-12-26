@@ -108,6 +108,18 @@ make deps
 STUDIO_OFFLINE=1 make test test-helm
 #+end_src
 
+For a quick rerun while editing, supply a case-sensitive, literal part of
+an ERT test name. The focused targets load the same isolated tests and
+dependencies and fail if the match is empty or selects no tests.
+
+#+begin_src sh
+make test-focused STUDIO_TEST_MATCH=agent-shell-studio-auto-save/
+make test-helm-focused STUDIO_TEST_MATCH=helm-fits-visible-columns
+#+end_src
+
+Run =make test test-helm= for full coverage before submitting a change.
+These targets always run the full suites, even with =STUDIO_TEST_MATCH= set.
+
 =make lint= checks the Lisp and =make harness-test= tests the build tools
 and Prelude installer. =make package= builds and smoke-tests the Emacs
 package. =make prelude= creates =.build/agent-shell-studio-prelude.tar.gz=
