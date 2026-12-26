@@ -100,6 +100,12 @@ agent, and extending the right-click menu.
 :CUSTOM_ID: development
 :END:
 
+CI builds each checksum-pinned Emacs release once. Within that job,
+=tools/ci_profiles.py= runs the Agent Shell profiles from =tools/deps.py=
+in parallel. Each profile gets a separate source tree, dependency cache
+and package output. Expand its log group to see the individual checks.
+Any failed profile fails the job.
+
 From a source checkout, use Make, Python 3.9+, Emacs, and Git. Fetching
 dependencies needs =curl= and, for =.tar.lz= archives, =xz= 5.4+.
 
