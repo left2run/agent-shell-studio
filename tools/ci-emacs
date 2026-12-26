@@ -29,7 +29,10 @@ if [[ ! -x "$prefix/bin/emacs" ]]; then
     tar -xf "$archive"
     cd "emacs-$version"
     ./configure --prefix="$prefix" --without-x --without-native-compilation --with-gnutls
-    make -j2
+    # Use the available runner cores, bounded to keep compilation memory modest.
+    jobs=$(nproc)
+    if (( jobs > 4 )); then jobs=4; fi
+    make -j"$jobs"
     make install DESTDIR="$work/stage"
     mv -T "$work/stage$prefix" "$prefix"
   ) >&2
