@@ -140,6 +140,30 @@ class HarnessTest(unittest.TestCase):
         self.assertNotEqual(code, 0, output)
         self.assertIn("No ERT tests", output)
 
+    def test_focused_runs_match_literal_names_without_narrowing_full_suites(self):
+        (self.root / "test" / "cases.el").write_text("""
+(ert-deftest harness.positive/a () (should t))
+(ert-deftest harness.positive/b () (should t))
+(ert-deftest harness-negative () (ert-fail "deliberate failure"))
+(ert-deftest harnessXpositive/c () (ert-fail "dot was not literal"))
+""")
+        for command in ("test", "test-helm"):
+            with self.subTest(command=command):
+                code, output = self.run_build(command + "-focused", STUDIO_TEST_MATCH="harness.positive")
+                self.assertEqual(code, 0, output)
+                self.assertIn("Ran 2 tests", output)
+                code, output = self.run_build(command, STUDIO_TEST_MATCH="harness.positive")
+                self.assertNotEqual(code, 0, output)
+                self.assertIn("Ran 4 tests", output)
+                self.assertIn("deliberate failure", output)
+        for value, expected in (("", "STUDIO_TEST_MATCH"), ("  ", "STUDIO_TEST_MATCH"),
+                                ("no-such-test", "No ERT tests"),
+                                ("harness-negative", "deliberate failure")):
+            with self.subTest(value=value):
+                code, output = self.run_build("test-focused", STUDIO_TEST_MATCH=value)
+                self.assertNotEqual(code, 0, output)
+                self.assertIn(expected, output)
+
     def test_explicit_elpa_does_not_fall_back_to_cached_runtime(self):
         elpa = self.root / "foreign-elpa"
         elpa.mkdir()

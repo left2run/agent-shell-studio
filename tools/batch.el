@@ -190,7 +190,15 @@
       (dolist (file (directory-files test-dir t "\\.el\\'"))
         (unless (assoc file load-history)
           (load file nil t t))))
-    (let ((tests (cl-set-difference (ert-select-tests t t) before)))
+    (let ((tests (cl-set-difference (ert-select-tests t t) before))
+          (match (getenv "STUDIO_TEST_MATCH")))
+      (when match
+        (setq tests (cl-remove-if-not
+                     (lambda (test)
+                       (string-search match (symbol-name (ert-test-name test))))
+                     tests))
+        (unless tests (error "No ERT tests matched %S" match))
+        (message "Focused Studio run: %d tests matching %S" (length tests) match))
       (unless tests (error "No ERT tests in test/*.el"))
       (ert-run-tests-batch-and-exit
        (cons 'member (sort (mapcar #'ert-test-name tests) #'string-lessp))))))

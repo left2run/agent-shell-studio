@@ -55,6 +55,12 @@ def preflight_git(run, env):
 
 
 def run_command(command):
+    match = None
+    if command.endswith("-focused"):
+        command = command.removesuffix("-focused")
+        match = os.getenv("STUDIO_TEST_MATCH", "").strip()
+        if not match:
+            raise ValueError("Set STUDIO_TEST_MATCH to part of an ERT test name")
     project = Path.cwd()
     build = project / ".build"
     build.mkdir(exist_ok=True)
@@ -67,6 +73,8 @@ def run_command(command):
         run = Path(tmp).resolve()
         expect = profile if not local else os.getenv("STUDIO_AGENT_VERSION", "")
         env = environment(run, command, expect)
+        if match:
+            env["STUDIO_TEST_MATCH"] = match
         if command in ("doctor", "test", "test-helm"):
             preflight_git(run, env)
         init = run / "home" / ".emacs.d"
@@ -116,7 +124,8 @@ def run_command(command):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("test", "test-helm", "lint", "package", "doctor", "deps"))
+    parser.add_argument("command", choices=("test", "test-helm", "test-focused",
+                                            "test-helm-focused", "lint", "package", "doctor", "deps"))
     try:
         sys.exit(run_command(parser.parse_args().command))
     except (ValueError, OSError, subprocess.CalledProcessError) as exc:
